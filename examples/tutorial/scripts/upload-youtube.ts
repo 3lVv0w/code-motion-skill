@@ -3,7 +3,8 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
+import { type CaptionTrack, trackToSrt } from "./captions-lib"
+import { detectContentLanguage, loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
 const root = join(import.meta.dir, "..")
 loadSocialEnv(root)
@@ -16,12 +17,18 @@ if (!id) {
 Usage: bun run upload:yt <projectId> [options]
 
 Options:
-  --vertical           Upload vertical video (default: true for Shorts)
+  --vertical           Upload vertical 9:16 video (default: true for Shorts)
   --landscape          Upload 16:9 landscape video
+  --square             Upload 1:1 square video
   --schedule <time>    Schedule release time (ISO 8601, e.g. 2026-10-26T15:30:00Z)
   --title "<title>"    Override title
   --desc "<text>"      Override description
+  --comment "<text>"   Post an automatic first engagement comment after upload
+  --lang <en|th>       Override YouTube defaultLanguage (auto-detected if omitted)
+  --no-srt             Skip uploading native .srt captions even when present
+  --no-comment         Skip posting the automatic first comment
   --privacy <status>   private | public | unlisted (must be private if scheduled)
+  --publish            Publish as public immediately (default safe mode is private or scheduled)
   --dry-run            Validate credentials, files, and payload without uploading
   --auth-only          Run OAuth authorization flow and save token only
 
@@ -209,17 +216,20 @@ async function run() {
   }
 
   // 1. Resolve Video File Path
+  const isSquare = Boolean(flags.square)
   const isLandscape = Boolean(flags.landscape)
-  const isVertical = Boolean(flags.vertical) || !isLandscape
-  const relativeVideo = isVertical
-    ? config.files?.verticalVideo || `out/${id}-vertical.mp4`
-    : config.files?.landscapeVideo || `out/${id}.mp4`
+  const isVertical = Boolean(flags.vertical) || (!isLandscape && !isSquare)
+  const relativeVideo = isSquare
+    ? config.files?.squareVideo || `out/${id}-square.mp4`
+    : isVertical
+      ? config.files?.verticalVideo || `out/${id}-vertical.mp4`
+      : config.files?.landscapeVideo || `out/${id}.mp4`
 
   const videoPath = join(projectDir, relativeVideo)
   if (!existsSync(videoPath)) {
     throw new Error(
       `Video file not found at: ${videoPath}\n` +
-      `Please render the video first using: bun run render ${id}${isVertical ? "-vertical" : ""}`
+      `Please render the video first using: bun run render ${id}${isSquare ? "-square" : isVertical ? "-vertical" : ""}`
     )
   }
 
@@ -231,8 +241,51 @@ async function run() {
   const tags = flags.tags ? (flags.tags as string).split(",").map((s) => s.trim()) : config.youtube?.tags || []
   const categoryId = config.youtube?.categoryId || "27"
   const scheduleTime = (flags.schedule as string) || config.youtube?.publishAt
+  const defaultLanguage = detectContentLanguage(
+    `${title} ${description}`,
+    (typeof flags.lang === "string" ? flags.lang : undefined) ?? config.youtube?.defaultLanguage
+  )
+  const firstComment =
+    flags["no-comment"]
+      ? undefined
+      : (typeof flags.comment === "string" && flags.comment.trim()) || config.youtube?.pinnedComment?.trim()
 
-  let privacyStatus = (flags.privacy as "public" | "private" | "unlisted") || config.youtube?.privacyStatus || "private"
+  // Resolve SRT subtitle source (existing .srt file or synthesize from <id>-captions.json)
+  let srtContent: string | undefined
+  let srtSourceLabel = ""
+  if (!flags["no-srt"]) {
+    const srtCandidates = [
+      config.files?.srt ? join(projectDir, config.files.srt) : "",
+      join(projectDir, "out", `${id}.srt`),
+      join(root, "out", `${id}.srt`),
+    ].filter(Boolean)
+    const foundSrt = srtCandidates.find((p) => existsSync(p))
+    if (foundSrt) {
+      srtContent = readFileSync(foundSrt, "utf8")
+      srtSourceLabel = foundSrt
+    } else {
+      const capCandidates = [
+        join(projectDir, `${id}-captions.json`),
+        join(root, "public", `${id}-captions.json`),
+      ]
+      const foundCap = capCandidates.find((p) => existsSync(p))
+      if (foundCap) {
+        try {
+          const track = JSON.parse(readFileSync(foundCap, "utf8")) as CaptionTrack
+          if (Array.isArray(track?.words) && track.words.length > 0) {
+            srtContent = trackToSrt(track)
+            srtSourceLabel = `${foundCap} (converted to SRT)`
+          }
+        } catch {
+          // Ignore malformed captions json
+        }
+      }
+    }
+  }
+
+  let privacyStatus =
+    (flags.privacy as "public" | "private" | "unlisted") ||
+    (flags.publish ? "public" : config.youtube?.privacyStatus || "private")
   if (scheduleTime) {
     // YouTube API requirement: scheduled videos must be private
     privacyStatus = "private"
@@ -243,7 +296,8 @@ async function run() {
     description,
     tags,
     categoryId,
-    defaultLanguage: "en",
+    defaultLanguage,
+    defaultAudioLanguage: defaultLanguage,
   }
 
   const status: Record<string, any> = {
@@ -261,7 +315,7 @@ async function run() {
   console.log(`🎬 YouTube Studio Submission & Scheduling: ${id}`)
   console.log(`======================================================`)
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
-  console.log(`📐 Aspect: ${isVertical ? "9:16 Vertical (Shorts)" : "16:9 Landscape"}`)
+  console.log(`📐 Aspect: ${isSquare ? "1:1 Square" : isVertical ? "9:16 Vertical (Shorts)" : "16:9 Landscape"}`)
   console.log(`🏷️ Title: "${title}"`)
   console.log(`🔒 Privacy: ${privacyStatus}`)
   if (status.publishAt) {
@@ -273,6 +327,9 @@ async function run() {
   if (flags["dry-run"]) {
     console.log(`\n🔍 [DRY RUN] Request Payload:`)
     console.log(JSON.stringify(payload, null, 2))
+    console.log(`- Detected Language: ${defaultLanguage}`)
+    console.log(`- Native Captions (.srt): ${srtContent ? `✅ Ready (${srtSourceLabel})` : "⚠️ None found"}`)
+    console.log(`- Auto First Comment: ${firstComment ? `✅ "${firstComment}"` : "— (none configured)"}`)
     console.log(`\nOAuth Credentials check:`)
     console.log(`- Client ID: ${clientId ? "✅ Present (" + clientId.slice(0, 12) + "...)" : "❌ Missing"}`)
     console.log(`- Client Secret: ${clientSecret ? "✅ Present" : "❌ Missing"}`)
@@ -327,11 +384,15 @@ async function run() {
   const videoId = videoData.id
   console.log(`[YouTube] ✅ Video uploaded successfully! Video ID: ${videoId}`)
 
-  // 6. Upload Custom Thumbnail (if available)
-  const relativeThumb = config.files?.thumbnail || `out/${id}-4.png`
-  const thumbPath = join(projectDir, relativeThumb)
-  if (existsSync(thumbPath)) {
-    console.log(`[YouTube] 3/3 Uploading custom thumbnail from ${relativeThumb}...`)
+  // 6. Upload Custom Thumbnail (prefer dedicated `bun run thumbnail` output, fallback to config / frame 4)
+  const thumbCandidates = [
+    config.files?.thumbnail ? join(projectDir, config.files.thumbnail) : "",
+    join(projectDir, "out", `${id}-thumb.png`),
+    join(projectDir, "out", `${id}-4.png`),
+  ].filter(Boolean)
+  const thumbPath = thumbCandidates.find((p) => existsSync(p))
+  if (thumbPath) {
+    console.log(`[YouTube] 3/5 Uploading custom thumbnail from ${thumbPath}...`)
     try {
       const thumbBuffer = readFileSync(thumbPath)
       const thumbRes = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, {
@@ -352,7 +413,81 @@ async function run() {
       console.warn(`[YouTube] ⚠️ Thumbnail upload error:`, tErr)
     }
   } else {
-    console.log(`[YouTube] 3/3 No custom thumbnail found at ${thumbPath}, using default frame.`)
+    console.log(`[YouTube] 3/5 No custom thumbnail found (run \`bun run thumbnail ${id}\` to create one).`)
+  }
+
+  // 7. Upload Native SRT Captions for YouTube SEO (if available)
+  if (srtContent) {
+    console.log(`[YouTube] 4/5 Uploading native ${defaultLanguage} SRT captions...`)
+    try {
+      const boundary = `code_motion_${randomBytes(8).toString("hex")}`
+      const metaPart = JSON.stringify({
+        snippet: {
+          videoId,
+          language: defaultLanguage,
+          name: defaultLanguage === "th" ? "Thai" : "English",
+          isDraft: false,
+        },
+      })
+      const multipartBody =
+        `--${boundary}\r\n` +
+        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+        `${metaPart}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Type: application/octet-stream\r\n\r\n` +
+        `${srtContent}\r\n` +
+        `--${boundary}--\r\n`
+      const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      })
+      if (capRes.ok) {
+        console.log(`[YouTube] ✅ Native SRT captions uploaded.`)
+      } else {
+        const capErr = await capRes.text()
+        console.warn(`[YouTube] ⚠️ Caption upload returned ${capRes.status}: ${capErr}`)
+      }
+    } catch (cErr) {
+      console.warn(`[YouTube] ⚠️ Caption upload error:`, cErr)
+    }
+  } else {
+    console.log(`[YouTube] 4/5 No SRT caption track found, skipping native captions.`)
+  }
+
+  // 8. Post Automatic First Engagement Comment (if configured)
+  if (firstComment) {
+    console.log(`[YouTube] 5/5 Posting first engagement comment...`)
+    try {
+      const commentRes = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+        },
+        body: JSON.stringify({
+          snippet: {
+            videoId,
+            topLevelComment: {
+              snippet: { textOriginal: firstComment },
+            },
+          },
+        }),
+      })
+      if (commentRes.ok) {
+        console.log(`[YouTube] ✅ First engagement comment posted (pin it in YouTube Studio).`)
+      } else {
+        const commentErr = await commentRes.text()
+        console.warn(`[YouTube] ⚠️ First comment returned ${commentRes.status}: ${commentErr}`)
+      }
+    } catch (cmErr) {
+      console.warn(`[YouTube] ⚠️ First comment error:`, cmErr)
+    }
+  } else {
+    console.log(`[YouTube] 5/5 No pinnedComment configured, skipping auto first comment.`)
   }
 
   // 7. Output Final Summary

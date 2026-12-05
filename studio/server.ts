@@ -1,0 +1,1265 @@
+import { randomBytes } from "node:crypto"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { extname, join, resolve } from "node:path"
+import {
+  buildTikTokAuthorizeUrl,
+  deleteTikTokTokenFile,
+  exchangeTikTokAuthCode,
+  generateTikTokCodeChallenge,
+  generateTikTokCodeVerifier,
+  loadTikTokClientConfig,
+  parseTikTokScopes,
+  readTikTokTokenFile,
+  writeTikTokTokenFile,
+} from "../examples/tutorial/scripts/tiktok-auth"
+import { buildGrowthReport, runAiGrowthAdvisor } from "./lib/advisor"
+import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
+import { listJobs, startEngineJob } from "./lib/jobs"
+import {
+  appendProjectTokenEvent,
+  importLocalAgentSessions,
+  removeProjectTokenEvent,
+  sanitizeTokenEvent,
+} from "./lib/tokens"
+import { fetchYouTubeVideoStats, loadWorkspaceEnv, parseMetricsImport } from "./lib/metrics"
+import { isSafeProjectId, scanAllProjects, slugifyProjectId, STYLE_LIST } from "./lib/scanner"
+import {
+  deleteDraftProject,
+  getStudioDataPath,
+  loadStudioData,
+  saveOrUpdateIdea,
+  saveStudioData,
+  updateCostRates,
+  upsertPlatformPerformance,
+  upsertProjectCost,
+  upsertProjectOverride,
+} from "./lib/store"
+import {
+  addManualOrOembedChannelPost,
+  getAllChannelSyncStates,
+  syncSocialChannel,
+  updateChannelProfileState,
+} from "./lib/social-sync"
+import { normalizeYouTubeHandle, syncYouTubeChannel } from "./lib/youtube"
+import type {
+  CostRates,
+  EngineActionId,
+  IdeaSuggestion,
+  PlatformCode,
+  ProjectCostOverride,
+  SocialChannelPlatform,
+  TokenUsageEvent,
+  WorkflowStatus,
+} from "./lib/types"
+import { ALL_PLATFORMS, SOCIAL_CHANNEL_PLATFORMS } from "./lib/types"
+
+const STUDIO_DIR = import.meta.dir
+const REPO_ROOT = resolve(STUDIO_DIR, "..")
+const TUTORIAL_ROOT = join(REPO_ROOT, "examples", "tutorial")
+const FONTS_DIR = join(TUTORIAL_ROOT, "public", "fonts")
+const DATA_PATH = getStudioDataPath(REPO_ROOT)
+
+loadWorkspaceEnv(REPO_ROOT)
+
+const PORT = Number(process.env.STUDIO_PORT || process.env.PORT || 4310)
+const HOST = process.env.STUDIO_HOST || "127.0.0.1"
+
+async function buildClientBundle(): Promise<string> {
+  const result = await Bun.build({
+    entrypoints: [join(STUDIO_DIR, "src", "main.tsx")],
+    target: "browser",
+    format: "esm",
+    minify: false,
+    sourcemap: "inline",
+  })
+  if (!result.success) {
+    const msgs = result.logs.map((l) => l.message).join("\n")
+    throw new Error(`Failed to bundle Studio UI:\n${msgs}`)
+  }
+  return await result.outputs[0].text()
+}
+
+let cachedClientJs = await buildClientBundle()
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  })
+}
+
+function getContentType(filePath: string): string {
+  switch (extname(filePath).toLowerCase()) {
+    case ".mp4":
+      return "video/mp4"
+    case ".webm":
+      return "video/webm"
+    case ".png":
+      return "image/png"
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg"
+    case ".webp":
+      return "image/webp"
+    case ".svg":
+      return "image/svg+xml"
+    case ".html":
+      return "text/html; charset=utf-8"
+    case ".css":
+      return "text/css; charset=utf-8"
+    case ".js":
+      return "application/javascript; charset=utf-8"
+    case ".json":
+      return "application/json; charset=utf-8"
+    case ".srt":
+    case ".txt":
+      return "text/plain; charset=utf-8"
+    case ".woff2":
+      return "font/woff2"
+    case ".mp3":
+      return "audio/mpeg"
+    case ".wav":
+      return "audio/wav"
+    default:
+      return "application/octet-stream"
+  }
+}
+
+function isAllowedMediaPath(fullPath: string): boolean {
+  const projectsRoot = resolve(REPO_ROOT, "projects")
+  const tutorialRoot = resolve(REPO_ROOT, "examples", "tutorial")
+  const resolved = resolve(fullPath)
+  const inProjects = resolved.startsWith(projectsRoot + "/")
+  const inTutorial = resolved.startsWith(tutorialRoot + "/")
+  if (!inProjects && !inTutorial) return false
+  // Never serve secrets or hidden files
+  const lower = resolved.toLowerCase()
+  if (lower.includes("/.env") || lower.endsWith(".env") || lower.includes("token.json") || lower.includes("client_secrets")) {
+    return false
+  }
+  return true
+}
+
+function serveMediaFile(req: Request, relPath: string): Response {
+  const cleanRel = decodeURIComponent(relPath).replace(/^\/+/, "")
+  const fullPath = resolve(REPO_ROOT, cleanRel)
+  if (!isAllowedMediaPath(fullPath) || !existsSync(fullPath)) {
+    return new Response("Not found", { status: 404 })
+  }
+  const st = statSync(fullPath)
+  if (!st.isFile()) return new Response("Not found", { status: 404 })
+
+  const contentType = getContentType(fullPath)
+  const size = st.size
+  const rangeHeader = req.headers.get("range")
+  const file = Bun.file(fullPath)
+
+  if (rangeHeader) {
+    const match = rangeHeader.match(/bytes=(\d*)-(\d*)/)
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0
+      const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
+      if (start >= size || start > end) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${size}` },
+        })
+      }
+      return new Response(file.slice(start, end + 1), {
+        status: 206,
+        headers: {
+          "Content-Type": contentType,
+          "Content-Range": `bytes ${start}-${end}/${size}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(end - start + 1),
+        },
+      })
+    }
+  }
+
+  return new Response(file, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(size),
+      "Cache-Control": contentType.startsWith("image/") ? "public, max-age=15" : "no-store",
+    },
+  })
+}
+
+function buildStatePayload() {
+  const studioData = loadStudioData(DATA_PATH)
+  const projects = scanAllProjects(REPO_ROOT, studioData)
+  const growth = buildGrowthReport(REPO_ROOT, projects, studioData)
+  const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
+  const defaultYt = normalizeYouTubeHandle(
+    process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || "@KMVSD"
+  )
+  return {
+    projects,
+    growth,
+    styles: STYLE_LIST,
+    jobs: listJobs(),
+    goals: studioData.channelGoals,
+    costRates: studioData.costRates,
+    channels,
+    youtubeSync: studioData.youtubeSync ?? {
+      handle: defaultYt.handle,
+      channelUrl: defaultYt.channelUrl,
+      videos: [],
+      subscriberHistory: [],
+    },
+    aiAdviceHistory: studioData.aiAdviceHistory.slice(0, 8),
+  }
+}
+
+const VALID_STATUSES: WorkflowStatus[] = ["draft", "in-progress", "ready-to-review", "published"]
+const VALID_ACTIONS: EngineActionId[] = [
+  "render-vertical",
+  "render-landscape",
+  "stills",
+  "lint-stills",
+  "thumbnail",
+  "voiceover",
+  "captions",
+  "tiktok-kit",
+  "tiktok-inbox",
+  "schedule-dry-run",
+  "generate",
+]
+
+interface PendingTikTokOAuth {
+  codeVerifier: string
+  redirectUri: string
+  scopes: string[]
+  createdAt: number
+}
+
+const pendingTikTokOAuth = new Map<string, PendingTikTokOAuth>()
+
+function prunePendingTikTokOAuth() {
+  const cutoff = Date.now() - 10 * 60_000
+  for (const [k, v] of pendingTikTokOAuth.entries()) {
+    if (v.createdAt < cutoff) pendingTikTokOAuth.delete(k)
+  }
+}
+
+function getStudioTikTokRedirectUri(): string {
+  const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST
+  return `http://${host}:${PORT}/api/tiktok/callback/`
+}
+
+function getTikTokAuthStatusPayload() {
+  loadWorkspaceEnv(REPO_ROOT)
+  const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri())
+  const token = readTikTokTokenFile(TUTORIAL_ROOT)
+  const envToken = process.env.TIKTOK_ACCESS_TOKEN?.trim()
+  const connected = Boolean(token?.access_token || envToken)
+  return {
+    connected,
+    source: token ? "oauth-file" : envToken ? "env" : "none",
+    hasClientCredentials: Boolean(cfg.clientKey && cfg.clientSecret),
+    openId: token?.open_id,
+    scopes: token?.scope ? parseTikTokScopes(token.scope) : cfg.scopes,
+    expiresAt: token?.expiry_date ? new Date(token.expiry_date).toISOString() : undefined,
+    redirectUri: cfg.redirectUri,
+  }
+}
+
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  })
+}
+
+function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
+const server = Bun.serve({
+  hostname: HOST,
+  port: PORT,
+  async fetch(req) {
+    const url = new URL(req.url)
+    const { pathname } = url
+
+    try {
+      // Static UI routes
+      if (pathname === "/" || pathname === "/index.html") {
+        const html = readFileSync(join(STUDIO_DIR, "src", "index.html"), "utf8")
+        return new Response(html, {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+        })
+      }
+      if (pathname === "/app.js") {
+        if (process.env.STUDIO_DEV === "1") {
+          cachedClientJs = await buildClientBundle()
+        }
+        return new Response(cachedClientJs, {
+          headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" },
+        })
+      }
+      if (pathname === "/styles.css") {
+        const css = readFileSync(join(STUDIO_DIR, "src", "styles.css"), "utf8")
+        return new Response(css, {
+          headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-store" },
+        })
+      }
+      if (pathname.startsWith("/fonts/")) {
+        const fontFile = decodeURIComponent(pathname.slice("/fonts/".length))
+        const full = resolve(FONTS_DIR, fontFile)
+        if (!full.startsWith(resolve(FONTS_DIR) + "/") || !existsSync(full)) {
+          return new Response("Font not found", { status: 404 })
+        }
+        return new Response(Bun.file(full), {
+          headers: {
+            "Content-Type": getContentType(full),
+            "Cache-Control": "public, max-age=86400",
+          },
+        })
+      }
+      if (pathname.startsWith("/media/")) {
+        return serveMediaFile(req, pathname.slice("/media/".length))
+      }
+
+      // API Routes
+      if (pathname === "/api/state" && req.method === "GET") {
+        return jsonResponse(buildStatePayload())
+      }
+
+      if (pathname === "/api/jobs" && req.method === "GET") {
+        return jsonResponse({ jobs: listJobs() })
+      }
+
+      if (pathname === "/api/goals" && req.method === "PATCH") {
+        const body = (await req.json()) as Partial<{
+          targetFollowers: number
+          weeklyUploadsTarget: number
+          primaryNiche: string
+          targetAudience: "global" | "th" | "both"
+        }>
+        const studioData = loadStudioData(DATA_PATH)
+        studioData.channelGoals = {
+          ...studioData.channelGoals,
+          ...body,
+        }
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ goals: studioData.channelGoals })
+      }
+
+      if (pathname === "/api/cost-rates" && req.method === "PATCH") {
+        const body = (await req.json()) as Partial<CostRates> & { reset?: boolean }
+        const { reset, ...patch } = body
+        const studioData = loadStudioData(DATA_PATH)
+        const nextRates = updateCostRates(studioData, patch, Boolean(reset))
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ costRates: nextRates, state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/costs/backfill" && req.method === "POST") {
+        const studioData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, studioData)
+        const { written, skipped } = backfillProjectCostArtifacts(
+          REPO_ROOT,
+          projects,
+          studioData.costRates
+        )
+        saveStudioData(DATA_PATH, studioData)
+        const summary = buildCostSummary(projects)
+        return jsonResponse({
+          written,
+          skipped,
+          summary,
+          state: buildStatePayload(),
+        })
+      }
+
+      if (pathname === "/api/tokens/import" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as {
+          sources?: Array<"claude-code" | "codex">
+          dryRun?: boolean
+        }
+        const studioData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, studioData)
+        const result = importLocalAgentSessions(REPO_ROOT, projects, {
+          sources: Array.isArray(body.sources) && body.sources.length > 0 ? body.sources : undefined,
+          dryRun: Boolean(body.dryRun),
+        })
+        if (!body.dryRun && result.affectedProjects.length > 0) {
+          const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) =>
+            result.affectedProjects.includes(p.id)
+          )
+          backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+        }
+        return jsonResponse({ ...result, state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/projects" && req.method === "POST") {
+        const body = (await req.json()) as {
+          id?: string
+          title?: string
+          topic?: string
+          style?: string
+          lang?: "en" | "th" | "bilingual"
+          series?: string
+          episode?: number
+          hookText?: string
+          notes?: string
+          priority?: "high" | "medium" | "low"
+          targetPlatforms?: PlatformCode[]
+          tags?: string[]
+          status?: WorkflowStatus
+          scaffold?: boolean
+        }
+        const title = (body.title || body.topic || "").trim()
+        if (!title) {
+          return jsonResponse({ error: "Title or topic is required." }, 400)
+        }
+        const id = (body.id?.trim() || slugifyProjectId(title)) || `idea-${Date.now()}`
+        if (!isSafeProjectId(id)) {
+          return jsonResponse({ error: `Invalid project id "${id}". Use lowercase letters, numbers, and hyphens.` }, 400)
+        }
+
+        const studioData = loadStudioData(DATA_PATH)
+        const status: WorkflowStatus =
+          body.status && VALID_STATUSES.includes(body.status)
+            ? body.status
+            : body.scaffold
+              ? "in-progress"
+              : "draft"
+
+        upsertProjectOverride(studioData, id, {
+          title,
+          topic: body.topic?.trim() || title,
+          status,
+          style: body.style || "tech-glow",
+          lang: body.lang || "en",
+          series: body.series?.trim() || undefined,
+          episode: body.episode ? Number(body.episode) : undefined,
+          hookText: body.hookText?.trim() || undefined,
+          notes: body.notes?.trim() || "",
+          priority: body.priority || "medium",
+          targetPlatforms:
+            Array.isArray(body.targetPlatforms) && body.targetPlatforms.length > 0
+              ? body.targetPlatforms.filter((p) => ALL_PLATFORMS.includes(p))
+              : ["yt", "tt", "ig"],
+          tags: Array.isArray(body.tags) ? body.tags : [],
+          isDraftOnly: !body.scaffold,
+        })
+        saveStudioData(DATA_PATH, studioData)
+
+        let job = null
+        if (body.scaffold) {
+          job = startEngineJob({
+            repoRoot: REPO_ROOT,
+            projectId: id,
+            action: "generate",
+            topic: body.topic?.trim() || title,
+            style: body.style || "tech-glow",
+            lang: body.lang === "th" ? "th" : "en",
+            series: body.series?.trim() || undefined,
+            episode: body.episode ? Number(body.episode) : undefined,
+          })
+        }
+
+        return jsonResponse({ id, job, state: buildStatePayload() }, 201)
+      }
+
+      // Project-specific routes: /api/projects/:id[/sub]
+      const projMatch = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(.+))?$/)
+      if (projMatch) {
+        const projectId = decodeURIComponent(projMatch[1])
+        const sub = projMatch[2]
+        if (!isSafeProjectId(projectId)) {
+          return jsonResponse({ error: "Invalid project id" }, 400)
+        }
+
+        if (!sub && req.method === "PATCH") {
+          const body = (await req.json()) as Record<string, unknown>
+          if (body.status && !VALID_STATUSES.includes(body.status as WorkflowStatus)) {
+            return jsonResponse({ error: "Invalid workflow status" }, 400)
+          }
+          const studioData = loadStudioData(DATA_PATH)
+          upsertProjectOverride(studioData, projectId, body as any)
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (!sub && req.method === "DELETE") {
+          const studioData = loadStudioData(DATA_PATH)
+          const deleted = deleteDraftProject(studioData, projectId)
+          if (!deleted) {
+            return jsonResponse(
+              { error: "Only draft-only ideas can be deleted from the UI. Disk projects are protected." },
+              400
+            )
+          }
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (sub === "cost" && req.method === "PATCH") {
+          const body = (await req.json()) as Partial<ProjectCostOverride> & { reset?: boolean }
+          const { reset, ...patch } = body
+          const studioData = loadStudioData(DATA_PATH)
+          upsertProjectCost(studioData, projectId, patch, Boolean(reset))
+          saveStudioData(DATA_PATH, studioData)
+          const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+          if (refreshed.length > 0) {
+            backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+          }
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (sub === "tokens" && req.method === "POST") {
+          const body = (await req.json()) as Partial<TokenUsageEvent>
+          const ev = sanitizeTokenEvent({ ...body, source: body.source ?? "manual" })
+          if (ev.inputTokens === 0 && ev.outputTokens === 0 && ev.cachedInputTokens === 0) {
+            return jsonResponse({ error: "Enter at least one non-zero token count." }, 400)
+          }
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const proj = projects.find((p) => p.id === projectId)
+          if (proj?.dirPath && proj.source !== "draft-only") {
+            appendProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, ev)
+            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+            if (refreshed.length > 0) {
+              backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+            }
+          } else {
+            const existing = studioData.overrides[projectId]?.cost?.tokenEvents ?? []
+            upsertProjectCost(studioData, projectId, { tokenEvents: [ev, ...existing] })
+            saveStudioData(DATA_PATH, studioData)
+          }
+          return jsonResponse({ event: ev, state: buildStatePayload() }, 201)
+        }
+
+        if (sub && sub.startsWith("tokens/") && req.method === "DELETE") {
+          const eventId = decodeURIComponent(sub.slice("tokens/".length))
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const proj = projects.find((p) => p.id === projectId)
+          if (proj?.dirPath && proj.source !== "draft-only") {
+            removeProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, eventId)
+          }
+          const existingOv = studioData.overrides[projectId]?.cost?.tokenEvents
+          if (existingOv?.some((e) => e.id === eventId)) {
+            upsertProjectCost(studioData, projectId, {
+              tokenEvents: existingOv.filter((e) => e.id !== eventId),
+            })
+            saveStudioData(DATA_PATH, studioData)
+          }
+          if (proj?.dirPath && proj.source !== "draft-only") {
+            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+            if (refreshed.length > 0) {
+              backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+            }
+          }
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (sub === "performance" && req.method === "POST") {
+          const body = (await req.json()) as {
+            platform: PlatformCode
+            url?: string
+            externalId?: string
+            publishedAt?: string
+            views?: number
+            likes?: number
+            comments?: number
+            shares?: number
+            saves?: number
+            followersGained?: number
+            avgWatchPercent?: number
+            ctrPercent?: number
+            notes?: string
+            markPublished?: boolean
+          }
+          if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) {
+            return jsonResponse({ error: "Valid platform (yt, tt, ig, fb, x, li) is required." }, 400)
+          }
+          const studioData = loadStudioData(DATA_PATH)
+          upsertPlatformPerformance(studioData, projectId, body.platform, {
+            url: body.url?.trim() || undefined,
+            externalId: body.externalId?.trim() || undefined,
+            publishedAt: body.publishedAt?.trim() || undefined,
+            views: Number(body.views ?? 0),
+            likes: Number(body.likes ?? 0),
+            comments: Number(body.comments ?? 0),
+            shares: Number(body.shares ?? 0),
+            saves: Number(body.saves ?? 0),
+            followersGained: Number(body.followersGained ?? 0),
+            avgWatchPercent:
+              body.avgWatchPercent !== undefined && String(body.avgWatchPercent) !== ""
+                ? Number(body.avgWatchPercent)
+                : undefined,
+            ctrPercent:
+              body.ctrPercent !== undefined && String(body.ctrPercent) !== ""
+                ? Number(body.ctrPercent)
+                : undefined,
+            notes: body.notes?.trim() || undefined,
+            source: "manual",
+          })
+          if (body.markPublished) {
+            upsertProjectOverride(studioData, projectId, { status: "published" })
+          }
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (sub === "sync-youtube" && req.method === "POST") {
+          const body = (await req.json()) as { urlOrId?: string }
+          const studioData = loadStudioData(DATA_PATH)
+          const existingYt = studioData.overrides[projectId]?.performance?.yt
+          const target = body.urlOrId?.trim() || existingYt?.externalId || existingYt?.url
+          if (!target) {
+            return jsonResponse({ error: "Provide a YouTube URL or 11-character video ID to sync." }, 400)
+          }
+          const stats = await fetchYouTubeVideoStats(REPO_ROOT, target)
+          upsertPlatformPerformance(studioData, projectId, "yt", {
+            url: stats.url,
+            externalId: stats.videoId,
+            publishedAt: stats.publishedAt ?? existingYt?.publishedAt,
+            views: stats.views,
+            likes: stats.likes,
+            comments: stats.comments,
+            shares: existingYt?.shares ?? 0,
+            saves: existingYt?.saves ?? 0,
+            followersGained: existingYt?.followersGained ?? 0,
+            avgWatchPercent: existingYt?.avgWatchPercent,
+            ctrPercent: existingYt?.ctrPercent,
+            notes: existingYt?.notes,
+            source: "youtube-api",
+          })
+          upsertProjectOverride(studioData, projectId, { status: "published" })
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ synced: stats, state: buildStatePayload() })
+        }
+
+        if (sub === "actions" && req.method === "POST") {
+          const body = (await req.json()) as {
+            action: EngineActionId
+            topic?: string
+            style?: string
+            lang?: string
+            series?: string
+            episode?: number
+          }
+          if (!VALID_ACTIONS.includes(body.action)) {
+            return jsonResponse({ error: `Unsupported action: ${body.action}` }, 400)
+          }
+          const job = startEngineJob({
+            repoRoot: REPO_ROOT,
+            projectId,
+            action: body.action,
+            topic: body.topic,
+            style: body.style,
+            lang: body.lang,
+            series: body.series,
+            episode: body.episode,
+          })
+          return jsonResponse({ job, jobs: listJobs() }, 202)
+        }
+      }
+
+      if (pathname === "/api/metrics/import" && req.method === "POST") {
+        const body = (await req.json()) as { content?: string }
+        if (!body.content?.trim()) {
+          return jsonResponse({ error: "Paste CSV or JSON performance data to import." }, 400)
+        }
+        const rows = parseMetricsImport(body.content)
+        if (rows.length === 0) {
+          return jsonResponse({ error: "No valid rows found. Check column headers (projectId, platform, views, ...)." }, 400)
+        }
+        const studioData = loadStudioData(DATA_PATH)
+        let imported = 0
+        for (const row of rows) {
+          if (!isSafeProjectId(row.projectId)) continue
+          upsertPlatformPerformance(studioData, row.projectId, row.platform, row.metrics)
+          imported += 1
+        }
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ imported, state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/tiktok/auth/status" && req.method === "GET") {
+        return jsonResponse(getTikTokAuthStatusPayload())
+      }
+
+      if (pathname === "/api/tiktok/auth/disconnect" && req.method === "POST") {
+        deleteTikTokTokenFile(TUTORIAL_ROOT)
+        return jsonResponse({
+          status: getTikTokAuthStatusPayload(),
+          state: buildStatePayload(),
+        })
+      }
+
+      if (pathname === "/api/tiktok/auth/start" && req.method === "GET") {
+        loadWorkspaceEnv(REPO_ROOT)
+        prunePendingTikTokOAuth()
+        const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri())
+        if (!cfg.clientKey || !cfg.clientSecret) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>TikTok Desktop Credentials Missing</h2>` +
+              `<p>Add <code>TIKTOK_CLIENT_KEY</code> and <code>TIKTOK_CLIENT_SECRET</code> to your <code>.env</code> file, and register this Redirect URI under <strong>Login Kit (Desktop)</strong>:</p>` +
+              `<pre style="background:#161d2b;padding:12px;border-radius:6px;">${escapeHtml(cfg.redirectUri)}</pre>` +
+              `<p><a href="/" style="color:#60a5fa;">← Back to Code Motion Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+        const scopesParam = url.searchParams.get("scopes")
+        const scopes = scopesParam ? parseTikTokScopes(scopesParam) : cfg.scopes
+        const state = randomBytes(16).toString("hex")
+        const codeVerifier = generateTikTokCodeVerifier(64)
+        const codeChallenge = generateTikTokCodeChallenge(codeVerifier)
+
+        pendingTikTokOAuth.set(state, {
+          codeVerifier,
+          redirectUri: cfg.redirectUri,
+          scopes,
+          createdAt: Date.now(),
+        })
+
+        const authorizeUrl = buildTikTokAuthorizeUrl({
+          clientKey: cfg.clientKey,
+          redirectUri: cfg.redirectUri,
+          scopes,
+          state,
+          codeChallenge,
+        })
+        return Response.redirect(authorizeUrl, 302)
+      }
+
+      if (
+        (pathname === "/api/tiktok/callback" || pathname === "/api/tiktok/callback/") &&
+        req.method === "GET"
+      ) {
+        loadWorkspaceEnv(REPO_ROOT)
+        prunePendingTikTokOAuth()
+        const error = url.searchParams.get("error")
+        const errorDesc = url.searchParams.get("error_description")
+        const state = url.searchParams.get("state") || ""
+        const code = url.searchParams.get("code") || ""
+
+        if (error) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>TikTok Authorization Cancelled</h2>` +
+              `<p>${escapeHtml(error)}: ${escapeHtml(errorDesc || "Authorization was not granted.")}</p>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+
+        const pending = pendingTikTokOAuth.get(state)
+        pendingTikTokOAuth.delete(state)
+        if (!pending || !code) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>Invalid or Expired TikTok OAuth State</h2>` +
+              `<p>Please start the connection again from Code Motion Studio.</p>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+
+        const cfg = loadTikTokClientConfig(pending.redirectUri)
+        if (!cfg.clientKey || !cfg.clientSecret) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;">` +
+              `<h2>Missing TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET</h2>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            500
+          )
+        }
+
+        const token = await exchangeTikTokAuthCode({
+          clientKey: cfg.clientKey,
+          clientSecret: cfg.clientSecret,
+          code,
+          redirectUri: pending.redirectUri,
+          codeVerifier: pending.codeVerifier,
+        })
+        writeTikTokTokenFile(TUTORIAL_ROOT, token)
+
+        return htmlResponse(
+          `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+            `<h2>✅ TikTok Connected</h2>` +
+            `<p>Saved local token to <code>examples/tutorial/.tiktok-token.json</code>.</p>` +
+            `<p>Scopes: <code>${escapeHtml(token.scope || pending.scopes.join(","))}</code></p>` +
+            `<p>Redirecting back to Code Motion Studio...</p>` +
+            `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, "*"); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
+            `<p><a href="/?tiktok=connected" style="color:#60a5fa;">Continue to Studio →</a></p>` +
+            `</body></html>`
+        )
+      }
+
+      if (pathname === "/api/channels/sync-all" && req.method === "POST") {
+        const studioData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, studioData)
+        const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
+        const results: Array<{ platform: SocialChannelPlatform; ok: boolean; detail: string }> = []
+
+        for (const p of SOCIAL_CHANNEL_PLATFORMS) {
+          if (p !== "yt" && !channels[p].apiConfigured) {
+            results.push({
+              platform: p,
+              ok: false,
+              detail: `Missing ${channels[p].missingEnvKeys.join(" & ")}`,
+            })
+            continue
+          }
+          try {
+            const res = await syncSocialChannel(REPO_ROOT, p, projects, studioData)
+            results.push({
+              platform: p,
+              ok: true,
+              detail: `${res.channel.posts.length} posts (${res.matchedCount} matched)`,
+            })
+          } catch (err) {
+            results.push({
+              platform: p,
+              ok: false,
+              detail: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ results, state: buildStatePayload() })
+      }
+
+      const chanMatch = pathname.match(/^\/api\/channels\/(yt|tt|ig|fb)\/(sync|profile|add-post|link|import)$/)
+      if (chanMatch) {
+        const platform = chanMatch[1] as SocialChannelPlatform
+        const op = chanMatch[2]
+
+        if (op === "sync" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as { handleOrUrl?: string }
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const result = await syncSocialChannel(
+            REPO_ROOT,
+            platform,
+            projects,
+            studioData,
+            body.handleOrUrl
+          )
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ ...result, state: buildStatePayload() })
+        }
+
+        if (op === "profile" && req.method === "PATCH") {
+          const body = (await req.json()) as { handleOrUrl?: string; followerCount?: number }
+          const studioData = loadStudioData(DATA_PATH)
+          const channel = updateChannelProfileState(REPO_ROOT, platform, studioData, body)
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ channel, state: buildStatePayload() })
+        }
+
+        if (op === "add-post" && req.method === "POST") {
+          const body = (await req.json()) as {
+            url?: string
+            title?: string
+            views?: number
+            likes?: number
+            comments?: number
+            shares?: number
+            saves?: number
+            followersGained?: number
+            projectId?: string
+          }
+          if (!body.url?.trim()) {
+            return jsonResponse({ error: "Post URL is required." }, 400)
+          }
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const res = await addManualOrOembedChannelPost(REPO_ROOT, platform, projects, studioData, {
+            url: body.url,
+            title: body.title,
+            views: body.views,
+            likes: body.likes,
+            comments: body.comments,
+            shares: body.shares,
+            saves: body.saves,
+            followersGained: body.followersGained,
+            projectId: body.projectId,
+          })
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ ...res, state: buildStatePayload() }, 201)
+        }
+
+        if (op === "link" && req.method === "POST") {
+          const body = (await req.json()) as { externalId?: string; projectId?: string | null }
+          if (!body.externalId) return jsonResponse({ error: "externalId is required." }, 400)
+          const studioData = loadStudioData(DATA_PATH)
+          if (!studioData.channelSyncs) studioData.channelSyncs = {}
+          const all = getAllChannelSyncStates(REPO_ROOT, studioData)
+          const channel = all[platform]
+          const post = channel.posts.find((p) => p.externalId === body.externalId)
+          if (!post) return jsonResponse({ error: "Post not found." }, 404)
+
+          if (!body.projectId) {
+            post.matchedProjectId = undefined
+            post.matchConfidence = 0
+            post.matchReason = undefined
+            post.linkedManually = false
+          } else {
+            if (!isSafeProjectId(body.projectId)) {
+              return jsonResponse({ error: "Invalid projectId." }, 400)
+            }
+            for (const other of channel.posts) {
+              if (other.externalId !== post.externalId && other.matchedProjectId === body.projectId) {
+                other.matchedProjectId = undefined
+                other.matchConfidence = 0
+                other.linkedManually = false
+              }
+            }
+            post.matchedProjectId = body.projectId
+            post.matchConfidence = 1
+            post.matchReason = "Manual link"
+            post.linkedManually = true
+
+            const prev = studioData.overrides[body.projectId]?.performance?.[platform]
+            upsertPlatformPerformance(studioData, body.projectId, platform, {
+              url: post.url,
+              externalId: post.externalId,
+              publishedAt: post.publishedAt ?? prev?.publishedAt,
+              views: Math.max(post.views, prev?.views ?? 0),
+              likes: Math.max(post.likes, prev?.likes ?? 0),
+              comments: Math.max(post.comments, prev?.comments ?? 0),
+              shares: Math.max(post.shares, prev?.shares ?? 0),
+              saves: Math.max(post.saves, prev?.saves ?? 0),
+              followersGained: prev?.followersGained ?? 0,
+              avgWatchPercent: prev?.avgWatchPercent,
+              ctrPercent: prev?.ctrPercent,
+              notes: prev?.notes,
+              source:
+                post.source === "youtube-rss" || post.source === "youtube-public"
+                  ? "youtube-auto"
+                  : post.source,
+            })
+            upsertProjectOverride(studioData, body.projectId, { status: "published" })
+          }
+
+          // Keep legacy youtubeSync in sync too
+          if (platform === "yt" && studioData.youtubeSync) {
+            const legacy = studioData.youtubeSync.videos.find((v) => v.videoId === body.externalId)
+            if (legacy) {
+              legacy.matchedProjectId = post.matchedProjectId
+              legacy.matchConfidence = post.matchConfidence
+              legacy.matchReason = post.matchReason
+              legacy.linkedManually = post.linkedManually
+            }
+          }
+
+          studioData.channelSyncs[platform] = channel
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (op === "import" && req.method === "POST") {
+          const body = (await req.json()) as { externalId?: string }
+          if (!body.externalId) return jsonResponse({ error: "externalId is required." }, 400)
+          const studioData = loadStudioData(DATA_PATH)
+          if (!studioData.channelSyncs) studioData.channelSyncs = {}
+          const all = getAllChannelSyncStates(REPO_ROOT, studioData)
+          const channel = all[platform]
+          const post = channel.posts.find((p) => p.externalId === body.externalId)
+          if (!post) return jsonResponse({ error: "Post not found." }, 404)
+
+          const id = slugifyProjectId(post.title) || `${platform}-${post.externalId.slice(-8).toLowerCase()}`
+          upsertProjectOverride(studioData, id, {
+            title: post.title,
+            topic: post.title,
+            status: "published",
+            style: "custom",
+            lang: /[\u0E00-\u0E7F]/.test(post.title) ? "th" : "en",
+            hookText: post.description?.split("\n")[0]?.slice(0, 180),
+            notes: `Auto-imported from ${platform.toUpperCase()} (${post.url})`,
+            targetPlatforms: [platform],
+            isDraftOnly: true,
+          })
+          upsertPlatformPerformance(studioData, id, platform, {
+            url: post.url,
+            externalId: post.externalId,
+            publishedAt: post.publishedAt,
+            views: post.views,
+            likes: post.likes,
+            comments: post.comments,
+            shares: post.shares,
+            saves: post.saves,
+            followersGained: 0,
+            source:
+              post.source === "youtube-rss" || post.source === "youtube-public"
+                ? "youtube-auto"
+                : post.source,
+          })
+          post.matchedProjectId = id
+          post.matchConfidence = 1
+          post.matchReason = `Imported from ${platform.toUpperCase()}`
+          post.linkedManually = true
+          studioData.channelSyncs[platform] = channel
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ id, state: buildStatePayload() }, 201)
+        }
+      }
+
+      if (pathname === "/api/youtube/sync" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as { handleOrUrl?: string }
+        const studioData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, studioData)
+        const result = await syncYouTubeChannel(REPO_ROOT, projects, studioData, body.handleOrUrl)
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ ...result, state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/youtube/link" && req.method === "POST") {
+        const body = (await req.json()) as { videoId?: string; projectId?: string | null }
+        if (!body.videoId) {
+          return jsonResponse({ error: "videoId is required." }, 400)
+        }
+        const studioData = loadStudioData(DATA_PATH)
+        const sync = studioData.youtubeSync
+        if (!sync) {
+          return jsonResponse({ error: "Run YouTube Auto-Detect first." }, 400)
+        }
+        const video = sync.videos.find((v) => v.videoId === body.videoId)
+        if (!video) {
+          return jsonResponse({ error: `Detected video "${body.videoId}" not found.` }, 404)
+        }
+
+        if (!body.projectId) {
+          video.matchedProjectId = undefined
+          video.matchConfidence = 0
+          video.matchReason = undefined
+          video.linkedManually = false
+          saveStudioData(DATA_PATH, studioData)
+          return jsonResponse({ state: buildStatePayload() })
+        }
+
+        if (!isSafeProjectId(body.projectId)) {
+          return jsonResponse({ error: "Invalid projectId." }, 400)
+        }
+
+        // Clear any other video linked to the same projectId
+        for (const other of sync.videos) {
+          if (other.videoId !== video.videoId && other.matchedProjectId === body.projectId) {
+            other.matchedProjectId = undefined
+            other.matchConfidence = 0
+            other.linkedManually = false
+          }
+        }
+
+        video.matchedProjectId = body.projectId
+        video.matchConfidence = 1
+        video.matchReason = "Manual link"
+        video.linkedManually = true
+
+        const existingYt = studioData.overrides[body.projectId]?.performance?.yt
+        upsertPlatformPerformance(studioData, body.projectId, "yt", {
+          url: video.url,
+          externalId: video.videoId,
+          publishedAt: video.publishedAt ?? existingYt?.publishedAt,
+          views: Math.max(video.views, existingYt?.views ?? 0),
+          likes: Math.max(video.likes, existingYt?.likes ?? 0),
+          comments: Math.max(video.comments, existingYt?.comments ?? 0),
+          shares: existingYt?.shares ?? 0,
+          saves: existingYt?.saves ?? 0,
+          followersGained: existingYt?.followersGained ?? 0,
+          avgWatchPercent: existingYt?.avgWatchPercent,
+          ctrPercent: existingYt?.ctrPercent,
+          notes: existingYt?.notes,
+          source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
+        })
+        upsertProjectOverride(studioData, body.projectId, { status: "published" })
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/youtube/import" && req.method === "POST") {
+        const body = (await req.json()) as { videoId?: string }
+        if (!body.videoId) return jsonResponse({ error: "videoId is required." }, 400)
+        const studioData = loadStudioData(DATA_PATH)
+        const video = studioData.youtubeSync?.videos.find((v) => v.videoId === body.videoId)
+        if (!video) return jsonResponse({ error: "Detected video not found." }, 404)
+
+        const id = slugifyProjectId(video.title) || `yt-${video.videoId.toLowerCase()}`
+        upsertProjectOverride(studioData, id, {
+          title: video.title,
+          topic: video.title,
+          status: "published",
+          style: "custom",
+          lang: /[\u0E00-\u0E7F]/.test(video.title) ? "th" : "en",
+          hookText: video.description?.split("\n")[0]?.slice(0, 180),
+          notes: `Auto-imported from YouTube (${video.url})`,
+          targetPlatforms: ["yt"],
+          isDraftOnly: true,
+        })
+        upsertPlatformPerformance(studioData, id, "yt", {
+          url: video.url,
+          externalId: video.videoId,
+          publishedAt: video.publishedAt,
+          views: video.views,
+          likes: video.likes,
+          comments: video.comments,
+          shares: 0,
+          saves: 0,
+          followersGained: 0,
+          source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
+        })
+        video.matchedProjectId = id
+        video.matchConfidence = 1
+        video.matchReason = "Imported from YouTube"
+        video.linkedManually = true
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ id, state: buildStatePayload() }, 201)
+      }
+
+      if (pathname === "/api/ideas/save" && req.method === "POST") {
+        const idea = (await req.json()) as IdeaSuggestion
+        if (!idea?.title) return jsonResponse({ error: "Idea title required" }, 400)
+        const studioData = loadStudioData(DATA_PATH)
+        saveOrUpdateIdea(studioData, idea)
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/ideas/promote" && req.method === "POST") {
+        const body = (await req.json()) as { idea: IdeaSuggestion; scaffold?: boolean }
+        const idea = body.idea
+        if (!idea?.title) return jsonResponse({ error: "Idea payload required" }, 400)
+        const id = slugifyProjectId(idea.title) || `idea-${Date.now()}`
+        const studioData = loadStudioData(DATA_PATH)
+        upsertProjectOverride(studioData, id, {
+          title: idea.title,
+          topic: idea.title,
+          status: body.scaffold ? "in-progress" : "draft",
+          style: idea.style || "tech-glow",
+          lang: idea.lang || "en",
+          series: idea.series,
+          hookText: idea.hook,
+          notes: [
+            idea.rationale ? `Rationale: ${idea.rationale}` : "",
+            idea.followerAngle ? `Follower angle: ${idea.followerAngle}` : "",
+            idea.pollPrompt ? `Poll prompt: ${idea.pollPrompt}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          priority: "high",
+          targetPlatforms: idea.platforms?.length ? idea.platforms : ["yt", "tt", "ig"],
+          isDraftOnly: !body.scaffold,
+        })
+        saveOrUpdateIdea(studioData, { ...idea, promotedProjectId: id })
+        saveStudioData(DATA_PATH, studioData)
+
+        let job = null
+        if (body.scaffold) {
+          job = startEngineJob({
+            repoRoot: REPO_ROOT,
+            projectId: id,
+            action: "generate",
+            topic: idea.title,
+            style: idea.style || "tech-glow",
+            lang: idea.lang === "th" ? "th" : "en",
+            series: idea.series,
+          })
+        }
+
+        return jsonResponse({ id, job, state: buildStatePayload() }, 201)
+      }
+
+      if (pathname === "/api/advisor/ai" && req.method === "POST") {
+        const body = (await req.json()) as { focus?: string }
+        const studioData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, studioData)
+        const report = buildGrowthReport(REPO_ROOT, projects, studioData)
+        const result = await runAiGrowthAdvisor(
+          REPO_ROOT,
+          projects,
+          report,
+          body.focus?.trim() || "Grow followers fastest across YouTube Shorts, TikTok, and Instagram Reels"
+        )
+        studioData.aiAdviceHistory.unshift({
+          at: new Date().toISOString(),
+          provider: result.provider,
+          focus: body.focus?.trim() || "Follower Growth",
+          summary: result.summary,
+          ideas: result.ideas,
+          followerTactics: result.followerTactics,
+        })
+        studioData.aiAdviceHistory = studioData.aiAdviceHistory.slice(0, 12)
+        for (const idea of result.ideas) {
+          saveOrUpdateIdea(studioData, idea)
+        }
+        saveStudioData(DATA_PATH, studioData)
+        return jsonResponse({ result, state: buildStatePayload() })
+      }
+
+      return jsonResponse({ error: "Not found" }, 404)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return jsonResponse({ error: message }, 500)
+    }
+  },
+})
+
+console.log(`
+┌─────────────────────────────────────────────────────────────┐
+│  CODE-MOTION STUDIO  ·  Broadcast Pipeline & Growth Deck   │
+│  http://${server.hostname}:${server.port}                                       │
+│  Workspace: ${REPO_ROOT}
+└─────────────────────────────────────────────────────────────┘
+`)
+
+// Auto-detect & sync configured social channels on startup if older than 10 minutes
+void (async () => {
+  try {
+    const studioData = loadStudioData(DATA_PATH)
+    const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
+    const projects = scanAllProjects(REPO_ROOT, studioData)
+    let dirty = false
+
+    for (const p of SOCIAL_CHANNEL_PLATFORMS) {
+      if (p !== "yt" && !channels[p].apiConfigured) continue
+      const last = channels[p].lastSyncedAt ? Date.parse(channels[p].lastSyncedAt!) : 0
+      if (Date.now() - last <= 10 * 60_000) continue
+      try {
+        const res = await syncSocialChannel(REPO_ROOT, p, projects, studioData)
+        dirty = true
+        console.log(
+          `[${p.toUpperCase()} Auto-Detect] ${res.channel.handle} (${res.channel.followerLabel ?? "followers n/a"}) · ${res.channel.posts.length} posts · ${res.matchedCount} auto-matched`
+        )
+      } catch (err) {
+        console.warn(
+          `[${p.toUpperCase()} Auto-Detect] Startup sync skipped: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    if (dirty) {
+      saveStudioData(DATA_PATH, studioData)
+    }
+  } catch (err) {
+    console.warn(
+      `[Social Auto-Detect] Startup sync skipped: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+})()

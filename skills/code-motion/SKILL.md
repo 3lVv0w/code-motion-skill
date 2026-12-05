@@ -18,7 +18,9 @@ output: never commit them, re-render instead.
 | Request                              | Workflow                         |
 | ------------------------------------ | -------------------------------- |
 | First video in this repo             | [Set up](#set-up), then New video |
-| New video                            | [New video](#new-video)          |
+| New video (hand-crafted or ad)       | [New video](#new-video)          |
+| Batch / autonomous pipeline          | `bun run generate` / `bun run pipeline` (see REFERENCE.md) |
+| Visual project board & analytics     | `bun run ui` (Code Motion Studio UI at `http://127.0.0.1:4310`) |
 | Change text, numbers or scenes       | [Edit](#edit-a-video)            |
 | "I lost the MP4", "render it again"  | [Re-render](#re-render)          |
 
@@ -30,17 +32,22 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
 
 ## New video
 
-1. **Brief.** Get topic and audience, language, length (default 20–30 s; up to 120 s for documentaries or loops), aspect ratio (16:9,
-   9:16 or both; see REFERENCE.md), frame rate (60 by default for smooth motion), brand
-   assets (logo file if any, fonts, colours), and whether they want voiceover narration (free
-   Edge TTS first; if Edge fails and `ELEVENLABS_API_KEY` is set in `.env`, ElevenLabs for every
-   beat) on top of the synthesized
+1. **Brief.** Get topic and audience, format (`explainer` or commercial `ad`), language, length (default 20–30 s; up to 120 s for documentaries or loops), aspect ratio (16:9,
+   9:16, 1:1 square, or multiple; see REFERENCE.md), frame rate (60 by default for smooth motion), brand
+   assets (logo file if any, fonts, colours, copyright owner/year, and social handle/platforms for the
+   Subscribe & Follow or commercial CTA — defaulting to `BRAND` in `src/config.ts` / `.env`), and whether they want voiceover narration (free
+   Edge TTS first; ElevenLabs when `ELEVENLABS_API_KEY` is set; or Paxa Labs via `--engine paxa` with `PAXALABS_API_KEY` for native Thai/Isan/multi-speaker casts) on top of the synthesized
    sound, and if so the voice style (gender, accent, tone). Pick the voice and ElevenLabs model
    from the tables in REFERENCE.md. Ask once, in a single question, for whatever is missing.
-2. **Style prompt.** Ask the user to pick a style on
+2. **Style prompt.** Either pick one of the 19 built-in style engines in `examples/tutorial/src/style/`
+   (indexed in `src/style/registry.js` / `window.STYLE_CATALOG`) with its matching template in
+   `prompts/<style>.md` (`flat-science`, `tech-glow`, `chalkboard-math`, `risograph`, `retro-crt`,
+   `synthwave`, `film-noir`, `whiteboard`, `watercolor`, `clay-iso`, `editorial-map`,
+   `product-launch-keynote`, `vintage-lithograph`, `wireframe`, `low-poly`, `voxel-diorama`,
+   `manga`, `blueprint`, `music-video`), OR ask the user to pick another style on
    https://www.futurepedia.io/resources/ai-style-atlas/view, copy its prompt, and save it as
    `prompts/<style>.md`. Read all of it: its reference code, helper library and sound kit are the
-   style guide. Copy the helper library and sound kit into `src/lib/` or `src/style/`.
+   style guide. Copy any third-party helper library and sound kit into `src/lib/` or `src/style/`.
 3. **Facts.** Take features and wording from the codebase, docs, or research, not from memory. Any number
    you invent is listed as illustrative in the storyboard and the README.
 4. **Storyboard first.** Write an HTML page with one canvas panel per beat (6–10),
@@ -49,15 +56,41 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    inside its time range (about 2.2 English words per second) and name the exact voice. Show it
    (artifact if your tools allow, else the file path) and wait for approval.
 5. **Build** `src/videos/<id>/timing.js`, `visuals.js` and `score.js` as storyboarded, and register
-   the id in `src/videos/index.ts`. Put every event time in the shared timing table (REFERENCE.md)
-   and read it from both scripts, so sound and picture times match exactly. For 9:16, decide
-   between stacked panels and a native tall page with a scrolling camera (REFERENCE.md). For a
-   voiceover, write `narration.json` with one entry per beat and run `bun run voiceover <id>`
-   (see REFERENCE.md); fix any beat it reports as overrunning before you go on.
-6. **Preview.** Run `bun run render <id> --audio`, then `bun run studio`, and tell the user they can
-   scrub it at http://localhost:3000. Run the checklist below.
-7. **Render** with `bun run render <id>`. Output is in `out/<id>.mp4`.
-8. **Ship.** Commit on a branch. Push or open a PR only when asked.
+   the id in `src/videos/index.ts` (or `projects/<id>/` + `projects/index.ts` for local projects;
+   `bun run generate --topic "..."` can scaffold explainers or `--format ad` commercials). Set
+   `lang: 'th'` or `'en'` (and optional `brand`, `safeMode`, `logo`, `captionTheme`, `highlightWords`,
+   `presenter`, `series`, `engagementPrompts`, `progressBar`; see REFERENCE.md) on `window.VIDEOS[<id>]`
+   so the automatic `VideoCanvas` overlays (copyright watermark, `#buildwith<platform>` badge,
+   final-4-second Subscribe/Follow or commercial CTA pill, Creator Growth overlays, and word-timed
+   `KineticCaptions`) render cleanly without colliding with scene artwork. Put every event time in the
+   shared timing table (REFERENCE.md) and read it from both scripts, using `k.sfx` (`pop`, `click`,
+   `whoosh`, `subDrop`, `riser`) in `score.js` so sound and picture times match exactly. Use
+   `LAYOUT.viewport(W, H)` (`vp.safe`, `vp.captionBottom`; pass `{ mode: 'ad' }` for paid-ad safe
+   zones and `window.ADKIT` for commercial product ads). For 9:16, decide between stacked panels and a
+   native tall page with a scrolling camera (REFERENCE.md); for 1:1 (1080×1080), register `<id>-square`
+   via `square.js` or pass `--aspect 1:1` / `--square`. For satellite/globe/flag/state/choropleth map
+   clips via [mapcast](https://github.com/21prnv/mapcast), write `maps.json`, run `bun run mapcast <id>`,
+   attach the generated clips via `clips` (or still PNGs via `images`) on `window.VIDEOS[<id>]`, and
+   pass the printed satellite credit line to `brand.attribution` (see REFERENCE.md). For a voiceover,
+   write `narration.json` with one entry per beat (optional `hooks` for A/B testing, `chapter` for
+   YouTube chapters, `cast`/`effect` for multi-speaker scripts) and run `bun run voiceover-beats <id>`
+   (writes audio + word-timed `captions.json` + `.srt`) or `bun run voiceover <id>` (supports `cast`,
+   `effect`, and `--engine paxa`); fix any beat it reports as overrunning before you go on. For
+   background music, either schedule a procedural bed inside `score.js`
+   (`k.music('lofi'|'tech'|'noir'|'doc'|'cinematic'|'upbeat', 0, D, { underVoice: true })`) or write
+   `music.json` and run `bun run music <id>` (supports free offline `procedural`, free local `acestep`
+   / `acestep-hf`, plus `lyria` and `elevenlabs`, auto-ducked by `VideoCanvas.tsx`).
+6. **Preview & Lint.** Run `bun run render <id> --audio`, then `bun run studio` (timeline scrubber at
+   http://localhost:3000) or `bun run ui` (Code Motion Studio dashboard at http://127.0.0.1:4310).
+   Run `bun run lint-stills <id>` to catch text clipping, safe-zone issues, and caption overlaps, then
+   work through the checklist below.
+7. **Render & Package.** Render with `bun run render <id>` (applies `-14 LUFS` loudness normalization
+   automatically via `audio-polish.ts`; add `--loop` for seamless looping shorts, or use
+   `bun run variants <id>` for hook × language × aspect batches). Generate covers with
+   `bun run thumbnail <id> --variants` and export social metadata with `bun run social <id>`. Output is
+   in `out/<id>.mp4` (or `projects/<id>/out/`).
+8. **Ship.** Commit on a branch. Push, open a PR, or run `bun run schedule` / `bun run pipeline`
+   (Safe Mode by default; `--publish` only when asked).
 
 ## Edit a video
 
@@ -73,8 +106,12 @@ Run the checklist on the changed beats, then re-render.
 ```bash
 bun install
 # if src/lib/ or src/style/ are gitignored, copy them from prompts/<style>.md first
-bun run voiceover <id>   # only if the video has narration.json
-bun run render <id>      # writes public/<id>.wav, then out/<id>.mp4
+bun run mapcast <id>          # only if the video has maps.json
+bun run voiceover-beats <id>  # or `bun run voiceover <id>` if the video has narration.json
+bun run music <id>            # only if the video has music.json
+bun run lint-stills <id>      # verify text bounds, safe zones & caption clearance
+bun run render <id>           # writes public/<id>.wav, out/<id>.mp4 (-14 LUFS polished)
+bun run thumbnail <id> --variants  # optional 16:9 YouTube thumb + 9:16 profile-grid cover
 ```
 
 For an older version, check out its commit in a worktree first. The result matches in picture and
@@ -85,7 +122,8 @@ sound but is not byte-identical (float rounding moves a few audio samples by 1 L
 Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome app? see
 "Stills without Chrome" in REFERENCE.md) and look at each one:
 
-- [ ] No text overflows its box or overlaps another label (the most common bug).
+- [ ] No text overflows its box, violates platform safe zones (`LAYOUT.ZONES` / `LAYOUT.AD_ZONES`), or
+      overlaps captions/another label: run `bun run lint-stills <id>` and verify 0 errors.
 - [ ] Frame 0 is a clean cover, not half-drawn objects.
 - [ ] Every font the video uses is in `public/fonts/fonts.css` and `FONT_SPECS`; otherwise it
       silently renders in a fallback font.
@@ -95,6 +133,11 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
 - [ ] Ink stays inside the safe margin on every still, page furniture excluded:
       `bun scripts/inkbox.ts 64 out/<id>-*.png --ignore x,y,w,h` exits 0 (REFERENCE.md, Checks).
 - [ ] The logo, if the brand has one, is the real file, not redrawn.
+- [ ] Copyright watermark (`© <year> <owner>`), auto-detected AI platform badge (`[logo] #buildwith<platform>`
+      e.g. `#buildwithgemini`, `#buildwithclaude` when running inside an AI platform), and final-4-second
+      Subscribe & Follow social CTA render cleanly in the right language (`lang` set on `window.VIDEOS[<id>]`),
+      with no overlap against captions or titles in 16:9, 9:16, and 1:1; any `social.json` copy also includes
+      copyright, social CTA, and the detected `#buildwith<platform>` hashtag.
 - [ ] Every number is real or marked illustrative.
 - [ ] With a voiceover: `bun run voiceover <id>` exits 0 (no beat overruns), it used the voice the
       storyboard named, and `public/<id>-voice.mp3` is no longer than the video.
@@ -102,13 +145,22 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
       the narration), one without renders with `{}`. Say which mode was used.
 - [ ] Every sound the score asks for is supported by the sound kit in `src/lib/`; unsupported
       options are silently ignored, so listen to the WAV.
-- [ ] Mix levels: `ffmpeg -i out/<id>.mp4 -vn -af volumedetect -f null - 2>&1 | grep _volume`
-      shows `max_volume` between -6 and -1 dB.
+- [ ] Mix levels: `bun run render` normalizes to `-14 LUFS` / `-1.5 dBTP` via `audio-polish.ts`
+      (pass `--no-normalize` to skip, `--loop` for seamless looping shorts); confirm
+      `ffmpeg -i out/<id>.mp4 -vn -af volumedetect -f null - 2>&1 | grep _volume` shows `max_volume`
+      between -6 and -1 dB.
 - [ ] No unplanned silence: `ffmpeg -i out/<id>.mp4 -vn -af silencedetect=noise=-50dB:d=1 -f null - 2>&1 | grep silence_`
       lists only pauses the storyboard planned.
 
 ## Rules
 
+- Every rendered video must include a visible copyright notice (subtle watermark throughout), a
+  Subscribe & Follow social media invitation (animated pill in the final ~4 seconds), and — when an
+  AI coding platform is detected (Gemini / Antigravity, Claude Code, Codex, Cursor, Windsurf,
+  Copilot, etc.) — its matching vector logo and `#buildwith<platform>` hashtag badge (enforced
+  automatically by `VideoCanvas.tsx` via `drawBrandOverlay` and `src/lib/aiPlatform.ts`, configurable
+  via `src/config.ts`, `.env` `REMOTION_AI_PLATFORM`, `--ai-platform <id|none>`, or per-video `brand`
+  overrides).
 - Deterministic frames: seeded RNG only, never `Math.random()` or `Date.now()`.
 - Self-host fonts in `public/fonts/` so renders work offline and stay the same. If the style's
   fonts lack the video's script (Thai, Japanese…), add a matching font for that script only; see
@@ -117,4 +169,4 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
   `.prettierignore`.
 - If `src/lib/` or `src/style/` are gitignored, a fresh clone cannot build: say so in the README
   and in the Re-render steps.
-- Ask before installing packages. Never commit `out/`, `public/*.wav`, `public/*.mp3`, or `.env`.
+- Ask before installing packages. Never commit `out/`, `public/maps/`, `public/*.wav`, `public/*.mp3`, or `.env`.

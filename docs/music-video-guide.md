@@ -1,40 +1,34 @@
-# Suno Music Video Creation Guide with Code-Motion
+# AI Music Video Creation Guide with Code-Motion
 
-This guide explains how to produce production-grade **Music Videos (MV)** featuring **AI Background Art + Kinetic Lyrics & Beat-Sync** in 9:16 (TikTok, Reels, Shorts) or 16:9 (YouTube) format using songs generated from Suno AI.
+This guide explains how to produce production-grade **Music Videos (MV)** featuring **AI Background Art + Kinetic Lyrics & Beat-Sync** in 9:16 (TikTok, Reels, Shorts), 1:1 (Feed), or 16:9 (YouTube) at 60 fps using songs from **Suno AI** or generated locally/via API with `bun run music <id>` (ACE-Step 1.5, Gemini Lyria, ElevenLabs Music, or procedural synth).
 
 ---
 
 ## 🏗️ Architecture Overview
 
-The MV architecture cleanly decouples the song audio, scenic backgrounds, lyrics timestamps, and motion rendering:
+The MV architecture uses the built-in `src/style/music-video.js` style engine (`window.MV`, registered in `src/style/registry.js`) and cleanly decouples your personal song audio, scenic backgrounds, lyrics timestamps, and motion rendering inside a gitignored `projects/<video-id>/` directory:
 
-```
-examples/tutorial/
-├── public/
-│   ├── <video-id>-music.mp3       # Suno Master Audio Track (gitignored)
-│   └── images/<video-id>/         # AI Background scenes (scene1.jpg, scene2.jpg...)
-└── src/
-    └── videos/
-        ├── index.ts               # Video registry
-        └── <video-id>/            # Video composition scripts
-            ├── lyrics.json        # Timestamped lyrics and scene sequence
-            ├── music-video.js     # Beat-sync, Ken Burns, lighting & typography helper
-            └── visuals.js         # Canvas render function & video definition
+```text
+projects/<video-id>/                   # Personal MV project (gitignored)
+├── <video-id>-music.mp3               # Master audio track (synced to public/ on render)
+├── images/<video-id>/                 # AI background scenes (scene1.jpg, scene2.jpg...)
+├── lyrics.json                        # Timestamped lyrics and scene sequence
+├── visuals.js                         # Canvas render function & window.VIDEOS registration
+└── out/                               # Rendered MP4, stills & thumbnails (gitignored)
+
+examples/tutorial/src/style/
+└── music-video.js                     # Built-in window.MV beat-sync, Ken Burns & lyrics engine
 ```
 
-> **Git Hygiene Notice**: All generated media files, audio tracks (`*.mp3`, `*.wav`), and rendered video outputs (`out/*.mp4`) are excluded by `.gitignore` to keep the repository lightweight.
+> **Git Hygiene Notice**: Local `projects/*`, audio tracks (`*.mp3`, `*.wav`), and rendered video outputs (`out/*.mp4`) are excluded by `.gitignore` to keep the repository lightweight. Register your project in `projects/index.ts`.
 
 ---
 
 ## 🚀 Step-by-Step Workflow
 
-### Step 1: Export Audio from Suno
-1. Download the track from Suno AI as `.mp3` or `.wav`.
-2. Note the track's **BPM** (tempo) displayed in Suno (e.g. 120, 95, 140).
-3. Place the file into:
-   ```bash
-   examples/tutorial/public/<video-id>-music.mp3
-   ```
+### Step 1: Prepare or Generate Your Audio Track
+- **Option A — Suno AI:** Download the track as `.mp3` or `.wav`, note the **BPM** (e.g. 120, 95, 140), and save it to `projects/<video-id>/<video-id>-music.mp3` (or `examples/tutorial/public/<video-id>-music.mp3`).
+- **Option B — Built-in `bun run music <video-id>`:** Write a `music.json` spec in `projects/<video-id>/` and generate a track with free local **ACE-Step 1.5** (`bash scripts/setup-acestep.sh --start`), Hugging Face ZeroGPU (`acestep-hf`), **Gemini Lyria** (`lyria`), **ElevenLabs Music** (`elevenlabs`), or free offline `procedural` synth.
 
 ---
 
@@ -122,18 +116,24 @@ The `window.MV` helper provides production-ready effects:
 
 ---
 
-### Step 5: Preview & Render
+### Step 5: Preview, Lint, Render & Thumbnail
 
-1. **Interactive Browser Preview**:
+Run from `examples/tutorial/`:
+
+1. **Interactive Browser Preview:**
    ```bash
-   bun run studio
+   bun run studio                  # Remotion timeline scrubber at http://localhost:3000
+   bun run ui                      # Code Motion Studio dashboard at http://127.0.0.1:4310
    ```
 
-2. **Render Final MP4 Video**:
+2. **Check Text Bounds & Safe Zones:**
+   ```bash
+   bun run lint-stills <video-id>
+   ```
+
+3. **Render Final MP4 Video** (automatically normalized to `-14 LUFS` via `audio-polish.ts`, with automatic copyright watermark, `#buildwith<platform>` badge, and final-4s Subscribe/Follow CTA):
    ```bash
    bun run render <video-id>
+   bun run thumbnail <video-id> --variants
    ```
-   Output will be generated at:
-   ```bash
-   examples/tutorial/out/<video-id>.mp4
-   ```
+   Output is written to `projects/<video-id>/out/<video-id>.mp4` (or `examples/tutorial/out/<video-id>.mp4` for built-in compositions).

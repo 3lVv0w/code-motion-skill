@@ -1,40 +1,34 @@
-# คู่มือการสร้าง Music Video (MV) จากเพลง Suno ด้วย Code-Motion
+# คู่มือการสร้าง Music Video (MV) ด้วย Code-Motion (Suno & AI Music)
 
-คู่มือนี้สรุปขั้นตอนทั้งหมดในการสร้าง **Music Video (MV) สไตล์ AI Background Art + Kinetic Lyrics & Beat-Sync** ในสัดส่วน 9:16 (TikTok, Reels, Shorts) หรือ 16:9 (YouTube) โดยใช้เพลงที่แต่งจาก Suno AI
+คู่มือนี้สรุปขั้นตอนการสร้าง **Music Video (MV) สไตล์ AI Background Art + Kinetic Lyrics & Beat-Sync** ในสัดส่วน 9:16 (TikTok, Reels, Shorts), 1:1 (Feed) หรือ 16:9 (YouTube) ที่ 60 fps โดยใช้เพลงจาก **Suno AI** หรือสร้างผ่านคำสั่ง `bun run music <id>` (ACE-Step 1.5, Gemini Lyria, ElevenLabs Music หรือ procedural synth)
 
 ---
 
 ## 🏗️ โครงสร้างของระบบ Music Video
- 
-ระบบ MV ถูกออกแบบให้แยกเลเยอร์ชัดเจนเพื่อให้ปรับแต่งและสลับเพลงได้ง่าย:
 
-```
-examples/tutorial/
-├── public/
-│   ├── <video-id>-music.mp3       # ไฟล์เพลง Master จาก Suno (gitignored)
-│   └── images/<video-id>/         # ภาพ AI Background (scene1.jpg, scene2.jpg...)
-└── src/
-    └── videos/
-        ├── index.ts               # ทะเบียนรวมวิดีโอ (Video Registry)
-        └── <video-id>/            # โฟลเดอร์สคริปต์ของวิดีโอ
-            ├── lyrics.json        # ตารางเวลาเนื้อเพลงและฉาก
-            ├── music-video.js     # ตัวช่วย Beat-sync, Ken Burns, Lighting, Typography
-            └── visuals.js         # ลอจิกการวาดแคนวาสและการควบคุมฉาก
+ระบบ MV ใช้เอนจินในตัว `src/style/music-video.js` (`window.MV` ใน `src/style/registry.js`) และแยกไฟล์เพลง ภาพฉาก ตารางเนื้อเพลง และโค้ดวาดไว้ในโฟลเดอร์ส่วนตัว `projects/<video-id>/` (ถูก gitignore อัตโนมัติ):
+
+```text
+projects/<video-id>/                   # โปรเจกต์ MV ส่วนตัว (gitignored)
+├── <video-id>-music.mp3               # ไฟล์เพลง Master (ซิงก์ไป public/ อัตโนมัติตอนเรนเดอร์)
+├── images/<video-id>/                 # ภาพ AI Background (scene1.jpg, scene2.jpg...)
+├── lyrics.json                        # ตารางเวลาเนื้อเพลงและฉาก
+├── visuals.js                         # ลอจิกการวาดแคนวาสและการลงทะเบียน window.VIDEOS
+└── out/                               # ไฟล์ MP4, ภาพนิ่ง และภาพปก (gitignored)
+
+examples/tutorial/src/style/
+└── music-video.js                     # เอนจิน window.MV (Beat-sync, Ken Burns, แสง และเนื้อเพลง)
 ```
 
-> **ข้อกำหนด Git Hygiene**: ไฟล์สื่อที่ถูกสร้างทั้งหมด ทั้งไฟล์เสียง (`*.mp3`, `*.wav`) และไฟล์วิดีโอเรนเดอร์ (`out/*.mp4`) ถูกยกเว้นจาก Git ผ่าน `.gitignore` เพื่อรักษาความกะทัดรัดและสะอาดของ repository
+> **ข้อกำหนด Git Hygiene**: โฟลเดอร์ `projects/*` ไฟล์เสียง (`*.mp3`, `*.wav`) และไฟล์วิดีโอเรนเดอร์ (`out/*.mp4`) ถูกยกเว้นจาก Git ผ่าน `.gitignore` ลงทะเบียนโปรเจกต์ของคุณใน `projects/index.ts`
 
 ---
 
 ## 🚀 ขั้นตอนการสร้างทีละขั้นตอน (Step-by-Step)
 
-### ขั้นตอนที่ 1: เตรียมไฟล์เพลงจาก Suno
-1. เข้าไปที่ Suno AI แล้วกด **Download Audio** (ไฟล์ `.mp3` หรือ `.wav`)
-2. เช็คค่า **BPM** ของเพลง (เช่น 120, 95, 140) จากข้อมูลใน Suno
-3. นำไฟล์เพลงไปวางใน:
-   ```bash
-   examples/tutorial/public/<video-id>-music.mp3
-   ```
+### ขั้นตอนที่ 1: เตรียมหรือสร้างไฟล์เพลง
+- **วิธีที่ 1 — Suno AI:** ดาวน์โหลดไฟล์ `.mp3` หรือ `.wav`, จดค่า **BPM** (เช่น 120, 95, 140) และวางไว้ที่ `projects/<video-id>/<video-id>-music.mp3` (หรือ `examples/tutorial/public/<video-id>-music.mp3`)
+- **วิธีที่ 2 — ใช้คำสั่ง `bun run music <video-id>`:** สร้างไฟล์ `music.json` ใน `projects/<video-id>/` เพื่อสร้างเพลงด้วย **ACE-Step 1.5** ฟรีบนเครื่อง (`bash scripts/setup-acestep.sh --start`), Hugging Face ZeroGPU (`acestep-hf`), **Gemini Lyria** (`lyria`), **ElevenLabs Music** (`elevenlabs`) หรือ `procedural` ออฟไลน์
 
 ---
 
@@ -122,19 +116,24 @@ examples/tutorial/public/images/<video-id>/scene3.jpg
 
 ---
 
-### ขั้นตอนที่ 5: พรีวิวและเรนเดอร์
+### ขั้นตอนที่ 5: พรีวิว ตรวจภาพนิ่ง เรนเดอร์ และทำภาพปก
 
-1. **พรีวิวแบบเรียลไทม์ในเบราว์เซอร์**:
+รันจากโฟลเดอร์ `examples/tutorial/`:
+
+1. **พรีวิวแบบเรียลไทม์ในเบราว์เซอร์:**
    ```bash
-   bun run studio
+   bun run studio                  # Remotion Studio ที่ http://localhost:3000
+   bun run ui                      # Code Motion Studio UI ที่ http://127.0.0.1:4310
    ```
-   *(สามารถกด Play, Scrub ไทม์ไลน์ และดูจังหวะตัวหนังสือพร้อมฟังเพลงได้ทันที)*
 
-2. **เรนเดอร์ไฟล์วิดีโอ MP4**:
+2. **ตรวจขอบตัวหนังสือและ Safe Zones:**
+   ```bash
+   bun run lint-stills <video-id>
+   ```
+
+3. **เรนเดอร์ไฟล์วิดีโอ MP4** (ปรับความดัง `-14 LUFS` อัตโนมัติ พร้อมลายน้ำลิขสิทธิ์ ป้าย `#buildwith<platform>` และ CTA กดติดตามท้ายคลิป):
    ```bash
    bun run render <video-id>
+   bun run thumbnail <video-id> --variants
    ```
-   ไฟล์ผลลัพธ์จะถูกบันทึกที่:
-   ```bash
-   examples/tutorial/out/<video-id>.mp4
-   ```
+   ไฟล์ผลลัพธ์จะถูกบันทึกที่ `projects/<video-id>/out/<video-id>.mp4` (หรือ `examples/tutorial/out/<video-id>.mp4`)

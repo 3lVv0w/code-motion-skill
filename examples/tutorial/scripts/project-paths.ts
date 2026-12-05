@@ -1,11 +1,20 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 
+export const ASPECT_SUFFIX_RE = /-(?:vertical|square)$/i
+
 /**
- * Resolve a local project directory under `<repo>/projects/<id>` (or `<baseId>` when `-vertical`).
+ * Strip a trailing aspect suffix (`-vertical` or `-square`) from a video id.
+ */
+export function stripAspectSuffix(id: string): string {
+  return id.replace(ASPECT_SUFFIX_RE, "")
+}
+
+/**
+ * Resolve a local project directory under `<repo>/projects/<id>` (or `<baseId>` when `-vertical` or `-square`).
  */
 export function resolveProjectDir(tutorialRoot: string, id: string): string | null {
-  const baseId = id.replace(/-vertical$/, "")
+  const baseId = stripAspectSuffix(id)
   const exactDir = join(tutorialRoot, "../../projects", id)
   if (existsSync(exactDir)) return exactDir
   const baseDir = join(tutorialRoot, "../../projects", baseId)
@@ -38,13 +47,13 @@ function copyMediaDir(srcDir: string, destDir: string, filter?: (name: string) =
 
 /**
  * Remotion's serve-handler returns 404 for symlinks inside `publicDir`.
- * Ensure project audio (.mp3/.wav) and `images/` exist as concrete files in `examples/tutorial/public/`.
+ * Ensure project audio (.mp3/.wav), captions (*-captions.json), and `images/`/`maps/` exist as concrete files in `examples/tutorial/public/`.
  */
 export function syncProjectAssetsToPublic(tutorialRoot: string, projectDir: string) {
   const publicDir = join(tutorialRoot, "public")
   mkdirSync(publicDir, { recursive: true })
   for (const entry of readdirSync(projectDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() && /\.(mp3|wav)$/i.test(entry.name)) {
+    if (!entry.isDirectory() && (/\.(mp3|wav)$/i.test(entry.name) || /-captions\.json$/i.test(entry.name))) {
       const src = join(projectDir, entry.name)
       const dest = join(publicDir, entry.name)
       try {
@@ -59,5 +68,9 @@ export function syncProjectAssetsToPublic(tutorialRoot: string, projectDir: stri
   const projectImages = join(projectDir, "images")
   if (existsSync(projectImages)) {
     copyMediaDir(projectImages, join(publicDir, "images"))
+  }
+  const projectMaps = join(projectDir, "maps")
+  if (existsSync(projectMaps)) {
+    copyMediaDir(projectMaps, join(publicDir, "maps"), (name) => !name.startsWith("."))
   }
 }

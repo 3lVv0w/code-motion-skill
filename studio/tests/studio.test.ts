@@ -1,0 +1,565 @@
+import { describe, expect, test } from "bun:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { buildGrowthReport } from "../lib/advisor"
+import {
+  buildCostSummary,
+  buildVideoCostArtifact,
+  calculateProjectCost,
+  DEFAULT_COST_RATES,
+  formatCurrency,
+} from "../lib/cost"
+import {
+  computeTokenEventCostUsd,
+  extractAnthropicUsage,
+  extractGeminiUsage,
+  extractOpenAiUsage,
+  importLocalAgentSessions,
+} from "../lib/tokens"
+import { extractYouTubeVideoId, parseMetricsImport } from "../lib/metrics"
+import { scanAllProjects, slugifyProjectId } from "../lib/scanner"
+import {
+  extractExternalPostId,
+  getAllChannelSyncStates,
+  matchChannelPostsToProjects,
+  normalizeChannelHandle,
+  updateChannelProfileState,
+} from "../lib/social-sync"
+import {
+  matchYouTubeVideosToProjects,
+  normalizeYouTubeHandle,
+  parseCompactCount,
+  parseYouTubeRssXml,
+} from "../lib/youtube"
+import {
+  DEFAULT_STUDIO_DATA,
+  deleteDraftProject,
+  updateCostRates,
+  upsertPlatformPerformance,
+  upsertProjectCost,
+  upsertProjectOverride,
+} from "../lib/store"
+
+const REPO_ROOT = resolve(import.meta.dir, "../..")
+
+describe("code-motion Studio scanner & analytics", () => {
+  test("auto-scans local projects/ and canonical examples with accurate metadata", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    const projects = scanAllProjects(REPO_ROOT, data)
+
+    expect(projects.length).toBeGreaterThanOrEqual(4)
+    // Shared asset directories should never appear as video cards
+    expect(projects.some((p) => p.id.endsWith("-shared"))).toBe(false)
+
+    const tutorial = projects.find((p) => p.id === "tutorial")
+    expect(tutorial).toBeDefined()
+    expect(tutorial?.source).toBe("canonical")
+    expect(tutorial?.style).toBe("manga")
+
+    // Check a Wave E local project if present
+    const knightV2 = projects.find((p) => p.id === "knight-capital-bug-v2")
+    if (knightV2) {
+      expect(knightV2.style).toBe("wireframe")
+      expect(knightV2.wave).toBe("Wave E")
+      expect(knightV2.media.mp4s.length).toBeGreaterThan(0)
+      expect(knightV2.status).toBe("ready-to-review")
+      expect(knightV2.capabilities.lintStatus).toBe("pass")
+    }
+
+    // Storyboard-only projects should infer as in-progress
+    const pqc = projects.find((p) => p.id === "pqc-readiness")
+    if (pqc) {
+      expect(pqc.status).toBe("in-progress")
+      expect(pqc.capabilities.hasStoryboard).toBe(true)
+    }
+  })
+
+  test("store tracks draft creation, workflow moves, performance snapshots, and deletion", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    const id = slugifyProjectId("Mars Orbiter $125M Bug!")
+    expect(id).toBe("mars-orbiter-125m-bug")
+
+    upsertProjectOverride(data, id, {
+      title: "Mars Orbiter $125M Bug",
+      status: "draft",
+      style: "wireframe",
+      isDraftOnly: true,
+    })
+    expect(data.overrides[id]?.status).toBe("draft")
+
+    upsertPlatformPerformance(data, id, "tt", {
+      views: 15000,
+      likes: 1200,
+      comments: 95,
+      shares: 210,
+      saves: 340,
+      followersGained: 240,
+      avgWatchPercent: 83.2,
+    })
+
+    expect(data.overrides[id]?.performance?.tt?.views).toBe(15000)
+    expect(data.overrides[id]?.snapshots?.length).toBe(1)
+
+    const deleted = deleteDraftProject(data, id)
+    expect(deleted).toBe(true)
+    expect(data.overrides[id]).toBeUndefined()
+  })
+
+  test("extracts YouTube video IDs and parses CSV/JSON imports", () => {
+    expect(extractYouTubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?t=12")).toBe("dQw4w9WgXcQ")
+    expect(extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYouTubeVideoId("dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYouTubeVideoId("not-a-valid-id")).toBeNull()
+
+    const csv = [
+      "projectId,platform,views,likes,comments,shares,saves,followersGained,avgWatchPercent,ctrPercent",
+      "knight-capital-bug-v2,yt,12000,900,80,120,150,180,81.5,7.2",
+      "kmvsd-motion-intro,tiktok,20000,1500,110,300,400,40,48.0,",
+    ].join("\n")
+
+    const rows = parseMetricsImport(csv)
+    expect(rows.length).toBe(2)
+    expect(rows[0].platform).toBe("yt")
+    expect(rows[0].metrics.views).toBe(12000)
+    expect(rows[1].platform).toBe("tt")
+    expect(rows[1].metrics.followersGained).toBe(40)
+  })
+
+  test("growth advisor diagnoses conversion leaks, style winners, remakes, and ideas", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    upsertPlatformPerformance(data, "knight-capital-bug-v2", "yt", {
+      views: 12000,
+      likes: 950,
+      comments: 110,
+      shares: 180,
+      saves: 240,
+      followersGained: 192,
+      avgWatchPercent: 82.0,
+      ctrPercent: 7.5,
+    })
+    upsertPlatformPerformance(data, "kmvsd-motion-intro", "tt", {
+      views: 8000,
+      likes: 400,
+      comments: 20,
+      shares: 15,
+      saves: 30,
+      followersGained: 12,
+      avgWatchPercent: 46.0,
+    })
+
+    const projects = scanAllProjects(REPO_ROOT, data)
+    const report = buildGrowthReport(REPO_ROOT, projects, data)
+
+    expect(report.summary.totalViews).toBe(20000)
+    expect(report.summary.totalFollowersGained).toBe(204)
+    expect(report.actions.some((a) => a.id.startsWith("conv-leak-"))).toBe(true)
+    expect(report.actions.some((a) => a.id.startsWith("retention-"))).toBe(true)
+    expect(report.ideas.length).toBeGreaterThan(0)
+    expect(report.optimalWindows.length).toBe(8)
+  })
+
+  test("YouTube auto-detector parses handles, compact counts, RSS XML, and matches local projects", () => {
+    expect(normalizeYouTubeHandle("https://www.youtube.com/@KMVSD").handle).toBe("@KMVSD")
+    expect(normalizeYouTubeHandle("KMVSD").channelUrl).toBe("https://www.youtube.com/@KMVSD")
+    expect(parseCompactCount("445 subscribers")).toBe(445)
+    expect(parseCompactCount("1.4K views")).toBe(1400)
+    expect(parseCompactCount("2.5M")).toBe(2500000)
+
+    const sampleXml = `<feed>
+      <entry>
+        <yt:videoId>wRR6j88nmKE</yt:videoId>
+        <title>How a zipper actually locks</title>
+        <published>2026-10-24T05:57:43+00:00</published>
+        <media:group>
+          <media:description>Each tooth has a bump on top and a hollow underneath.</media:description>
+          <media:community>
+            <media:starRating count="18" />
+            <media:statistics views="1374" />
+          </media:community>
+        </media:group>
+      </entry>
+      <entry>
+        <yt:videoId>K2Er_XFVJvc</yt:videoId>
+        <title>Why Thailand Floods Every Decade #shorts</title>
+        <published>2026-10-25T08:23:21+00:00</published>
+        <media:group>
+          <media:description>Why does Thailand face devastating floods again and again?</media:description>
+          <media:community>
+            <media:starRating count="4" />
+            <media:statistics views="592" />
+          </media:community>
+        </media:group>
+      </entry>
+    </feed>`
+
+    const parsed = parseYouTubeRssXml(sampleXml)
+    expect(parsed.length).toBe(2)
+    expect(parsed[0].views).toBe(1374)
+    expect(parsed[0].likes).toBe(18)
+    expect(parsed[1].isShort).toBe(true)
+
+    const projects = scanAllProjects(REPO_ROOT, structuredClone(DEFAULT_STUDIO_DATA))
+    const matched = matchYouTubeVideosToProjects(parsed, projects)
+    if (projects.some((p) => p.id === "zipper-loop")) {
+      expect(matched[0].matchedProjectId).toBe("zipper-loop")
+    }
+    if (projects.some((p) => p.id === "thailand-flood-loop")) {
+      expect(matched[1].matchedProjectId).toBe("thailand-flood-loop")
+    }
+  })
+
+  test("multi-channel hub handles TikTok, Instagram, and Facebook profiles, post IDs, and matching", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    const channels = getAllChannelSyncStates(REPO_ROOT, data)
+
+    expect(channels.yt.handle).toBe("@KMVSD")
+    expect(channels.tt.handle).toBe("@kmvsd.motion")
+    expect(channels.ig.handle).toBe("@krseisenh")
+    expect(channels.fb.handle).toBe("krseisenh.m.vivek")
+
+    expect(normalizeChannelHandle("tt", "kmvsd.motion", REPO_ROOT).profileUrl).toBe(
+      "https://www.tiktok.com/@kmvsd.motion"
+    )
+    expect(normalizeChannelHandle("ig", "https://www.instagram.com/krseisenh/", REPO_ROOT).handle).toBe(
+      "@krseisenh"
+    )
+    expect(extractExternalPostId("tt", "https://www.tiktok.com/@kmvsd.motion/video/7445123456789012345")).toBe(
+      "7445123456789012345"
+    )
+    expect(extractExternalPostId("ig", "https://www.instagram.com/reel/DD123AbCdEf/")).toBe(
+      "DD123AbCdEf"
+    )
+    expect(extractExternalPostId("fb", "https://www.facebook.com/reel/987654321012345")).toBe(
+      "987654321012345"
+    )
+
+    const updatedTt = updateChannelProfileState(REPO_ROOT, "tt", data, { followerCount: 320 })
+    expect(updatedTt.followerCount).toBe(320)
+    expect(updatedTt.followerHistory.length).toBe(1)
+
+    const projects = scanAllProjects(REPO_ROOT, data)
+    const matched = matchChannelPostsToProjects(
+      "tt",
+      [
+        {
+          platform: "tt",
+          externalId: "7445123456789012345",
+          title: "How 1 Forgotten Server Lost $440M in 45 Minutes Knight Capital",
+          url: "https://www.tiktok.com/@kmvsd.motion/video/7445123456789012345",
+          views: 14500,
+          likes: 1120,
+          comments: 95,
+          shares: 210,
+          saves: 330,
+          source: "tiktok-api",
+          matchConfidence: 0,
+        },
+      ],
+      projects
+    )
+    if (projects.some((p) => p.id === "knight-capital-bug-v2" || p.id === "knight-capital-bug")) {
+      expect(matched[0].matchedProjectId).toMatch(/^knight-capital-bug/)
+    }
+  })
+
+  test("calculates itemized video costs across TTS, music, AI tokens, render, custom items, and modes", () => {
+    const emptyTotals = {
+      views: 10000,
+      likes: 800,
+      comments: 60,
+      shares: 120,
+      saves: 200,
+      followersGained: 100,
+      engagementRate: 11.8,
+      followersPer1k: 10,
+      avgWatchPercent: 80,
+      avgCtrPercent: 6.5,
+      platformsPublished: ["yt" as const],
+    }
+
+    // ElevenLabs v3 (1.0x) + Flash (0.5x) mixed cast + Suno music + 2 MP4s + custom ad boost
+    const full = calculateProjectCost({
+      signals: {
+        narrationSpecs: [
+          {
+            engine: "elevenlabs",
+            elevenlabs: { model: "eleven_v3" },
+            cast: {
+              fast: { engine: "elevenlabs", elevenlabs: { model: "eleven_flash_v2_5" } },
+              free: { engine: "edge" },
+            },
+            beats: [
+              { text: "a".repeat(1000) }, // 1000 chars @ $0.22 = $0.22
+              { speaker: "fast", text: "b".repeat(1000) }, // 1000 chars @ $0.11 = $0.11
+              { speaker: "free", text: "c".repeat(500) }, // 500 chars @ $0.00 = $0.00
+            ],
+          },
+        ],
+        hasVoice: true,
+        hasScore: true,
+        hasMusicMp3: true,
+        hasLyrics: true,
+        authoredChars: 16000,
+        detectedAiPlatform: "gemini",
+      },
+      durationSec: 60,
+      fps: 60,
+      mp4s: [
+        { name: "v-vertical.mp4", relPath: "projects/v/out/v-vertical.mp4", aspect: "9:16", sizeMB: 25, updatedAt: new Date().toISOString() },
+        { name: "v.mp4", relPath: "projects/v/out/v.mp4", aspect: "16:9", sizeMB: 30, updatedAt: new Date().toISOString() },
+      ],
+      totals: emptyTotals,
+      rates: DEFAULT_COST_RATES,
+      override: {
+        voiceRuns: 2,
+        customItems: [{ id: "ad1", label: "TikTok Promote", category: "ads", amountUsd: 5.0 }],
+      },
+    })
+
+    expect(full.voiceChars).toBe(2500)
+    expect(full.voiceoverUsd).toBeCloseTo(0.66, 4) // ($0.22 + $0.11) * 2 runs
+    expect(full.musicProvider).toBe("suno")
+    expect(full.musicUsd).toBeCloseTo(0.05, 4)
+    expect(full.renderedFrames).toBe(7200)
+    expect(full.renderUsd).toBeCloseTo(0.036, 4)
+    expect(full.aiUsd).toBeGreaterThan(0)
+    expect(full.customUsd).toBe(5)
+    expect(full.totalUsd).toBeCloseTo(full.fullTotalUsd, 4)
+    expect(full.apiOnlyUsd).toBeCloseTo(0.66 + 0.05 + 5.0, 4)
+    expect(full.costPer1kViewsUsd).toBeCloseTo((full.totalUsd / 10000) * 1000, 4)
+    expect(full.costPerFollowerUsd).toBeCloseTo(full.totalUsd / 100, 4)
+
+    // Switching to api-only mode excludes estimated AI tokens & local render
+    const apiOnly = calculateProjectCost({
+      signals: {
+        narrationSpecs: [{ engine: "elevenlabs", elevenlabs: { model: "eleven_v3" }, beats: [{ text: "x".repeat(1000) }] }],
+        hasVoice: true,
+        hasScore: true,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 16000,
+      },
+      durationSec: 60,
+      fps: 60,
+      mp4s: [
+        { name: "v.mp4", relPath: "projects/v/out/v.mp4", aspect: "16:9", sizeMB: 20, updatedAt: new Date().toISOString() },
+      ],
+      totals: emptyTotals,
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+
+    expect(apiOnly.voiceoverUsd).toBeCloseTo(0.22, 4)
+    expect(apiOnly.aiUsd).toBe(0)
+    expect(apiOnly.renderUsd).toBe(0)
+    expect(apiOnly.totalUsd).toBeCloseTo(0.22, 4)
+    expect(apiOnly.fullTotalUsd).toBeGreaterThan(apiOnly.totalUsd)
+
+    // Currency formatting
+    expect(formatCurrency(1.5, { currency: "USD", thbPerUsd: 34.5 })).toBe("$1.50")
+    expect(formatCurrency(1, { currency: "THB", thbPerUsd: 35 })).toBe("฿35.00")
+    expect(formatCurrency(0, DEFAULT_COST_RATES, { zeroLabel: "FREE" })).toBe("FREE")
+  })
+
+  test("scans real workspace video costs, persists per-video overrides, and computes aggregate summary", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    upsertProjectCost(data, "kmvsd-motion-intro", {
+      customItems: [{ id: "boost", label: "IG Boost", category: "ads", amountUsd: 3.5 }],
+    })
+    updateCostRates(data, { currency: "THB", thbPerUsd: 35 })
+
+    const projects = scanAllProjects(REPO_ROOT, data)
+    const report = buildGrowthReport(REPO_ROOT, projects, data)
+    const summary = buildCostSummary(projects)
+
+    expect(data.costRates.currency).toBe("THB")
+    expect(report.costSummary.totalCostUsd).toBeCloseTo(summary.totalCostUsd, 4)
+    expect(summary.totalCostUsd).toBeGreaterThan(0)
+
+    const intro = projects.find((p) => p.id === "kmvsd-motion-intro")
+    if (intro) {
+      expect(intro.cost.musicProvider).toBe("acestep")
+      expect(intro.cost.musicUsd).toBe(0)
+      expect(intro.cost.customUsd).toBe(3.5)
+      expect(intro.cost.hasOverrides).toBe(true)
+    }
+
+    const ghost = projects.find((p) => p.id === "isan-ghost-ep01")
+    if (ghost) {
+      expect(ghost.cost.voiceEngine).toBe("elevenlabs")
+      expect(ghost.cost.voiceoverUsd).toBeGreaterThan(0)
+      const artifact = buildVideoCostArtifact(ghost, DEFAULT_COST_RATES)
+      expect(artifact.schemaVersion).toBe(1)
+      expect(artifact.totals.totalUsd).toBeCloseTo(ghost.cost.totalUsd, 4)
+      expect(artifact.totals.apiOnlyUsd).toBeCloseTo(ghost.cost.apiOnlyUsd, 4)
+    }
+
+    // Verify all disk projects have a valid backfilled cost.json
+    const diskProjects = projects.filter((p) => p.source !== "draft-only" && p.dirPath)
+    for (const p of diskProjects) {
+      const costPath = join(REPO_ROOT, p.dirPath!, "cost.json")
+      expect(existsSync(costPath)).toBe(true)
+      const parsed = JSON.parse(readFileSync(costPath, "utf8"))
+      expect(parsed.id).toBe(p.id)
+      expect(typeof parsed.totals.fullTotalUsd).toBe("number")
+      expect(typeof parsed.totals.apiOnlyUsd).toBe("number")
+    }
+  })
+
+  test("tracks exact per-video token usage from API responses, model pricing, and local session imports", () => {
+    // 1. Provider response extractors
+    expect(
+      extractGeminiUsage({
+        usageMetadata: { promptTokenCount: 12000, cachedContentTokenCount: 4000, candidatesTokenCount: 3000 },
+      })
+    ).toEqual({ inputTokens: 8000, outputTokens: 3000, cachedInputTokens: 4000 })
+
+    expect(
+      extractAnthropicUsage({
+        usage: { input_tokens: 5000, output_tokens: 2000, cache_read_input_tokens: 20000, cache_creation_input_tokens: 1000 },
+      })
+    ).toEqual({
+      inputTokens: 5000,
+      outputTokens: 2000,
+      cachedInputTokens: 20000,
+      cacheCreationTokens: 1000,
+    })
+
+    expect(
+      extractOpenAiUsage({
+        usage: {
+          prompt_tokens: 10000,
+          completion_tokens: 2500,
+          prompt_tokens_details: { cached_tokens: 3000 },
+        },
+      })
+    ).toEqual({ inputTokens: 7000, outputTokens: 2500, cachedInputTokens: 3000 })
+
+    // 2. Model-aware pricing
+    const sonnetCost = computeTokenEventCostUsd(
+      {
+        model: "claude-sonnet-4-20250514",
+        inputTokens: 100_000, // $0.30
+        outputTokens: 20_000, // $0.30
+        cachedInputTokens: 100_000, // $0.03
+      },
+      DEFAULT_COST_RATES
+    )
+    expect(sonnetCost).toBeCloseTo(0.63, 4)
+
+    const flashCost = computeTokenEventCostUsd(
+      {
+        model: "gemini-2.5-flash",
+        inputTokens: 100_000, // $0.03
+        outputTokens: 20_000, // $0.05
+        cachedInputTokens: 0,
+      },
+      DEFAULT_COST_RATES
+    )
+    expect(flashCost).toBeCloseTo(0.08, 4)
+
+    // 3. Tracked events override artifact-size estimate & count as direct API spend
+    const calc = calculateProjectCost({
+      signals: {
+        narrationSpecs: [],
+        hasVoice: false,
+        hasScore: true,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 12_000,
+        tokenEvents: [
+          {
+            id: "ev1",
+            at: "2026-12-06T01:00:00.000Z",
+            source: "api",
+            stage: "generate",
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            cachedInputTokens: 0,
+          },
+        ],
+      },
+      durationSec: 40,
+      fps: 60,
+      mp4s: [],
+      totals: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        saves: 0,
+        followersGained: 0,
+        engagementRate: 0,
+        followersPer1k: 0,
+        avgWatchPercent: null,
+        avgCtrPercent: null,
+        platformsPublished: [],
+      },
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+
+    expect(calc.tokenSource).toBe("tracked")
+    expect(calc.inputTokens).toBe(100_000)
+    expect(calc.outputTokens).toBe(20_000)
+    expect(calc.totalTokens).toBe(120_000)
+    expect(calc.aiUsd).toBeCloseTo(0.08, 4)
+    expect(calc.apiOnlyUsd).toBeCloseTo(0.08, 4)
+    expect(calc.totalUsd).toBeCloseTo(0.08, 4)
+
+    // 4. Local Claude Code JSONL importer attributes turns touching projects/<id>/ idempotently
+    const tmp = mkdtempSync(join(tmpdir(), "cm-tok-test-"))
+    try {
+      const fakeRepo = join(tmp, "repo")
+      const projDir = join(fakeRepo, "projects", "demo-vid")
+      mkdirSync(projDir, { recursive: true })
+      const encoded = resolve(fakeRepo).replace(/[^a-zA-Z0-9]/g, "-")
+      const claudeBase = join(tmp, "claude-projects")
+      const claudeDir = join(claudeBase, encoded)
+      mkdirSync(claudeDir, { recursive: true })
+
+      const jsonl = [
+        JSON.stringify({
+          timestamp: "2026-12-06T01:10:00.000Z",
+          message: { role: "user", content: "Edit projects/demo-vid/visuals.js" },
+        }),
+        JSON.stringify({
+          timestamp: "2026-12-06T01:10:15.000Z",
+          uuid: "msg-1",
+          message: {
+            id: "msg_01",
+            role: "assistant",
+            model: "claude-sonnet-4-20250514",
+            usage: { input_tokens: 15000, output_tokens: 4000, cache_read_input_tokens: 30000 },
+          },
+        }),
+      ].join("\n")
+      writeFileSync(join(claudeDir, "sess-abc.jsonl"), jsonl + "\n", "utf8")
+
+      const mockProjects = [
+        { id: "demo-vid", source: "local" as const, dirPath: "projects/demo-vid" },
+      ] as any
+
+      const first = importLocalAgentSessions(fakeRepo, mockProjects, {
+        sources: ["claude-code"],
+        claudeDir: claudeBase,
+      })
+      expect(first.importedEvents).toBe(1)
+      expect(first.affectedProjects).toEqual(["demo-vid"])
+      expect(first.byProject["demo-vid"]?.inputTokens).toBe(15000)
+      expect(first.byProject["demo-vid"]?.outputTokens).toBe(4000)
+
+      // Second run must dedupe completely
+      const second = importLocalAgentSessions(fakeRepo, mockProjects, {
+        sources: ["claude-code"],
+        claudeDir: claudeBase,
+      })
+      expect(second.importedEvents).toBe(0)
+      expect(second.skippedDuplicates).toBe(1)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})

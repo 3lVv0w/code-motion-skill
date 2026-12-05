@@ -1,0 +1,646 @@
+export type WorkflowStatus = "draft" | "in-progress" | "ready-to-review" | "published"
+
+export type PlatformCode = "yt" | "tt" | "ig" | "fb" | "x" | "li"
+export type SocialChannelPlatform = "yt" | "tt" | "ig" | "fb"
+
+export const SOCIAL_CHANNEL_PLATFORMS: SocialChannelPlatform[] = ["yt", "tt", "ig", "fb"]
+
+export const ALL_PLATFORMS: PlatformCode[] = ["yt", "tt", "ig", "fb", "x", "li"]
+
+export const PLATFORM_META: Record<
+  PlatformCode,
+  { name: string; short: string; color: string; handleHint: string }
+> = {
+  yt: { name: "YouTube", short: "YT", color: "#FF4D2E", handleHint: "@KMVSD" },
+  tt: { name: "TikTok", short: "TT", color: "#22D3EE", handleHint: "@kmvsd.motion" },
+  ig: { name: "Instagram", short: "IG", color: "#F472B6", handleHint: "@krseisenh" },
+  fb: { name: "Facebook", short: "FB", color: "#60A5FA", handleHint: "krseisenh.m.vivek" },
+  x: { name: "X / Twitter", short: "X", color: "#E5E7EB", handleHint: "@kmvsd" },
+  li: { name: "LinkedIn", short: "LI", color: "#38BDF8", handleHint: "LinkedIn" },
+}
+
+export const WORKFLOW_COLUMNS: Array<{
+  id: WorkflowStatus
+  label: string
+  code: string
+  accent: string
+  description: string
+}> = [
+  {
+    id: "draft",
+    label: "Draft",
+    code: "01 / IDEA",
+    accent: "#9AA4B2",
+    description: "Concepts, hooks, and queued briefs",
+  },
+  {
+    id: "in-progress",
+    label: "In Progress",
+    code: "02 / BUILD",
+    accent: "#38BDF8",
+    description: "Storyboard, visuals.js, score, voiceover",
+  },
+  {
+    id: "ready-to-review",
+    label: "Ready to Review",
+    code: "03 / PROOF",
+    accent: "#FFB020",
+    description: "Rendered MP4s awaiting final QA & upload",
+  },
+  {
+    id: "published",
+    label: "Published",
+    code: "04 / LIVE",
+    accent: "#B8FF3B",
+    description: "Live across channels & tracking growth",
+  },
+]
+
+export interface ReviewChecklist {
+  hook3s: boolean
+  lintClean: boolean
+  audioNormalized: boolean
+  captionsSynced: boolean
+  thumbnailReady: boolean
+  ctaAndSeries: boolean
+}
+
+export interface PlatformPerformance {
+  platform: PlatformCode
+  url?: string
+  externalId?: string
+  publishedAt?: string
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  followersGained: number
+  avgWatchPercent?: number
+  ctrPercent?: number
+  avgViewDurationSec?: number
+  impressions?: number
+  notes?: string
+  syncedAt?: string
+  source?:
+    | "manual"
+    | "youtube-api"
+    | "youtube-auto"
+    | "tiktok-api"
+    | "instagram-api"
+    | "facebook-api"
+    | "oembed"
+    | "csv"
+}
+
+export interface DetectedChannelPost {
+  platform: SocialChannelPlatform
+  externalId: string
+  title: string
+  description?: string
+  url: string
+  thumbnailUrl?: string
+  publishedAt?: string
+  isShort?: boolean
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  source:
+    | "youtube-api"
+    | "youtube-rss"
+    | "youtube-public"
+    | "tiktok-api"
+    | "instagram-api"
+    | "facebook-api"
+    | "oembed"
+    | "manual"
+  matchedProjectId?: string
+  matchConfidence: number
+  matchReason?: string
+  linkedManually?: boolean
+}
+
+export interface SocialChannelSyncState {
+  platform: SocialChannelPlatform
+  handle: string
+  profileUrl: string
+  accountId?: string
+  displayName?: string
+  followerCount?: number
+  followerLabel?: string
+  videoCount?: number
+  lastSyncedAt?: string
+  syncMode?: "api" | "public-feed" | "manual"
+  apiConfigured: boolean
+  missingEnvKeys: string[]
+  setupHint: string
+  error?: string
+  posts: DetectedChannelPost[]
+  followerHistory: Array<{ at: string; count: number }>
+}
+
+export interface DetectedYouTubeVideo {
+  videoId: string
+  title: string
+  description?: string
+  url: string
+  thumbnailUrl: string
+  publishedAt?: string
+  isShort: boolean
+  views: number
+  likes: number
+  comments: number
+  source: "youtube-api" | "youtube-rss" | "youtube-public"
+  matchedProjectId?: string
+  matchConfidence: number
+  matchReason?: string
+  linkedManually?: boolean
+}
+
+export interface YouTubeChannelSyncState {
+  handle: string
+  channelUrl: string
+  channelId?: string
+  channelTitle?: string
+  subscriberCount?: number
+  subscriberLabel?: string
+  lastSyncedAt?: string
+  syncMode?: "youtube-api" | "public-feed"
+  error?: string
+  videos: DetectedYouTubeVideo[]
+  subscriberHistory: Array<{ at: string; count: number }>
+}
+
+export interface MetricSnapshot {
+  at: string
+  platform: PlatformCode
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  followersGained: number
+  avgWatchPercent?: number
+  ctrPercent?: number
+}
+
+export interface ProjectBeat {
+  start?: number
+  chapter?: string
+  text: string
+}
+
+export interface MediaMp4 {
+  name: string
+  relPath: string
+  aspect: "16:9" | "9:16" | "1:1"
+  sizeMB: number
+  updatedAt: string
+}
+
+export interface ProjectCapabilities {
+  hasVisuals: boolean
+  hasScore: boolean
+  hasTiming: boolean
+  hasNarration: boolean
+  hasVoice: boolean
+  hasCaptions: boolean
+  hasSrt: boolean
+  hasSocial: boolean
+  hasStoryboard: boolean
+  hasExplainer: boolean
+  hasThumb: boolean
+  hasVerticalCover: boolean
+  hasTiktokKit: boolean
+  hasCreatorOverlay: boolean
+  hasLayoutZones: boolean
+  hasSfx: boolean
+  lintStatus: "pass" | "issues" | "none"
+  lintIssueCount: number
+}
+
+export interface ProjectMedia {
+  mp4s: MediaMp4[]
+  thumbnail?: string
+  coverVertical?: string
+  stills: Array<{ name: string; relPath: string }>
+  storyboard?: string
+  explainer?: string
+  lintSheet?: string
+}
+
+export interface ProjectTotals {
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  followersGained: number
+  engagementRate: number
+  followersPer1k: number
+  avgWatchPercent: number | null
+  avgCtrPercent: number | null
+  platformsPublished: PlatformCode[]
+}
+
+export type CostCurrency = "USD" | "THB"
+export type CostMode = "full" | "api-only"
+export type VoiceCostEngine = "auto" | "edge" | "elevenlabs" | "paxa" | "say"
+export type MusicCostProvider =
+  | "auto"
+  | "procedural"
+  | "acestep"
+  | "acestep-hf"
+  | "suno"
+  | "lyria"
+  | "elevenlabs"
+export type AiCostProvider = "auto" | "gemini" | "anthropic" | "openai" | "local-free"
+export type CustomCostCategory = "ads" | "assets" | "labor" | "tools" | "other"
+
+export interface CostRates {
+  currency: CostCurrency
+  thbPerUsd: number
+  mode: CostMode
+  // TTS rates (USD per 1,000 characters)
+  edgePer1kChars: number
+  elevenlabsPer1kChars: number
+  paxaPer1kChars: number
+  sayPer1kChars: number
+  // Music generation rates (USD)
+  proceduralPerTrack: number
+  acestepPerTrack: number
+  acestepHfPerTrack: number
+  sunoPerTrack: number
+  lyriaPerMin: number
+  elevenlabsMusicPerMin: number
+  // AI scripting & canvas coding rates (USD per 1M tokens)
+  aiInputPer1MTokens: number
+  aiOutputPer1MTokens: number
+  aiContextBaseTokens: number
+  aiIterationsPerVideo: number
+  // Local compute / Remotion render (USD per 1,000 rendered frames)
+  renderPer1kFrames: number
+}
+
+export interface CustomCostItem {
+  id: string
+  label: string
+  category: CustomCostCategory
+  amountUsd: number
+  notes?: string
+}
+
+export type TokenUsageSource = "api" | "manual" | "claude-code" | "codex"
+export type TokenUsageStage =
+  | "generate"
+  | "script"
+  | "visuals"
+  | "audio"
+  | "review"
+  | "fix"
+  | "advisor"
+  | "other"
+export type TokenUsageProvider = "gemini" | "anthropic" | "openai" | "other"
+
+export interface TokenUsageEvent {
+  id: string
+  at: string
+  source: TokenUsageSource
+  stage: TokenUsageStage
+  provider: TokenUsageProvider
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  cacheCreationTokens?: number
+  costUsd?: number
+  sessionId?: string
+  notes?: string
+}
+
+export interface TokenUsageFile {
+  schemaVersion: 1
+  projectId: string
+  updatedAt: string
+  events: TokenUsageEvent[]
+}
+
+export interface ProjectCostOverride {
+  voiceEngine?: VoiceCostEngine
+  voiceRuns?: number
+  musicProvider?: MusicCostProvider
+  musicRuns?: number
+  aiProvider?: AiCostProvider
+  aiIterations?: number
+  aiCostOverrideUsd?: number | null
+  renderCostOverrideUsd?: number | null
+  customItems?: CustomCostItem[]
+  tokenEvents?: TokenUsageEvent[]
+  notes?: string
+}
+
+export interface CostLineItem {
+  key: "voiceover" | "music" | "ai" | "render" | "custom"
+  label: string
+  provider: string
+  detail: string
+  unitsLabel: string
+  amountUsd: number
+  isApiSpend: boolean
+  isEstimated: boolean
+}
+
+export interface ProjectCostBreakdown {
+  totalUsd: number
+  fullTotalUsd: number
+  apiOnlyUsd: number
+  voiceoverUsd: number
+  musicUsd: number
+  aiUsd: number
+  renderUsd: number
+  customUsd: number
+  voiceEngine: string
+  voiceModel?: string
+  voiceChars: number
+  voiceRuns: number
+  musicProvider: string
+  musicRuns: number
+  aiProvider: string
+  aiIterations: number
+  tokenSource: "tracked" | "estimated" | "none"
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  totalTokens: number
+  estimatedInputTokens: number
+  estimatedOutputTokens: number
+  tokenEvents: TokenUsageEvent[]
+  renderedFrames: number
+  costPerMinuteUsd: number | null
+  costPer1kViewsUsd: number | null
+  costPerFollowerUsd: number | null
+  hasOverrides: boolean
+  items: CostLineItem[]
+  customItems: CustomCostItem[]
+  override?: ProjectCostOverride
+}
+
+export interface CostSummary {
+  totalCostUsd: number
+  totalFullCostUsd: number
+  totalApiOnlyUsd: number
+  avgCostPerVideoUsd: number
+  avgCostPerMinuteUsd: number | null
+  totalVoiceoverUsd: number
+  totalMusicUsd: number
+  totalAiUsd: number
+  totalRenderUsd: number
+  totalCustomUsd: number
+  totalTokens: number
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalCachedTokens: number
+  trackedTokenVideos: number
+  estimatedTokenVideos: number
+  paidVideosCount: number
+  freeVideosCount: number
+  blendedCostPer1kViewsUsd: number | null
+  blendedCostPerFollowerUsd: number | null
+  highestCostProject?: {
+    id: string
+    title: string
+    totalUsd: number
+  }
+}
+
+export interface ProjectOverride {
+  id: string
+  title?: string
+  topic?: string
+  status?: WorkflowStatus
+  style?: string
+  lang?: "en" | "th" | "bilingual"
+  series?: string
+  episode?: number
+  hookText?: string
+  tags?: string[]
+  notes?: string
+  priority?: "high" | "medium" | "low"
+  targetDate?: string
+  targetPlatforms?: PlatformCode[]
+  checklist?: Partial<ReviewChecklist>
+  performance?: Partial<Record<PlatformCode, PlatformPerformance>>
+  snapshots?: MetricSnapshot[]
+  cost?: ProjectCostOverride
+  createdAt?: string
+  updatedAt?: string
+  isDraftOnly?: boolean
+}
+
+export interface IdeaSuggestion {
+  id: string
+  title: string
+  hook: string
+  pillar: string
+  style: string
+  styleName: string
+  lang: "en" | "th" | "bilingual"
+  targetDurationSec: number
+  series?: string
+  pollPrompt?: string
+  rationale: string
+  followerAngle: string
+  viralScore: number
+  followerScore: number
+  source: "heuristic" | "remake" | "ai"
+  remakeOf?: string
+  platforms: PlatformCode[]
+  saved?: boolean
+  promotedProjectId?: string
+}
+
+export interface GrowthAction {
+  id: string
+  severity: "high" | "medium" | "win"
+  category: "followers" | "retention" | "packaging" | "consistency" | "remake" | "distribution"
+  title: string
+  metricLabel?: string
+  detail: string
+  actionLabel: string
+  targetProjectId?: string
+}
+
+export interface StylePerformanceRow {
+  style: string
+  styleName: string
+  projectCount: number
+  publishedCount: number
+  totalViews: number
+  totalFollowers: number
+  avgViews: number
+  followersPer1k: number
+  avgWatchPercent: number | null
+  avgEngagementRate: number
+  totalCostUsd: number
+  avgCostUsd: number
+}
+
+export interface PlatformPerformanceSummary {
+  platform: PlatformCode
+  videos: number
+  views: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  followersGained: number
+  followersPer1k: number
+  engagementRate: number
+  avgWatchPercent: number | null
+}
+
+export interface OptimalWindowInfo {
+  platform: PlatformCode
+  audience: "global" | "th"
+  iso: string
+  utcLabel: string
+  bangkokLabel: string
+  reason: string
+}
+
+export interface GrowthReport {
+  generatedAt: string
+  summary: {
+    totalProjects: number
+    countsByStatus: Record<WorkflowStatus, number>
+    trackedPerformanceVideos: number
+    totalViews: number
+    totalFollowersGained: number
+    totalEngagements: number
+    overallFollowersPer1k: number
+    overallEngagementRate: number
+    avgWatchPercent: number | null
+    avgCtrPercent: number | null
+    readyToShipCount: number
+    remakeOpportunityCount: number
+  }
+  costSummary: CostSummary
+  byPlatform: PlatformPerformanceSummary[]
+  byStyle: StylePerformanceRow[]
+  topPerformers: Array<{
+    id: string
+    title: string
+    styleName: string
+    views: number
+    followersGained: number
+    followersPer1k: number
+    engagementRate: number
+    avgWatchPercent: number | null
+  }>
+  actions: GrowthAction[]
+  remakeCandidates: Array<{
+    id: string
+    title: string
+    wave: string
+    styleName: string
+    missingFeatures: string[]
+    reason: string
+  }>
+  ideas: IdeaSuggestion[]
+  optimalWindows: OptimalWindowInfo[]
+  aiStatus: {
+    available: boolean
+    provider: "gemini" | "anthropic" | "openai" | null
+    youtubeApiConfigured: boolean
+    youtubeTokenPresent: boolean
+  }
+}
+
+export interface ProjectRecord {
+  id: string
+  title: string
+  topic: string
+  source: "local" | "canonical" | "draft-only"
+  dirPath?: string
+  status: WorkflowStatus
+  statusSource: "manual" | "inferred"
+  style: string
+  styleName: string
+  wave: string
+  lang: "en" | "th" | "bilingual"
+  series?: string
+  episode?: number
+  durationSec?: number
+  fps?: number
+  beatCount: number
+  hookText?: string
+  beats: ProjectBeat[]
+  tags: string[]
+  notes: string
+  priority: "high" | "medium" | "low"
+  targetDate?: string
+  targetPlatforms: PlatformCode[]
+  checklist: ReviewChecklist
+  capabilities: ProjectCapabilities
+  media: ProjectMedia
+  pipelineUploads: Record<
+    string,
+    { status: string; at: string; mode: string; scheduleAt?: string; error?: string }
+  >
+  performance: Partial<Record<PlatformCode, PlatformPerformance>>
+  snapshots: MetricSnapshot[]
+  totals: ProjectTotals
+  cost: ProjectCostBreakdown
+  updatedAt: string
+}
+
+export interface StudioDataFile {
+  version: 1
+  updatedAt: string
+  channelGoals: {
+    targetFollowers: number
+    weeklyUploadsTarget: number
+    primaryNiche: string
+    targetAudience: "global" | "th" | "both"
+  }
+  costRates: CostRates
+  overrides: Record<string, ProjectOverride>
+  savedIdeas: IdeaSuggestion[]
+  youtubeSync?: YouTubeChannelSyncState
+  channelSyncs?: Partial<Record<SocialChannelPlatform, SocialChannelSyncState>>
+  aiAdviceHistory: Array<{
+    at: string
+    provider: string
+    focus: string
+    summary: string
+    ideas: IdeaSuggestion[]
+    followerTactics: string[]
+  }>
+}
+
+export type EngineActionId =
+  | "render-vertical"
+  | "render-landscape"
+  | "stills"
+  | "lint-stills"
+  | "thumbnail"
+  | "voiceover"
+  | "captions"
+  | "tiktok-kit"
+  | "tiktok-inbox"
+  | "schedule-dry-run"
+  | "generate"
+
+export interface EngineJob {
+  id: string
+  projectId: string
+  action: EngineActionId
+  command: string
+  status: "running" | "done" | "failed"
+  startedAt: string
+  finishedAt?: string
+  exitCode?: number
+  logs: string[]
+}

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { resolveProjectDir } from "./project-paths"
+import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
+import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
 
 export interface SocialConfig {
   youtube?: {
@@ -8,20 +9,46 @@ export interface SocialConfig {
     description: string
     tags?: string[]
     categoryId?: string
+    defaultLanguage?: string
     privacyStatus?: "public" | "private" | "unlisted"
     publishAt?: string // ISO 8601 string
     selfDeclaredMadeForKids?: boolean
+    /** Optional automatic first/pinned engagement comment posted right after YouTube upload */
+    pinnedComment?: string
   }
   instagram?: {
     caption: string
     scheduledPublishTime?: string // ISO 8601 string
     thumbOffsetMs?: number
   }
+  facebook?: {
+    description: string
+    scheduledPublishTime?: string // ISO 8601 string
+  }
+  tiktok?: {
+    caption: string
+    privacyLevel?: "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY"
+    disableComment?: boolean
+    disableDuet?: boolean
+    disableStitch?: boolean
+  }
+  x?: {
+    text: string
+    replyText?: string
+  }
+  linkedin?: {
+    commentary: string
+    title?: string
+    visibility?: "PUBLIC" | "CONNECTIONS"
+  }
   files?: {
     verticalVideo?: string
     landscapeVideo?: string
+    squareVideo?: string
     thumbnail?: string
     thumbnailAlt?: string
+    coverVertical?: string
+    srt?: string
   }
 }
 
@@ -54,7 +81,7 @@ export function loadSocialEnv(tutorialRoot: string) {
 }
 
 export function getProjectPaths(tutorialRoot: string, id: string) {
-  const cleanId = id.replace(/-vertical$/, "")
+  const cleanId = stripAspectSuffix(id)
   const resolvedLocal = resolveProjectDir(tutorialRoot, id)
   const candidateBuiltin = join(tutorialRoot, "src/videos", cleanId)
 
@@ -72,6 +99,206 @@ export function getProjectPaths(tutorialRoot: string, id: string) {
   }
 }
 
+export interface SocialAccountInfo {
+  short: string
+  platform: string
+  handle: string
+  url: string
+}
+
+export interface SocialBrandOptions {
+  copyrightOwner?: string
+  copyrightYear?: string
+  socialHandle?: string
+  platforms?: string[]
+  socialAccounts?: SocialAccountInfo[]
+  lang?: "en" | "th" | "auto"
+  aiPlatform?: AiPlatformOverride
+}
+
+const THAI_SCRIPT_RE = /[\u0E00-\u0E7F]/
+const HAS_COPYRIGHT_RE = /(?:©|copyright|สงวนลิขสิทธิ์)/i
+const HAS_CTA_RE = /(?:subscribe|follow\s+(?:us|me|for|on)|กดติดตาม|ติดตามช่อง)/i
+
+export function resolveSocialBrandFromEnv(): Required<Omit<SocialBrandOptions, "aiPlatform">> & {
+  aiPlatform?: AiPlatformOverride
+} {
+  const owner = process.env.REMOTION_COPYRIGHT_OWNER?.trim() || "KMVSD"
+  const year = process.env.REMOTION_COPYRIGHT_YEAR?.trim() || "2026"
+  const handle = process.env.REMOTION_SOCIAL_HANDLE?.trim() || "@KMVSD"
+  const rawPlatforms = process.env.REMOTION_SOCIAL_PLATFORMS?.trim() || "YouTube,TikTok,Instagram,Facebook"
+  const platforms = rawPlatforms
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const socialAccounts: SocialAccountInfo[] = [
+    {
+      short: "YT",
+      platform: "YouTube",
+      handle: process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD",
+      url: process.env.REMOTION_YOUTUBE_URL?.trim() || "https://www.youtube.com/@KMVSD",
+    },
+    {
+      short: "TT",
+      platform: "TikTok",
+      handle: process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion",
+      url: process.env.REMOTION_TIKTOK_URL?.trim() || "https://www.tiktok.com/@kmvsd.motion",
+    },
+    {
+      short: "IG",
+      platform: "Instagram",
+      handle: process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || "@krseisenh",
+      url: process.env.REMOTION_INSTAGRAM_URL?.trim() || "https://www.instagram.com/krseisenh/",
+    },
+    {
+      short: "FB",
+      platform: "Facebook",
+      handle: process.env.REMOTION_FACEBOOK_HANDLE?.trim() || "krseisenh.m.vivek",
+      url: process.env.REMOTION_FACEBOOK_URL?.trim() || "https://www.facebook.com/krseisenh.m.vivek/",
+    },
+    ...(process.env.REMOTION_X_HANDLE?.trim() || process.env.REMOTION_X_URL?.trim()
+      ? [
+          {
+            short: "X",
+            platform: "X",
+            handle: process.env.REMOTION_X_HANDLE?.trim() || "",
+            url: process.env.REMOTION_X_URL?.trim() || "",
+          },
+        ]
+      : []),
+    ...(process.env.REMOTION_LINKEDIN_HANDLE?.trim() || process.env.REMOTION_LINKEDIN_URL?.trim()
+      ? [
+          {
+            short: "LI",
+            platform: "LinkedIn",
+            handle: process.env.REMOTION_LINKEDIN_HANDLE?.trim() || "",
+            url: process.env.REMOTION_LINKEDIN_URL?.trim() || "",
+          },
+        ]
+      : []),
+  ].filter((a) => a.handle.length > 0 || a.url.length > 0)
+  const rawLang = process.env.REMOTION_BRAND_LANG?.trim().toLowerCase()
+  const lang: "en" | "th" | "auto" = rawLang === "th" || rawLang === "en" ? rawLang : "auto"
+  const aiPlatform = process.env.REMOTION_AI_PLATFORM?.trim() || "auto"
+  return { copyrightOwner: owner, copyrightYear: year, socialHandle: handle, platforms, socialAccounts, lang, aiPlatform }
+}
+
+export type SocialPlatformTarget = "youtube" | "instagram" | "facebook" | "tiktok" | "x" | "linkedin"
+
+export function detectContentLanguage(text: string, explicit?: string): "en" | "th" {
+  const norm = explicit?.trim().toLowerCase()
+  if (norm?.startsWith("th")) return "th"
+  if (norm?.startsWith("en")) return "en"
+  return THAI_SCRIPT_RE.test(text) ? "th" : "en"
+}
+
+export function formatSocialFooter(
+  lang: "en" | "th",
+  opts: Omit<Required<Omit<SocialBrandOptions, "aiPlatform">>, "lang">,
+  platform: SocialPlatformTarget
+): { ctaLine: string; copyrightLine: string } {
+  const useStructured = opts.socialAccounts.length > 0
+  let ctaLine: string
+
+  if (platform === "x") {
+    const xAcc = opts.socialAccounts.find((a) => a.short === "X")
+    const primaryHandle = xAcc?.handle || opts.socialHandle || "@KMVSD"
+    ctaLine = lang === "th" ? `ติดตาม ${primaryHandle}` : `Follow ${primaryHandle}`
+  } else if (useStructured && (platform === "youtube" || platform === "linkedin")) {
+    const header =
+      lang === "th"
+        ? "🔔 กดติดตาม (Subscribe) และติดตามเราบนโซเชียลมีเดีย:"
+        : "🔔 Subscribe & follow on social media for more videos:"
+    const links = opts.socialAccounts.map((a) => `• ${a.platform}: ${a.url || a.handle}`)
+    ctaLine = [header, ...links].join("\n")
+  } else if (useStructured) {
+    const header =
+      lang === "th"
+        ? "🔔 กดติดตาม (Follow & Subscribe) เพื่อไม่พลาดคลิปใหม่ทุกตอน:"
+        : "🔔 Follow & subscribe for more videos:"
+    const summary = opts.socialAccounts.map((a) => `${a.short}: ${a.handle}`).join(" | ")
+    ctaLine = `${header}\n${summary}`
+  } else {
+    const channels = opts.platforms.join(" · ")
+    const handleAndChannels = [opts.socialHandle, channels].filter(Boolean).join(" | ")
+    ctaLine =
+      lang === "th"
+        ? platform === "youtube"
+          ? `🔔 กดติดตาม (Subscribe) และติดตามเราบนโซเชียลมีเดียเพื่อไม่พลาดวิดีโอใหม่: ${handleAndChannels}`
+          : `🔔 กดติดตาม (Follow) เพื่อไม่พลาดคลิปใหม่ทุกตอน: ${handleAndChannels}`
+        : platform === "youtube"
+          ? `🔔 Subscribe & follow on social media for more videos: ${handleAndChannels}`
+          : `🔔 Follow for more videos on social media: ${handleAndChannels}`
+  }
+
+  const copyrightLine =
+    lang === "th"
+      ? `© ${opts.copyrightYear} ${opts.copyrightOwner}. สงวนลิขสิทธิ์`
+      : `© ${opts.copyrightYear} ${opts.copyrightOwner}. All Rights Reserved.`
+
+  return { ctaLine, copyrightLine }
+}
+
+export function appendBrandFooter(
+  text: string,
+  platform: SocialPlatformTarget,
+  opts?: SocialBrandOptions
+): string {
+  const envBrand = resolveSocialBrandFromEnv()
+  const useCustomHandleOnly = Boolean(opts?.socialHandle && !opts?.socialAccounts)
+  const merged = {
+    copyrightOwner: opts?.copyrightOwner?.trim() || envBrand.copyrightOwner,
+    copyrightYear: opts?.copyrightYear?.trim() || envBrand.copyrightYear,
+    socialHandle: opts?.socialHandle?.trim() || envBrand.socialHandle,
+    platforms: opts?.platforms ?? envBrand.platforms,
+    socialAccounts: useCustomHandleOnly ? [] : (opts?.socialAccounts ?? envBrand.socialAccounts),
+    lang: opts?.lang ?? envBrand.lang,
+  }
+
+  const effectiveLang: "en" | "th" =
+    merged.lang === "th" || merged.lang === "en"
+      ? merged.lang
+      : THAI_SCRIPT_RE.test(text)
+        ? "th"
+        : "en"
+
+  const { ctaLine, copyrightLine } = formatSocialFooter(effectiveLang, merged, platform)
+  const linesToAdd: string[] = []
+  if (!HAS_CTA_RE.test(text)) {
+    linesToAdd.push(ctaLine)
+  }
+  if (!HAS_COPYRIGHT_RE.test(text)) {
+    linesToAdd.push(copyrightLine)
+  }
+
+  const ai = detectAiPlatform({
+    override: opts?.aiPlatform !== undefined ? opts.aiPlatform : envBrand.aiPlatform,
+    cwd: process.cwd(),
+  })
+
+  const base = text.trimEnd()
+  let combined =
+    linesToAdd.length === 0 ? text : base ? `${base}\n\n${linesToAdd.join("\n")}` : linesToAdd.join("\n")
+
+  if (platform === "x") {
+    if (combined.length > 280) {
+      combined = truncateForX(base || combined, 280)
+    }
+    return ensureBuildWithHashtag(combined, ai, { maxLength: 280 })
+  }
+
+  return ensureBuildWithHashtag(combined, ai)
+}
+
+export function truncateForX(text: string, maxLen = 280): string {
+  const cleaned = text.trim()
+  if (cleaned.length <= maxLen) return cleaned
+  const sliced = cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()
+  const lastSpace = sliced.lastIndexOf(" ")
+  const cut = lastSpace > maxLen * 0.65 ? sliced.slice(0, lastSpace) : sliced
+  return `${cut.trimEnd()}…`
+}
+
 export function loadSocialConfig(tutorialRoot: string, id: string): { config: SocialConfig; projectDir: string } {
   const { projectDir, socialJsonPath, cleanId } = getProjectPaths(tutorialRoot, id)
 
@@ -81,6 +308,40 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
       config = JSON.parse(readFileSync(socialJsonPath, "utf8"))
     } catch (err) {
       console.warn(`[WARN] Failed to parse ${socialJsonPath}:`, err)
+    }
+  }
+
+  // Merge optional manifest generated by `bun run social <id>` (with YouTube chapters & hook text)
+  const generatedManifestPath = join(projectDir, "out", `${cleanId}.social.json`)
+  if (existsSync(generatedManifestPath)) {
+    try {
+      const gen = JSON.parse(readFileSync(generatedManifestPath, "utf8")) as {
+        title?: string
+        description?: string
+        tags?: string[]
+        locale?: string
+      }
+      if (!config.youtube) {
+        config.youtube = {
+          title: gen.title || `${cleanId.replace(/-/g, " ")} #shorts`,
+          description: gen.description || `Exploring ${cleanId.replace(/-/g, " ")}.\n\n#shorts #code #animation`,
+          tags: gen.tags?.length ? gen.tags : [cleanId, "shorts", "educational", "animation"],
+          categoryId: "27",
+          privacyStatus: "private",
+          defaultLanguage: gen.locale ? detectContentLanguage("", gen.locale) : undefined,
+        }
+      } else {
+        if (!config.youtube.title && gen.title) config.youtube.title = gen.title
+        if (!config.youtube.description && gen.description) config.youtube.description = gen.description
+        if ((!config.youtube.tags || config.youtube.tags.length === 0) && gen.tags?.length) {
+          config.youtube.tags = gen.tags
+        }
+        if (!config.youtube.defaultLanguage && gen.locale) {
+          config.youtube.defaultLanguage = detectContentLanguage("", gen.locale)
+        }
+      }
+    } catch (err) {
+      console.warn(`[WARN] Failed to parse generated manifest ${generatedManifestPath}:`, err)
     }
   }
 
@@ -101,17 +362,86 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
     }
   }
 
+  if (!config.facebook) {
+    config.facebook = {
+      description: config.instagram.caption,
+      scheduledPublishTime: config.instagram.scheduledPublishTime,
+    }
+  }
+
+  if (!config.tiktok) {
+    config.tiktok = {
+      caption: config.instagram.caption,
+      privacyLevel: "PUBLIC_TO_EVERYONE",
+    }
+  }
+
+  if (!config.x) {
+    const cleanTitle = (config.youtube.title || cleanId.replace(/-/g, " ")).replace(/#shorts/gi, "").trim()
+    const tags = (config.youtube.tags || [])
+      .filter((t) => !/^shorts$/i.test(t))
+      .slice(0, 3)
+      .map((t) => `#${t.replace(/[^\p{L}\p{N}]/gu, "")}`)
+      .filter((t) => t.length > 1)
+      .join(" ")
+    config.x = {
+      text: truncateForX([cleanTitle, tags].filter(Boolean).join("\n\n"), 240),
+    }
+  }
+
+  if (!config.linkedin) {
+    const cleanTitle = (config.youtube.title || cleanId.replace(/-/g, " ")).replace(/#shorts/gi, "").trim()
+    config.linkedin = {
+      title: cleanTitle.slice(0, 200),
+      commentary: config.youtube.description || config.instagram.caption,
+      visibility: "PUBLIC",
+    }
+  }
+
+  // Ensure every published description and caption includes a Subscribe/Follow invite, copyright line, and AI platform hashtag
+  const detectedAi = detectAiPlatform({ cwd: process.cwd() })
+  if (detectedAi && config.youtube) {
+    const existingTags = config.youtube.tags ?? []
+    if (!existingTags.some((t) => t.toLowerCase() === detectedAi.tag)) {
+      config.youtube.tags = [...existingTags, detectedAi.tag]
+    }
+  }
+  config.youtube.description = appendBrandFooter(config.youtube.description || "", "youtube")
+  config.instagram.caption = appendBrandFooter(config.instagram.caption || "", "instagram")
+  config.facebook.description = appendBrandFooter(config.facebook.description || "", "facebook")
+  config.tiktok.caption = appendBrandFooter(config.tiktok.caption || "", "tiktok")
+  config.x.text = appendBrandFooter(config.x.text || "", "x")
+  config.linkedin.commentary = appendBrandFooter(config.linkedin.commentary || "", "linkedin")
+
   return { config, projectDir }
 }
 
 const DEFAULT_BOOLEAN_FLAGS = new Set([
   "dry-run",
+  "publish",
+  "draft",
   "auth-only",
   "vertical",
   "landscape",
+  "square",
   "force",
   "audio",
   "captions",
+  "export-kit",
+  "inbox",
+  "no-srt",
+  "no-comment",
+  "skip-generate",
+  "skip-voice",
+  "skip-lint",
+  "skip-render",
+  "skip-thumbnail",
+  "skip-upload",
+  "retry-failed",
+  "continue-on-error",
+  "status",
+  "check-env",
+  "json",
   "help",
   "h",
 ])

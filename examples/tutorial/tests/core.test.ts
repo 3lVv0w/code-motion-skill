@@ -1,11 +1,82 @@
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
+import { buildTrack, localeOf, parseEdgeMetadata, parseElevenAlignment, tokenize } from "../scripts/captions-lib"
 import { computeInkBounds } from "../scripts/inkbox"
-import { parseArgs } from "../scripts/social-utils"
+import { baseLang, hasNarration, loadSpec, variantFiles, variantName } from "../scripts/narration"
+import { stripAspectSuffix } from "../scripts/project-paths"
+import { appendBrandFooter, parseArgs } from "../scripts/social-utils"
+import { parseVariantArgs } from "../scripts/variant-args"
+import { buildMixFilter, resolveBeatVoice, type NarrationSpec } from "../scripts/voiceover"
+import { ASPECT_PRESETS, parseAspectRatio } from "../src/config"
+import { drawBrandOverlay, resolveBrandOverlay } from "../src/lib/brandOverlay"
 
 const root = join(import.meta.dir, "..")
+const repoRoot = join(root, "..", "..")
+
+function createMockCanvas2D(w = 640, h = 360) {
+  const grad = { addColorStop: () => {} }
+  const ctx: Record<string, any> = {
+    canvas: { width: w, height: h },
+    fillStyle: "#000",
+    strokeStyle: "#000",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    font: '400 24px "Inter"',
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    globalAlpha: 1,
+    globalCompositeOperation: "source-over",
+    shadowColor: "transparent",
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    filter: "none",
+    imageSmoothingEnabled: true,
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    transform: () => {},
+    setTransform: () => {},
+    clearRect: () => {},
+    fillRect: () => {},
+    strokeRect: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    bezierCurveTo: () => {},
+    arc: () => {},
+    ellipse: () => {},
+    rect: () => {},
+    roundRect: () => {},
+    fill: () => {},
+    stroke: () => {},
+    clip: () => {},
+    setLineDash: () => {},
+    fillText: () => {},
+    strokeText: () => {},
+    measureText: (t: string) => ({ width: String(t).length * 14 }),
+    drawImage: () => {},
+    createPattern: () => ({}),
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad,
+    createConicGradient: () => grad,
+    createImageData: (iw: number, ih: number) => ({ width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }),
+    getImageData: (sx: number, sy: number, sw: number, sh: number) => ({
+      width: sw,
+      height: sh,
+      data: new Uint8ClampedArray(sw * sh * 4),
+    }),
+    putImageData: () => {},
+  }
+  return ctx
+}
 
 function loadBrowserScripts(paths: string[], extra: Record<string, unknown> = {}) {
   const ctx: Record<string, any> = {
@@ -13,6 +84,7 @@ function loadBrowserScripts(paths: string[], extra: Record<string, unknown> = {}
     console,
     Math,
     Uint8Array,
+    Uint8ClampedArray,
     Float32Array,
     Int16Array,
     Map,
@@ -24,11 +96,11 @@ function loadBrowserScripts(paths: string[], extra: Record<string, unknown> = {}
     String,
     Boolean,
     document: {
-      createElement: () => ({
-        width: 100,
-        height: 100,
-        getContext: () => null,
-      }),
+      createElement: () => {
+        const c: Record<string, any> = { width: 100, height: 100 }
+        c.getContext = () => createMockCanvas2D(c.width, c.height)
+        return c
+      },
     },
     ...extra,
   }
@@ -136,26 +208,368 @@ describe("tutorial timing.js", () => {
 })
 
 describe("style modules", () => {
-  test("manga, voxel, blueprint, and music-video modules register cleanly", () => {
-    const w = loadBrowserScripts([
-      "src/lib/harness.js",
-      "src/style/manga.js",
-      "src/style/voxel.js",
-      "src/style/blueprint.js",
-      "src/style/music-video.js",
-    ])
+  const ALL_STYLE_FILES = [
+    "src/style/manga.js",
+    "src/style/blueprint.js",
+    "src/style/voxel.js",
+    "src/style/music-video.js",
+    "src/style/product-launch.js",
+    "src/style/lithograph.js",
+    "src/style/wireframe.js",
+    "src/style/low-poly.js",
+    "src/style/flat-science.js",
+    "src/style/tech-glow.js",
+    "src/style/chalkboard-math.js",
+    "src/style/risograph.js",
+    "src/style/retro-crt.js",
+    "src/style/synthwave.js",
+    "src/style/film-noir.js",
+    "src/style/whiteboard.js",
+    "src/style/watercolor.js",
+    "src/style/clay-iso.js",
+    "src/style/editorial-map.js",
+    "src/style/registry.js",
+  ]
+
+  test("all 19 style modules and STYLE_CATALOG register cleanly", () => {
+    const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
+    expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
+    expect(w.STYLE_CATALOG.length).toBe(19)
+
+    const ids = new Set<string>()
+    for (const entry of w.STYLE_CATALOG) {
+      expect(ids.has(entry.id)).toBe(false)
+      ids.add(entry.id)
+      expect(existsSync(join(root, entry.file))).toBe(true)
+      expect(typeof w[entry.global]).toBe("object")
+      expect(w.getStyleMeta(entry.id)?.global).toBe(entry.global)
+      // All tracked prompt templates (except gitignored third-party blueprint.md) must exist on disk
+      if (entry.prompt !== "prompts/blueprint.md") {
+        expect(existsSync(join(repoRoot, entry.prompt))).toBe(true)
+      }
+    }
+
+    // Core existing module checks
     expect(typeof w.MANGA.focusLines).toBe("function")
     expect(w.MANGA.rrPts(0, 0, 100, 60, 10).length).toBeGreaterThan(8)
     expect(w.VOXEL.makeProj(0, 0, 10)(1, 2, 3).length).toBe(2)
     expect(w.BP.camAt([[0, 0, 0, 1], [2, 100, 200, 2]], 1)[0]).toBeCloseTo(50, 5)
     expect(w.MV.beat(0, 120).isDownbeat).toBe(true)
   })
+
+  test("all style engines are deterministic (no Math.random or Date.now) and declare valid SOUND names", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/sound.js",
+      "src/lib/world-atlas.js",
+      "src/lib/map.js",
+      ...ALL_STYLE_FILES,
+    ])
+    const fakeParam = { value: 0, setValueAtTime: () => {}, linearRampToValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }
+    const fakeCtx = {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+      createGain: () => ({ gain: fakeParam, connect: () => {} }),
+      createDynamicsCompressor: () => ({
+        threshold: fakeParam, knee: fakeParam, ratio: fakeParam, attack: fakeParam, release: fakeParam, connect: () => {},
+      }),
+      createConvolver: () => ({ buffer: null, connect: () => {} }),
+      createBuffer: (_ch: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
+    }
+    const validSounds = new Set<string>(w.SOUND.kit(fakeCtx).sounds)
+
+    for (const rel of ["src/lib/map.js", ...ALL_STYLE_FILES]) {
+      const src = readFileSync(join(root, rel), "utf8")
+      expect(src.includes("Math.random(")).toBe(false)
+      expect(src.includes("Date.now(")).toBe(false)
+    }
+
+    for (const entry of w.STYLE_CATALOG) {
+      for (const s of entry.sounds) {
+        expect(validSounds.has(s)).toBe(true)
+      }
+    }
+  })
+
+  test("new and extracted style engines execute pure math and Canvas 2D primitives cleanly", () => {
+    const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
+    const ctx = createMockCanvas2D(640, 360)
+
+    // Product Launch
+    const lc = w.LAUNCH_STYLE.cam(
+      w.LAUNCH_STYLE.keyed(
+        [{ t: 0, cx: 320, cy: 200, s: 0.6, yaw: -0.4, pitch: 0.3 }, { t: 2, cx: 320, cy: 180, s: 0.7, yaw: 0.2, pitch: 0.4 }],
+        1
+      )
+    )
+    w.LAUNCH_STYLE.stage(ctx, 640, 360, lc, { key: 1 }, 1)
+    w.LAUNCH_STYLE.slab(ctx, lc, { key: 1, rim: 1, spec: 0.5, ring: 0.8 })
+    w.LAUNCH_STYLE.gradText(ctx, "99%", 320, 120, { glow: 12 })
+    w.LAUNCH_STYLE.words(ctx, ["Introducing", "Code", "Motion"], 320, 80, 1.0, [0, 0.2, 0.4])
+    w.LAUNCH_STYLE.callout(ctx, [320, 200], [420, 140], "60 FPS", "DETERMINISTIC", 1)
+    w.LAUNCH_STYLE.sweepWipe(ctx, 640, 360, 0.5)
+    w.LAUNCH_STYLE.finish(ctx, 640, 360, 1)
+
+    // Vintage Lithograph
+    w.LITHO.parchment(ctx, 640, 360)
+    w.LITHO.crosshatch(ctx, 40, 40, 120, 80)
+    w.LITHO.stipple(ctx, 40, 40, 120, 80, 30, 7)
+    w.LITHO.ornamentRule(ctx, 320, 100, 300, 1)
+    w.LITHO.banner(ctx, 320, 60, 280, 50, "1883", "RAILROAD TIME")
+    w.LITHO.watch(ctx, 320, 200, 60, 0.5, 1.2, 2.0, "NOON", "12:00")
+    w.LITHO.letterpress(ctx, "STANDARD TIME", 320, 300, 1)
+    w.LITHO.finish(ctx, 640, 360, 1)
+
+    // Hidden-Line Wireframe
+    const wfCam = w.WIREFRAME.makeCam([0, 20, -10], 0.1, 0.15, 500, 320, 180)
+    expect(wfCam(0, 0, 20).length).toBe(3)
+    w.WIREFRAME.sky(ctx, 640, 360, wfCam.horizonY)
+    w.WIREFRAME.terrain(ctx, wfCam, (x: number, z: number) => Math.sin(x * 0.1) + Math.cos(z * 0.1), { step: 20, x0: -40, x1: 40, z0: 10, z1: 50 })
+    w.WIREFRAME.sphere(ctx, 460, 100, 40, 0.5)
+    w.WIREFRAME.wireBox(ctx, wfCam, [0, 4, 25], [8, 8, 8])
+    w.WIREFRAME.hudBox(ctx, 20, 20, 220, 80, 1)
+    w.WIREFRAME.hudTag(ctx, 130, 60, "ONLINE", { k: 1 })
+    w.WIREFRAME.arrow(ctx, [[100, 100], [200, 120], [300, 100]], 1)
+    w.WIREFRAME.finish(ctx, 640, 360, 1)
+
+    // Low-Poly Faceted
+    const lpCam = w.LOWPOLY.makeCam([0, 2, -8], 0, 0.1, 450, 320, 180)
+    const gem = w.LOWPOLY.geodesic(1, 0.04, 17)
+    expect(gem.f.length).toBe(80)
+    w.LOWPOLY.sky(ctx, 640, 360)
+    w.LOWPOLY.drawMesh(ctx, lpCam, gem, { pos: [0, 0, 4], scale: 2, rotY: 0.4 })
+    w.LOWPOLY.tag(ctx, 320, 80, "ENTROPY")
+    w.LOWPOLY.arrow(ctx, [100, 280], [320, 200], [520, 280], 1)
+    w.LOWPOLY.finish(ctx, 640, 360, 1)
+
+    // Flat-Vector Science
+    w.FLAT_SCI.backdrop(ctx, 640, 360)
+    w.FLAT_SCI.starfield(ctx, 640, 360, 1.5, { count: 20 })
+    w.FLAT_SCI.orb(ctx, 320, 180, 60)
+    w.FLAT_SCI.capsule(ctx, 80, 80, 120, 40)
+    w.FLAT_SCI.orbitRing(ctx, 320, 180, 120, 40, -0.2, { dotAngle: 1.2 })
+    w.FLAT_SCI.badge(ctx, 320, 60, "GRAVITY")
+    w.FLAT_SCI.statCard(ctx, 40, 200, 180, 110, "9.8", "m/s^2")
+    w.FLAT_SCI.flowArrow(ctx, [120, 120], [240, 60], [380, 120], 1)
+    w.FLAT_SCI.irisWipe(ctx, 640, 360, 0.3)
+    w.FLAT_SCI.finish(ctx, 640, 360, 1)
+
+    // Tech Glow HUD
+    w.TECH_GLOW.backdrop(ctx, 640, 360)
+    w.TECH_GLOW.gridFloor(ctx, 640, 360, 1.2)
+    w.TECH_GLOW.glassCard(ctx, 40, 40, 240, 140)
+    w.TECH_GLOW.dataStream(ctx, [280, 110], [340, 110], [360, 200], [420, 200], 1.2)
+    w.TECH_GLOW.codeCard(ctx, 360, 40, 240, 160, "agent.ts", ["const ok = true", "render()"], 0.8)
+    w.TECH_GLOW.metricBar(ctx, 40, 260, 240, 16, 0.78, "THROUGHPUT")
+    w.TECH_GLOW.pill(ctx, 160, 320, "v2.0 READY")
+    w.TECH_GLOW.finish(ctx, 640, 360, 1)
+
+    // Chalkboard / Manim Math
+    w.CHALK_MATH.slate(ctx, 640, 360)
+    const { toScreen } = w.CHALK_MATH.axes(ctx, 320, 180, 40, { prog: 1 })
+    const curve = w.CHALK_MATH.plotCurve(ctx, toScreen, (x: number) => Math.sin(x), -4, 4, 1, { samples: 24 })
+    expect(curve.length).toBeGreaterThan(10)
+    w.CHALK_MATH.vector(ctx, toScreen(0, 0), toScreen(2, 2), 1)
+    w.CHALK_MATH.chalkPath(ctx, [[100, 100], [200, 140], [300, 110]], 1)
+    expect(w.CHALK_MATH.morphPath([[0, 0], [10, 10]], [[10, 0], [20, 30]], 0.5)).toEqual([[5, 0], [15, 20]])
+    w.CHALK_MATH.brace(ctx, 200, 440, 260, "dx", 1)
+    w.CHALK_MATH.calloutBox(ctx, 80, 40, 160, 60, 1)
+    w.CHALK_MATH.finish(ctx, 640, 360, 1)
+
+    // Paper Cutout / Risograph
+    w.RISO.paper(ctx, 640, 360)
+    w.RISO.risoRect(ctx, 60, 60, 180, 120)
+    w.RISO.halftone(ctx, 280, 60, 140, 120)
+    w.RISO.cutoutCard(ctx, 120, 140, 240, 140, { angle: -0.04 })
+    w.RISO.tapeStrip(ctx, 240, 140)
+    w.RISO.highlighter(ctx, 140, 200, 180, 34, 1)
+    w.RISO.risoText(ctx, "PRINT", 320, 100)
+    w.RISO.finish(ctx, 640, 360, 1)
+
+    // Retro CRT
+    expect(w.CRT.theme("amber").fg).toBe("#ffb338")
+    w.CRT.screen(ctx, 640, 360, { theme: "green" })
+    w.CRT.box(ctx, 40, 40, 560, 280, "SYSTEM.LOG")
+    w.CRT.typeLines(ctx, 64, 80, ["> BOOT OK", "> READY"], 0.9, 1.0)
+    w.CRT.bar(ctx, 64, 240, 400, 22, 0.65, "LOADING")
+    w.CRT.chromaText(ctx, "ONLINE", 320, 180)
+    w.CRT.glitchBars(ctx, 640, 360, 1.0, 0.5)
+    w.CRT.finish(ctx, 640, 360, 1)
+
+    // Synthwave Neon
+    w.SYNTHWAVE.sky(ctx, 640, 360, 200)
+    w.SYNTHWAVE.retroSun(ctx, 320, 170, 75, 1.2)
+    w.SYNTHWAVE.mountains(ctx, 640, 200)
+    w.SYNTHWAVE.laserGrid(ctx, 640, 360, 200, 1.2)
+    w.SYNTHWAVE.neonBox(ctx, 120, 60, 400, 100)
+    w.SYNTHWAVE.chromeText(ctx, "OUTRUN", 320, 110)
+    w.SYNTHWAVE.finish(ctx, 640, 360, 1)
+
+    // Film Noir Documentary
+    w.NOIR.backdrop(ctx, 640, 360)
+    w.NOIR.blinds(ctx, 640, 360)
+    w.NOIR.evidenceCard(ctx, 80, 60, 320, 200, "FILE #04", ["DATE: 1983", "STATUS: OPEN"])
+    w.NOIR.redaction(ctx, 110, 150, 180, 28, 0.6, { reveal: true })
+    w.NOIR.stamp(ctx, 360, 220, "CLASSIFIED", 1)
+    w.NOIR.finish(ctx, 640, 360, 1, { letterbox: true })
+
+    // Whiteboard Marker
+    w.WHITEBOARD.board(ctx, 640, 360)
+    w.WHITEBOARD.markerRect(ctx, 60, 60, 200, 120, 1)
+    w.WHITEBOARD.markerCircle(ctx, 420, 120, 60, 45, 1)
+    w.WHITEBOARD.markerArrow(ctx, [260, 120], [350, 120], 1)
+    w.WHITEBOARD.highlight(ctx, 80, 220, 220, 32, 1)
+    w.WHITEBOARD.stickyNote(ctx, 420, 200, 140, 120, "Ship it!")
+    w.WHITEBOARD.eraserWipe(ctx, 640, 360, 0.25)
+    w.WHITEBOARD.finish(ctx, 640, 360, 1)
+
+    // Watercolor / Botanical Wash
+    w.WATERCOLOR.paper(ctx, 640, 360)
+    w.WATERCOLOR.washTex(64, 36)
+    w.WATERCOLOR.bloom(ctx, 200, 160, 70)
+    w.WATERCOLOR.wash(ctx, [[120, 120], [220, 100], [240, 200], [110, 190]])
+    w.WATERCOLOR.contour(ctx, [[120, 120], [220, 100], [240, 200], [110, 190]])
+    w.WATERCOLOR.plateLabel(ctx, [220, 140], [360, 110], "Fig. I", "Specimen", 1)
+    w.WATERCOLOR.finish(ctx, 640, 360, 1)
+
+    // Claymation / Isometric Pastel
+    expect(w.CLAY.stepT(1.19, 12)).toBeCloseTo(14 / 12, 6)
+    const iso = w.CLAY.makeIso(320, 200, 28)
+    w.CLAY.backdrop(ctx, 640, 360)
+    w.CLAY.clayBox(ctx, iso, 0, 0, 0, 2, 2, 1.5)
+    w.CLAY.claySphere(ctx, 460, 160, 32)
+    w.CLAY.clayTag(ctx, 320, 70, "PASTEL")
+    w.CLAY.trail(ctx, [140, 260], [320, 220], [500, 260], 1)
+    w.CLAY.finish(ctx, 640, 360, 1)
+
+    // Editorial Documentary Map
+    expect(w.DOC_MAP.theme("tactical").dark).toBe(true)
+    const dmProj = w.DOC_MAP.renderMap(
+      ctx,
+      640,
+      360,
+      { lat: 26, lng: 34, zoom: 2.2 },
+      { highlights: [{ query: "Egypt" }] }
+    )
+    expect(dmProj.mode).toBe("mercator")
+    w.DOC_MAP.highlightCountry(ctx, dmProj, "EG")
+    const rInfo = w.DOC_MAP.route(ctx, dmProj, [[51.92, 4.48], [30.58, 32.27], [1.35, 103.82]], 0.8, { marker: "ship" })
+    expect(rInfo.distanceKm).toBeGreaterThan(8000)
+    w.DOC_MAP.pin(ctx, dmProj, 30.58, 32.27, { pulse: true, t: 1.2, label: "SUEZ" })
+    w.DOC_MAP.callout(ctx, dmProj, 30.58, 32.27, { kicker: "1869", title: "193 KM", subtitle: "Suez Canal" })
+    w.DOC_MAP.headline(ctx, 70, 50, "CHOKEPOINT", { kicker: "CHAPTER 01", highlightProg: 1 })
+    w.DOC_MAP.statCard(ctx, 400, 180, 220, 110, "12%", "Global trade", { tape: true, highlightProg: 1 })
+    w.DOC_MAP.hud(ctx, dmProj)
+    w.DOC_MAP.timeline(ctx, 640, 360, 0.5, [{ at: 0, label: "1869" }, { at: 1, label: "TODAY" }])
+    w.DOC_MAP.finish(ctx, 640, 360, 1)
+  })
+})
+
+describe("hybrid map engine & suez-story demo", () => {
+  test("decodes Natural Earth TopoJSON, resolves aliases, projects accurately, and interpolates log-zoom camera", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/world-atlas.js",
+      "src/lib/map.js",
+      "src/style/editorial-map.js",
+      "src/videos/suez-story/timing.js",
+      "src/videos/suez-story/visuals.js",
+      "src/videos/suez-story/score.js",
+      "src/videos/suez-story/vertical.js",
+      "src/videos/suez-story/square.js",
+    ])
+    const countries = w.MAP.getWorldCountries()
+    expect(countries.length).toBe(177)
+
+    const egypt = w.MAP.findCountry("EG")
+    expect(egypt?.properties?.name).toBe("Egypt")
+    expect(w.MAP.findCountry("USA")?.id).toBe("840")
+    expect(w.MAP.findCountry("TH")?.properties?.name).toBe("Thailand")
+
+    // Mercator project/unproject roundtrip
+    const proj = w.MAP.createProjection({ mode: "mercator", width: 1280, height: 720, lat: 30, lng: 32, zoom: 3 })
+    const [sx, sy] = proj.project(30.58, 32.27)
+    const [rlat, rlng] = proj.unproject(sx, sy)
+    expect(rlat).toBeCloseTo(30.58, 4)
+    expect(rlng).toBeCloseTo(32.27, 4)
+
+    // Orthographic visibility culling (antipode is hidden)
+    const globe = w.MAP.createProjection({ mode: "orthographic", width: 1280, height: 720, lat: 30, lng: 32, zoom: 1 })
+    expect(globe.project(30, 32)[2]).toBe(true)
+    expect(globe.project(-30, -148)[2]).toBe(false)
+
+    // Log-zoom camera midpoint between 1 and 4 is geometric mean = 2
+    const midCam = w.MAP.cameraAt(
+      [
+        { t: 0, lat: 0, lng: 170, zoom: 1 },
+        { t: 2, lat: 20, lng: -170, zoom: 4, ease: "linear" },
+      ],
+      1
+    )
+    expect(midCam.zoom).toBeCloseTo(2, 5)
+    expect(Math.abs(midCam.lng)).toBeCloseTo(180, 5) // shortest wrap across antimeridian
+
+    // Geodesic distance check (Rotterdam -> Suez ~ 3350-3550 km great circle)
+    const dist = w.MAP.haversineKm([51.92, 4.48], [30.58, 32.27])
+    expect(dist).toBeGreaterThan(3100)
+    expect(dist).toBeLessThan(3700)
+
+    // Hybrid image backdrop draw path
+    const ctx = createMockCanvas2D(640, 360)
+    w.MAP.drawImageBackdrop(ctx, proj, { width: 640, height: 360 }, { north: 80, south: -80, west: -180, east: 180 })
+
+    // Suez story timing + landscape/portrait draw execution across every beat
+    const timing = w.TIMING["suez-story"]
+    expect(timing.duration).toBeCloseTo(27, 5)
+    const beforeOutro = timing.B.outro.start
+    timing.shift("detour", 1.0)
+    expect(timing.B.outro.start).toBeCloseTo(beforeOutro + 1.0, 5)
+    timing.shift("detour", -1.0)
+
+    expect(w.VIDEOS["suez-story-square"].width).toBe(1080)
+    expect(w.VIDEOS["suez-story-square"].height).toBe(1080)
+
+    for (const sampleT of [0, 5.5, 11.2, 16.5, 21.0, 25.0]) {
+      w.VIDEOS["suez-story"].draw(ctx, 640, 360, sampleT)
+      w.VIDEOS["suez-story-vertical"].draw(ctx, 360, 640, sampleT)
+      w.VIDEOS["suez-story-square"].draw(ctx, 540, 540, sampleT)
+    }
+  })
+
+  test("tutorial-square and launch-square register at 1080x1080 and draw cleanly across beats", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/layout.js",
+      "src/style/manga.js",
+      "src/videos/tutorial/timing.js",
+      "src/videos/tutorial/visuals.js",
+      "src/videos/tutorial/score.js",
+      "src/videos/tutorial/square.js",
+      "src/videos/launch/visuals.js",
+      "src/videos/launch/score.js",
+      "src/videos/launch/square.js",
+    ])
+    expect(w.VIDEOS["tutorial-square"].width).toBe(1080)
+    expect(w.VIDEOS["tutorial-square"].height).toBe(1080)
+    expect(w.VIDEOS["launch-square"].width).toBe(1080)
+    expect(w.VIDEOS["launch-square"].height).toBe(1080)
+
+    const ctx = createMockCanvas2D(1080, 1080)
+    for (const t of [0, 4, 10, 20, 28, 33.5]) {
+      w.VIDEOS["tutorial-square"].draw(ctx, 1080, 1080, t)
+    }
+    for (const t of [0, 4, 11, 18, 26.7, 31]) {
+      w.VIDEOS["launch-square"].draw(ctx, 1080, 1080, t)
+    }
+  })
 })
 
 describe("social-utils parseArgs", () => {
   test("does not eat positional project id after boolean flags", () => {
-    const res = parseArgs(["--dry-run", "time-zones", "--schedule=2026-11-01T12:00:00Z"])
+    const res = parseArgs(["--dry-run", "--square", "time-zones", "--schedule=2026-11-01T12:00:00Z"])
     expect(res.flags["dry-run"]).toBe(true)
+    expect(res.flags.square).toBe(true)
     expect(res.flags.schedule).toBe("2026-11-01T12:00:00Z")
     expect(res.positional).toEqual(["time-zones"])
   })
@@ -178,5 +592,420 @@ describe("inkbox computeInkBounds", () => {
 
     const ignored = computeInkBounds(buf, W, H, 32, [{ x: 0, y: 0, w: 32, h: 32 }])
     expect(ignored.ok).toBe(true)
+  })
+})
+
+describe("voiceover multi-character cast", () => {
+  const spec: NarrationSpec = {
+    engine: "elevenlabs",
+    voice: "th-TH-NiwatNeural",
+    rate: "-5%",
+    duration: 60,
+    elevenlabs: { voice: "JBFqnCBsd6RMkjVDRZzb", model: "eleven_v3" },
+    paxa: { voice: "khanomkrok", model: "paxa-tts-flash-v2" },
+    cast: {
+      narrator: {
+        voice: "th-TH-NiwatNeural",
+        rate: "-6%",
+        pitch: "-8Hz",
+        elevenlabs: { voice: "JBFqnCBsd6RMkjVDRZzb", model: "eleven_v3" },
+        paxa: { voice: "khanomkrok", model: "paxa-tts-flash-v2" },
+      },
+      phoNoi: {
+        voice: "th-TH-NiwatNeural",
+        elevenlabs: { voice: "N2lVS1w4EtoT3dr4eOWO", model: "eleven_v3" },
+        paxa: { voice: "larb", model: "paxa-tts-flash-v1" },
+      },
+      kaew: {
+        voice: "th-TH-PremwadeeNeural",
+        rate: "+2%",
+        pitch: "+6Hz",
+        elevenlabs: { voice: "EXAVITQu4vr4xnSDxMaL", model: "eleven_v3" },
+        paxa: { voice: "chormuang", model: "paxa-tts-flash-v2" },
+      },
+      spirit: {
+        voice: "th-TH-PremwadeeNeural",
+        rate: "-18%",
+        pitch: "-24Hz",
+        effect: "ghost",
+        elevenlabs: { voice: "pFZP5JQG7iQjIQuC4Bku", model: "eleven_v3" },
+        paxa: { voice: "miangkham", model: "paxa-tts-flash-v2" },
+      },
+    },
+    beats: [
+      { start: 0.5, speaker: "narrator", text: "คืนนั้นไฟดับทั้งหมู่บ้าน" },
+      { start: 5.0, speaker: "phoNoi", text: "ห้ามขานรับเสียงใครจากใต้ถุน" },
+      { start: 9.0, speaker: "spirit", text: "เปิดประตูให้ยายหน่อย" },
+    ],
+  }
+
+  test("resolves speaker voice, prosody, and effects across edge, elevenlabs, and paxa", () => {
+    const n = resolveBeatVoice(spec, spec.beats[0], "edge")
+    expect(n.engine).toBe("edge")
+    expect(n.voice).toBe("th-TH-NiwatNeural")
+    expect(n.pitch).toBe("-8Hz")
+    expect(n.effect).toBeUndefined()
+
+    const sEl = resolveBeatVoice(spec, spec.beats[2], "elevenlabs")
+    expect(sEl.engine).toBe("elevenlabs")
+    expect(sEl.voice).toBe("pFZP5JQG7iQjIQuC4Bku")
+    expect(sEl.model).toBe("eleven_v3")
+    expect(sEl.effect).toBe("ghost")
+
+    const pPx = resolveBeatVoice(spec, spec.beats[1], "paxa")
+    expect(pPx.engine).toBe("paxa")
+    expect(pPx.voice).toBe("larb")
+    expect(pPx.model).toBe("paxa-tts-flash-v1")
+
+    const forced = resolveBeatVoice(spec, spec.beats[2], "edge", { voice: "en-US-GuyNeural" })
+    expect(forced.voice).toBe("en-US-GuyNeural")
+
+    expect(() => resolveBeatVoice(spec, { start: 1, speaker: "unknown", text: "test" }, "edge")).toThrow(/Unknown speaker/)
+  })
+
+  test("builds ffmpeg mix filter with per-clip audio effects", () => {
+    const fc = buildMixFilter(
+      [
+        { start: 0.5 },
+        { start: 9.0, effect: "ghost" },
+      ],
+      60
+    )
+    expect(fc).toContain("[0:a]adelay=500:all=1[a0]")
+    expect(fc).toContain("[1:a]highpass=f=220,lowpass=f=3200,aecho=")
+    expect(fc).toContain("adelay=9000:all=1[a1]")
+    expect(fc).toContain("amix=inputs=2:normalize=0,apad,atrim=0:60[out]")
+  })
+})
+
+describe("brandOverlay & social footer", () => {
+  test("resolves adaptive Thai/English copyright and final-4s Subscribe/Follow CTA window", () => {
+    const enEarly = resolveBrandOverlay({
+      id: "tutorial",
+      duration: 34,
+      t: 0,
+      width: 1280,
+      height: 720,
+    })
+    expect(enEarly.enabled).toBe(true)
+    expect(enEarly.lang).toBe("en")
+    expect(enEarly.showCopyright).toBe(true)
+    expect(enEarly.copyrightText).toContain("©")
+    expect(enEarly.ctaActive).toBe(false)
+    expect(enEarly.ctaPosition).toBe("top-right")
+
+    const enLate = resolveBrandOverlay({
+      id: "tutorial",
+      duration: 34,
+      t: 31.5,
+      width: 1280,
+      height: 720,
+    })
+    expect(enLate.ctaActive).toBe(true)
+    expect(enLate.ctaEnter).toBeGreaterThan(0.9)
+    expect(enLate.ctaHeadline).toContain("Subscribe")
+    expect(enLate.ctaSubtext).toContain("YT @KMVSD")
+    expect(enLate.ctaSubtext).toContain("TT @kmvsd.motion")
+    expect(enLate.ctaSubtext).toContain("IG @krseisenh")
+    expect(enLate.ctaSubtext).toContain("FB krseisenh.m.vivek")
+    expect(enLate.copyrightText).toContain("KMVSD")
+
+    const thVert = resolveBrandOverlay({
+      id: "isan-ghost-ep01-vertical",
+      duration: 60,
+      t: 58,
+      width: 1080,
+      height: 1920,
+    })
+    expect(thVert.lang).toBe("th")
+    expect(thVert.copyrightText).toContain("สงวนลิขสิทธิ์")
+    expect(thVert.ctaHeadline).toContain("กดติดตาม")
+    expect(thVert.ctaActive).toBe(true)
+    expect(thVert.ctaPosition).toBe("top-center")
+
+    const sqLate = resolveBrandOverlay({
+      id: "suez-story-square",
+      duration: 27,
+      t: 25,
+      width: 1080,
+      height: 1080,
+    })
+    expect(sqLate.ctaActive).toBe(true)
+    expect(sqLate.ctaPosition).toBe("top-center")
+
+    const disabled = resolveBrandOverlay({
+      id: "tutorial",
+      duration: 34,
+      t: 32,
+      width: 1280,
+      height: 720,
+      brand: false,
+    })
+    expect(disabled.enabled).toBe(false)
+    expect(disabled.showCopyright).toBe(false)
+    expect(disabled.ctaActive).toBe(false)
+  })
+
+  test("drawBrandOverlay renders deterministically in 16:9 and 9:16 with copyright and CTA text", () => {
+    const src = readFileSync(join(root, "src/lib/brandOverlay.ts"), "utf8")
+    expect(src).not.toMatch(/Math\.random|Date\.now/)
+
+    const drawnEarly: string[] = []
+    const ctxEarly = createMockCanvas2D(1280, 720)
+    ctxEarly.fillText = (text: string) => drawnEarly.push(text)
+    drawBrandOverlay(ctxEarly as unknown as CanvasRenderingContext2D, {
+      id: "suez-story",
+      duration: 30,
+      t: 2,
+      width: 1280,
+      height: 720,
+    })
+    expect(drawnEarly.some((s) => s.includes("©"))).toBe(true)
+    expect(drawnEarly.some((s) => s.includes("Subscribe"))).toBe(false)
+
+    const drawnLate: string[] = []
+    const ctxLate = createMockCanvas2D(1080, 1920)
+    ctxLate.fillText = (text: string) => drawnLate.push(text)
+    drawBrandOverlay(ctxLate as unknown as CanvasRenderingContext2D, {
+      id: "aiml-halloween-talk",
+      lang: "th",
+      duration: 60,
+      t: 58,
+      width: 1080,
+      height: 1920,
+      brand: {
+        copyrightOwner: "Ngao Isan Studio",
+        socialHandle: "@ngaoisan",
+      },
+    })
+    expect(drawnLate.some((s) => s.includes("© 2026 Ngao Isan Studio") && s.includes("สงวนลิขสิทธิ์"))).toBe(true)
+    expect(drawnLate.some((s) => s.includes("กดติดตาม"))).toBe(true)
+    expect(drawnLate.some((s) => s.includes("@ngaoisan"))).toBe(true)
+
+    const drawnSquare: string[] = []
+    const ctxSq = createMockCanvas2D(1080, 1080)
+    ctxSq.fillText = (text: string) => drawnSquare.push(text)
+    drawBrandOverlay(ctxSq as unknown as CanvasRenderingContext2D, {
+      id: "suez-story-square",
+      duration: 27,
+      t: 25,
+      width: 1080,
+      height: 1080,
+      brand: { attribution: "Imagery © Esri" },
+    })
+    expect(drawnSquare.some((s) => s.includes("©"))).toBe(true)
+    expect(drawnSquare.some((s) => s.includes("Imagery © Esri"))).toBe(true)
+    expect(drawnSquare.some((s) => s.includes("Subscribe"))).toBe(true)
+  })
+
+  test("appendBrandFooter adds adaptive copyright and Subscribe/Follow invite without duplication", () => {
+    const defaultYt = appendBrandFooter("Default accounts check.", "youtube")
+    expect(defaultYt).toContain("https://www.youtube.com/@KMVSD")
+    expect(defaultYt).toContain("https://www.tiktok.com/@kmvsd.motion")
+    expect(defaultYt).toContain("https://www.instagram.com/krseisenh/")
+    expect(defaultYt).toContain("https://www.facebook.com/krseisenh.m.vivek/")
+    expect(defaultYt).toContain("© 2026 KMVSD")
+
+    const defaultIg = appendBrandFooter("Default accounts check.", "instagram")
+    expect(defaultIg).toContain("YT: @KMVSD")
+    expect(defaultIg).toContain("TT: @kmvsd.motion")
+    expect(defaultIg).toContain("IG: @krseisenh")
+    expect(defaultIg).toContain("FB: krseisenh.m.vivek")
+
+    const enDesc = appendBrandFooter("A quick explainer about time zones.", "youtube", {
+      copyrightOwner: "Acme Studio",
+      copyrightYear: "2026",
+      socialHandle: "@acmestudio",
+      platforms: ["YouTube", "Instagram"],
+    })
+    expect(enDesc).toContain("Subscribe")
+    expect(enDesc).toContain("@acmestudio")
+    expect(enDesc).toContain("© 2026 Acme Studio")
+
+    // Idempotent when called again
+    expect(appendBrandFooter(enDesc, "youtube", { copyrightOwner: "Acme Studio" })).toBe(enDesc)
+
+    const thCap = appendBrandFooter("เรื่องผีอีสาน ตอนที่ 1 สายสิญจน์ขาด", "instagram", {
+      copyrightOwner: "เงาอีสาน",
+      copyrightYear: "2026",
+      socialHandle: "@ngaoisan",
+      platforms: ["YouTube", "TikTok"],
+    })
+    expect(thCap).toContain("กดติดตาม")
+    expect(thCap).toContain("@ngaoisan")
+    expect(thCap).toContain("© 2026 เงาอีสาน. สงวนลิขสิทธิ์")
+  })
+})
+
+describe("layout.js, sfx.js, variants and captions alignment", () => {
+  test("layout.js computes vertical, square (1:1), and wide safe zones and wraps text", () => {
+    const w = loadBrowserScripts(["src/lib/layout.js"])
+    const vpV = w.LAYOUT.viewport(1080, 1920)
+    expect(vpV.vertical).toBe(true)
+    expect(vpV.square).toBe(false)
+    expect(vpV.wide).toBe(false)
+    expect(vpV.aspect).toBe("9:16")
+    expect(vpV.safe.left).toBeCloseTo(1080 * 0.06, 4)
+    expect(vpV.safe.right).toBeCloseTo(1080 * 0.86, 4)
+    expect(vpV.captionBottom).toBeCloseTo(1920 * 0.22, 4)
+
+    const vpSq = w.LAYOUT.viewport(1080, 1080)
+    expect(vpSq.vertical).toBe(false)
+    expect(vpSq.square).toBe(true)
+    expect(vpSq.wide).toBe(false)
+    expect(vpSq.aspect).toBe("1:1")
+    expect(vpSq.scale).toBeCloseTo(1, 5)
+    expect(vpSq.safe.left).toBeCloseTo(1080 * 0.06, 4)
+    expect(vpSq.safe.right).toBeCloseTo(1080 * 0.94, 4)
+    expect(vpSq.safe.top).toBeCloseTo(1080 * 0.07, 4)
+    expect(vpSq.safe.bottom).toBeCloseTo(1080 * 0.88, 4)
+    expect(vpSq.captionBottom).toBeCloseTo(1080 * 0.11, 4)
+
+    const vpW = w.LAYOUT.viewport(1280, 720)
+    expect(vpW.vertical).toBe(false)
+    expect(vpW.square).toBe(false)
+    expect(vpW.wide).toBe(true)
+    expect(vpW.aspect).toBe("16:9")
+    expect(vpW.safe.w).toBeCloseTo(1280 * 0.88, 4)
+
+    const ctx = createMockCanvas2D(1080, 1920)
+    const block = w.LAYOUT.textBlock(ctx, "Code Motion Video Engine", 100, 200, { maxW: 160, size: 48, maxLines: 3 })
+    expect(block.lines.length).toBeGreaterThanOrEqual(2)
+    expect(block.bottom).toBeGreaterThan(200)
+
+    const s = w.LAYOUT.strings({ en: { title: "Hi" }, th: { title: "สวัสดี" } }, "th")
+    expect(s.title).toBe("สวัสดี")
+  })
+
+  test("sfx.js schedules micro-SFX via sound.js with pad envelopes and attack aliases", () => {
+    const w = loadBrowserScripts(["src/lib/sound.js", "src/lib/sfx.js"])
+    let oscStarts = 0
+    let noiseStarts = 0
+    const makeParam = () => ({
+      value: 0,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    })
+    const fakeCtx = {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+      createGain: () => ({ gain: makeParam(), connect: () => {} }),
+      createDynamicsCompressor: () => ({
+        threshold: makeParam(),
+        knee: makeParam(),
+        ratio: makeParam(),
+        attack: makeParam(),
+        release: makeParam(),
+        connect: () => {},
+      }),
+      createConvolver: () => ({ buffer: null, connect: () => {} }),
+      createBuffer: (_ch: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
+      createStereoPanner: () => ({ pan: makeParam(), connect: () => {} }),
+      createBiquadFilter: () => ({ type: "lowpass", Q: makeParam(), frequency: makeParam(), connect: () => {} }),
+      createOscillator: () => ({
+        type: "sine",
+        frequency: makeParam(),
+        detune: makeParam(),
+        connect: () => {},
+        start: () => {
+          oscStarts++
+        },
+        stop: () => {},
+      }),
+      createBufferSource: () => ({
+        buffer: null,
+        loop: false,
+        playbackRate: makeParam(),
+        connect: () => {},
+        start: () => {
+          noiseStarts++
+        },
+        stop: () => {},
+      }),
+    }
+
+    const kit = w.SOUND.kit(fakeCtx, { voiceover: true })
+    const sfx = w.SFX(kit)
+    sfx.pop(0.5)
+    sfx.click(1.0)
+    sfx.whoosh(1.5, { dur: 0.3, dir: "up" })
+    sfx.subDrop(2.0)
+    sfx.riser(3.0, { dur: 1.0 })
+    expect(oscStarts).toBeGreaterThan(4)
+    expect(noiseStarts).toBeGreaterThan(4)
+  })
+
+  test("captions-lib parses Edge/ElevenLabs timings and builds beat-clamped tracks", () => {
+    expect(localeOf("en-GB-RyanNeural")).toBe("en-GB")
+    expect(tokenize("Hello world!", "en-US")).toEqual(["Hello", "world!"])
+
+    const edge = parseEdgeMetadata([
+      JSON.stringify({
+        Metadata: [{ Type: "WordBoundary", Data: { Offset: 1_000_000, Duration: 2_500_000, text: { Text: "Code" } } }],
+      }),
+    ])
+    expect(edge).toEqual([{ word: "Code", start: 0.1, end: 0.35 }])
+
+    const eleven = parseElevenAlignment({
+      characters: ["H", "i", " ", "y", "o"],
+      character_start_times_seconds: [0.0, 0.05, 0.1, 0.2, 0.25],
+      character_end_times_seconds: [0.05, 0.1, 0.15, 0.25, 0.35],
+    })
+    expect(eleven).toEqual([
+      { word: "Hi", start: 0, end: 0.1 },
+      { word: "yo", start: 0.2, end: 0.35 },
+    ])
+
+    const track = buildTrack("en-US", [
+      { start: 2.0, until: 3.0, words: [{ word: "one", start: 0.2, end: 0.8 }, { word: "late", start: 1.2, end: 1.5 }] },
+    ])
+    expect(track.words).toEqual([{ word: "one", start: 2.2, end: 2.8 }])
+  })
+
+  test("narration & variant-args resolve built-in narration specs, aspect flags, and variant names", () => {
+    expect(hasNarration("tutorial")).toBe(true)
+    expect(hasNarration("tutorial-vertical")).toBe(true)
+    expect(hasNarration("tutorial-square")).toBe(true)
+    expect(stripAspectSuffix("demo-square")).toBe("demo")
+    expect(stripAspectSuffix("demo-vertical")).toBe("demo")
+    expect(parseAspectRatio("1:1")).toBe("1:1")
+    expect(parseAspectRatio("square")).toBe("1:1")
+    expect(ASPECT_PRESETS["1:1"]).toEqual({ width: 1080, height: 1080, suffix: "square" })
+
+    const spec = loadSpec("tutorial")
+    expect(baseLang(spec)).toBe("en")
+    expect(variantName("tutorial", { lang: "en" })).toBeUndefined()
+    expect(variantName("tutorial", { lang: "th", hook: "shock" })).toBe("th-shock")
+
+    const parsed = parseVariantArgs(["tutorial", "--lang", "th", "--hook=shock", "--audio"])
+    expect(parsed.positional).toEqual(["tutorial"])
+    expect(parsed.flags.audio).toBe("true")
+    expect(parsed.suffix).toBe("th-shock")
+    expect(parsed.mediaSuffix).toBe("th-shock")
+    expect(parsed.variant).toEqual({ lang: "th", hook: "shock" })
+
+    const parsedSquare = parseVariantArgs(["tutorial", "--aspect", "1:1"])
+    expect(parsedSquare.aspect).toBe("1:1")
+    expect(parsedSquare.dimensions).toEqual({ width: 1080, height: 1080 })
+    expect(parsedSquare.suffix).toBe("square")
+    expect(parsedSquare.mediaSuffix).toBeUndefined()
+
+    const parsedLangSquare = parseVariantArgs(["tutorial", "--lang", "th", "--square"])
+    expect(parsedLangSquare.aspect).toBe("1:1")
+    expect(parsedLangSquare.dimensions).toEqual({ width: 1080, height: 1080 })
+    expect(parsedLangSquare.mediaSuffix).toBe("th")
+    expect(parsedLangSquare.suffix).toBe("th-square")
+
+    const parsedAlreadySquared = parseVariantArgs(["tutorial-square", "--square"])
+    expect(parsedAlreadySquared.suffix).toBeUndefined()
+
+    expect(() => parseVariantArgs(["tutorial", "--aspect", "4:3"])).toThrow(/Unsupported --aspect/)
+
+    const files = variantFiles("tutorial", "th")
+    expect(files.voice).toBe("tutorial-th-voice.mp3")
+    expect(files.captions).toBe("tutorial-th-captions.json")
+    expect(files.score).toBe("tutorial-th.wav")
   })
 })

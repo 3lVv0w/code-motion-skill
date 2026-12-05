@@ -1,0 +1,339 @@
+import type {
+  CostRates,
+  EngineActionId,
+  EngineJob,
+  GrowthReport,
+  IdeaSuggestion,
+  PlatformCode,
+  ProjectCostOverride,
+  ProjectRecord,
+  SocialChannelPlatform,
+  SocialChannelSyncState,
+  StudioDataFile,
+  TokenUsageEvent,
+  WorkflowStatus,
+  YouTubeChannelSyncState,
+} from "../lib/types"
+import type { StyleMeta } from "../lib/scanner"
+
+export interface StudioStateResponse {
+  projects: ProjectRecord[]
+  growth: GrowthReport
+  styles: StyleMeta[]
+  jobs: EngineJob[]
+  goals: StudioDataFile["channelGoals"]
+  costRates: CostRates
+  channels: Record<SocialChannelPlatform, SocialChannelSyncState>
+  youtubeSync: YouTubeChannelSyncState
+  aiAdviceHistory: StudioDataFile["aiAdviceHistory"]
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`)
+  }
+  return data as T
+}
+
+export const api = {
+  getState: () => requestJson<StudioStateResponse>("/api/state"),
+  getJobs: () => requestJson<{ jobs: EngineJob[] }>("/api/jobs"),
+  createProject: (payload: {
+    id?: string
+    title: string
+    topic?: string
+    style?: string
+    lang?: "en" | "th" | "bilingual"
+    series?: string
+    episode?: number
+    hookText?: string
+    notes?: string
+    priority?: "high" | "medium" | "low"
+    targetPlatforms?: PlatformCode[]
+    tags?: string[]
+    status?: WorkflowStatus
+    scaffold?: boolean
+  }) =>
+    requestJson<{ id: string; job: EngineJob | null; state: StudioStateResponse }>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (id: string, patch: Record<string, unknown>) =>
+    requestJson<{ state: StudioStateResponse }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteDraft: (id: string) =>
+    requestJson<{ state: StudioStateResponse }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  savePerformance: (
+    id: string,
+    payload: {
+      platform: PlatformCode
+      url?: string
+      externalId?: string
+      publishedAt?: string
+      views: number
+      likes: number
+      comments: number
+      shares: number
+      saves: number
+      followersGained: number
+      avgWatchPercent?: number | string
+      ctrPercent?: number | string
+      notes?: string
+      markPublished?: boolean
+    }
+  ) =>
+    requestJson<{ state: StudioStateResponse }>(
+      `/api/projects/${encodeURIComponent(id)}/performance`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  syncYouTube: (id: string, urlOrId?: string) =>
+    requestJson<{ synced: unknown; state: StudioStateResponse }>(
+      `/api/projects/${encodeURIComponent(id)}/sync-youtube`,
+      {
+        method: "POST",
+        body: JSON.stringify({ urlOrId }),
+      }
+    ),
+  importMetrics: (content: string) =>
+    requestJson<{ imported: number; state: StudioStateResponse }>("/api/metrics/import", {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  runAction: (
+    id: string,
+    action: EngineActionId,
+    extra?: { topic?: string; style?: string; lang?: string; series?: string; episode?: number }
+  ) =>
+    requestJson<{ job: EngineJob; jobs: EngineJob[] }>(
+      `/api/projects/${encodeURIComponent(id)}/actions`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action, ...(extra ?? {}) }),
+      }
+    ),
+  promoteIdea: (idea: IdeaSuggestion, scaffold = false) =>
+    requestJson<{ id: string; job: EngineJob | null; state: StudioStateResponse }>(
+      "/api/ideas/promote",
+      {
+        method: "POST",
+        body: JSON.stringify({ idea, scaffold }),
+      }
+    ),
+  saveIdea: (idea: IdeaSuggestion) =>
+    requestJson<{ state: StudioStateResponse }>("/api/ideas/save", {
+      method: "POST",
+      body: JSON.stringify(idea),
+    }),
+  runAiAdvisor: (focus: string) =>
+    requestJson<{
+      result: { provider: string; summary: string; followerTactics: string[]; ideas: IdeaSuggestion[] }
+      state: StudioStateResponse
+    }>("/api/advisor/ai", {
+      method: "POST",
+      body: JSON.stringify({ focus }),
+    }),
+  updateGoals: (goals: Partial<StudioDataFile["channelGoals"]>) =>
+    requestJson<{ goals: StudioDataFile["channelGoals"] }>("/api/goals", {
+      method: "PATCH",
+      body: JSON.stringify(goals),
+    }),
+  updateCostRates: (patch: Partial<CostRates> & { reset?: boolean }) =>
+    requestJson<{ costRates: CostRates; state: StudioStateResponse }>("/api/cost-rates", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  updateProjectCost: (
+    id: string,
+    patch: Partial<ProjectCostOverride> & { reset?: boolean }
+  ) =>
+    requestJson<{ state: StudioStateResponse }>(
+      `/api/projects/${encodeURIComponent(id)}/cost`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }
+    ),
+  backfillCosts: () =>
+    requestJson<{
+      written: string[]
+      skipped: string[]
+      state: StudioStateResponse
+    }>("/api/costs/backfill", { method: "POST" }),
+  logProjectTokens: (id: string, payload: Partial<TokenUsageEvent>) =>
+    requestJson<{ event: TokenUsageEvent; state: StudioStateResponse }>(
+      `/api/projects/${encodeURIComponent(id)}/tokens`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteProjectTokenEvent: (id: string, eventId: string) =>
+    requestJson<{ state: StudioStateResponse }>(
+      `/api/projects/${encodeURIComponent(id)}/tokens/${encodeURIComponent(eventId)}`,
+      { method: "DELETE" }
+    ),
+  importLocalTokenSessions: (sources?: Array<"claude-code" | "codex">) =>
+    requestJson<{
+      scannedFiles: number
+      importedEvents: number
+      skippedDuplicates: number
+      affectedProjects: string[]
+      state: StudioStateResponse
+    }>("/api/tokens/import", {
+      method: "POST",
+      body: JSON.stringify({ sources }),
+    }),
+  syncYouTubeChannel: (handleOrUrl?: string) =>
+    requestJson<{
+      sync: YouTubeChannelSyncState
+      matchedCount: number
+      updatedProjects: string[]
+      state: StudioStateResponse
+    }>("/api/youtube/sync", {
+      method: "POST",
+      body: JSON.stringify({ handleOrUrl }),
+    }),
+  linkYouTubeVideo: (videoId: string, projectId: string | null) =>
+    requestJson<{ state: StudioStateResponse }>("/api/youtube/link", {
+      method: "POST",
+      body: JSON.stringify({ videoId, projectId }),
+    }),
+  importYouTubeVideo: (videoId: string) =>
+    requestJson<{ id: string; state: StudioStateResponse }>("/api/youtube/import", {
+      method: "POST",
+      body: JSON.stringify({ videoId }),
+    }),
+  syncAllChannels: () =>
+    requestJson<{
+      results: Array<{ platform: SocialChannelPlatform; ok: boolean; detail: string }>
+      state: StudioStateResponse
+    }>("/api/channels/sync-all", { method: "POST" }),
+  syncChannel: (platform: SocialChannelPlatform, handleOrUrl?: string) =>
+    requestJson<{
+      channel: SocialChannelSyncState
+      matchedCount: number
+      updatedProjects: string[]
+      state: StudioStateResponse
+    }>(`/api/channels/${platform}/sync`, {
+      method: "POST",
+      body: JSON.stringify({ handleOrUrl }),
+    }),
+  updateChannelProfile: (
+    platform: SocialChannelPlatform,
+    patch: { handleOrUrl?: string; followerCount?: number }
+  ) =>
+    requestJson<{ channel: SocialChannelSyncState; state: StudioStateResponse }>(
+      `/api/channels/${platform}/profile`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }
+    ),
+  addChannelPost: (
+    platform: SocialChannelPlatform,
+    payload: {
+      url: string
+      title?: string
+      views?: number
+      likes?: number
+      comments?: number
+      shares?: number
+      saves?: number
+      followersGained?: number
+      projectId?: string
+    }
+  ) =>
+    requestJson<{ state: StudioStateResponse }>(`/api/channels/${platform}/add-post`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  linkChannelPost: (
+    platform: SocialChannelPlatform,
+    externalId: string,
+    projectId: string | null
+  ) =>
+    requestJson<{ state: StudioStateResponse }>(`/api/channels/${platform}/link`, {
+      method: "POST",
+      body: JSON.stringify({ externalId, projectId }),
+    }),
+  importChannelPost: (platform: SocialChannelPlatform, externalId: string) =>
+    requestJson<{ id: string; state: StudioStateResponse }>(`/api/channels/${platform}/import`, {
+      method: "POST",
+      body: JSON.stringify({ externalId }),
+    }),
+  getTikTokAuthStatus: () =>
+    requestJson<{
+      connected: boolean
+      source: "oauth-file" | "env" | "none"
+      hasClientCredentials: boolean
+      openId?: string
+      scopes: string[]
+      expiresAt?: string
+      redirectUri: string
+    }>("/api/tiktok/auth/status"),
+  disconnectTikTok: () =>
+    requestJson<{
+      status: {
+        connected: boolean
+        source: "oauth-file" | "env" | "none"
+        hasClientCredentials: boolean
+        openId?: string
+        scopes: string[]
+        expiresAt?: string
+        redirectUri: string
+      }
+      state: StudioStateResponse
+    }>("/api/tiktok/auth/disconnect", { method: "POST" }),
+}
+
+export function mediaUrl(relPath: string | undefined): string | undefined {
+  if (!relPath) return undefined
+  return `/media/${relPath.split("/").map(encodeURIComponent).join("/")}`
+}
+
+export function formatNumber(n: number): string {
+  if (!Number.isFinite(n)) return "0"
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`
+  return n.toLocaleString()
+}
+
+export function formatTokens(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) return "0"
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
+  return Math.round(n).toLocaleString()
+}
+
+export function formatCost(
+  usd: number | null | undefined,
+  rates?: Pick<CostRates, "currency" | "thbPerUsd">,
+  opts?: { zeroLabel?: string; compact?: boolean }
+): string {
+  if (usd === null || usd === undefined || !Number.isFinite(usd)) return "—"
+  if (usd <= 0 && opts?.zeroLabel) return opts.zeroLabel
+  const isThb = rates?.currency === "THB"
+  const val = isThb ? usd * (rates?.thbPerUsd || 34.5) : usd
+  const sym = isThb ? "฿" : "$"
+  if (val === 0) return `${sym}0.00`
+  if (val < 0.01 && !opts?.compact) return `${sym}${val.toFixed(4)}`
+  if (val >= 1000) {
+    return `${sym}${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  }
+  return `${sym}${val.toFixed(2)}`
+}

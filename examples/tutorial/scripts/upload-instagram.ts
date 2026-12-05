@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
@@ -13,9 +13,11 @@ if (!id) {
 Usage: bun run upload:ig <projectId> [options]
 
 Options:
+  --square                Upload 1:1 square feed video (default: 9:16 vertical Reel)
   --caption "<text>"      Override caption with custom hashtags
   --schedule <time>       Schedule publish time (ISO 8601, e.g. 2026-10-26T15:30:00Z)
   --thumb-offset <ms>     Thumbnail frame offset in milliseconds (default: 4000)
+  --publish               Publish live immediately when no --schedule is set (default safe mode exports draft)
   --dry-run               Validate credentials, files, and payload without uploading
 
 Examples:
@@ -36,15 +38,18 @@ async function sleep(ms: number) {
 }
 
 async function run() {
-  // 1. Resolve Video (Reels must be 9:16 vertical video)
-  const relativeVideo = config.files?.verticalVideo || `out/${id}-vertical.mp4`
+  // 1. Resolve Video (9:16 vertical Reel by default, or 1:1 square with --square)
+  const isSquare = Boolean(flags.square)
+  const relativeVideo = isSquare
+    ? config.files?.squareVideo || `out/${id}-square.mp4`
+    : config.files?.verticalVideo || `out/${id}-vertical.mp4`
   const videoPath = join(projectDir, relativeVideo)
 
   if (!existsSync(videoPath)) {
     throw new Error(
-      `Vertical video file not found at: ${videoPath}\n` +
-      `Instagram Reels requires a 9:16 vertical video.\n` +
-      `Please render it first using: bun run render ${id}-vertical`
+      `${isSquare ? "Square" : "Vertical"} video file not found at: ${videoPath}\n` +
+      `Instagram ${isSquare ? "1:1 feed video" : "Reels"} requires a ${isSquare ? "1:1 square" : "9:16 vertical"} video.\n` +
+      `Please render it first using: bun run render ${id}-${isSquare ? "square" : "vertical"}`
     )
   }
 
@@ -76,6 +81,7 @@ async function run() {
   console.log(`📸 Instagram Reels Submission & Scheduling: ${id}`)
   console.log(`======================================================`)
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
+  console.log(`📐 Aspect: ${isSquare ? "1:1 Square" : "9:16 Vertical (Reels)"}`)
   console.log(`📝 Caption Length: ${caption.length} chars`)
   if (scheduledUnixSeconds) {
     console.log(`⏰ Scheduled Publish Time: ${new Date(scheduledUnixSeconds * 1000).toISOString()}`)
@@ -96,6 +102,33 @@ async function run() {
     console.log(`- INSTAGRAM_USER_ID: ${igUserId ? "✅ Present (" + igUserId + ")" : "❌ Missing"}`)
     console.log(`- INSTAGRAM_ACCESS_TOKEN: ${igAccessToken ? "✅ Present (" + igAccessToken.slice(0, 10) + "...)" : "❌ Missing"}`)
     console.log(`\n✅ Dry-run complete. Everything is configured and ready for live upload.`)
+    return
+  }
+
+  if (!scheduledUnixSeconds && !flags.publish) {
+    const outDir = join(projectDir, "out")
+    mkdirSync(outDir, { recursive: true })
+    const draftPath = join(outDir, `${id}-instagram-draft.json`)
+    writeFileSync(
+      draftPath,
+      JSON.stringify(
+        {
+          platform: "instagram",
+          projectId: id,
+          mode: "safe-draft",
+          videoPath,
+          fileSizeBytes: fileSize,
+          caption,
+          thumbOffsetMs,
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2
+      )
+    )
+    console.log(`\n🛡️ [SAFE MODE] No --schedule time set and --publish was not passed.`)
+    console.log(`📦 Saved reviewable draft bundle to: ${draftPath}`)
+    console.log(`👉 Re-run with --schedule "<ISO>" to schedule or --publish to post live immediately.`)
     return
   }
 

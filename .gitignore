@@ -10,6 +10,10 @@ node_modules/
 .env.*
 *.token.json
 .youtube-token.json
+.tiktok-token.json
+.x-token.json
+.linkedin-token.json
+.pipeline-state.json
 client_secrets.json
 
 # Generated Media Assets (never commit rendered video, audio, or frames)
@@ -20,6 +24,9 @@ out/
 *.webm
 *.mov
 *.png.temp
+public/maps/
+.mapcast-cache.json
+.music-cache.json
 .remotion/
 
 # Ignore vscode AI rules

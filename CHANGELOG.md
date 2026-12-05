@@ -8,7 +8,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `CHANGELOG.md` tracking all repository changes with Semantic Versioning from the initial commit (`1a95e06`).
+- **19 Built-In Style Engines & Catalog** (`examples/tutorial/src/style/` + `src/style/registry.js` exposing `window.STYLE_CATALOG` and `window.getStyleMeta`), paired with matching prompt templates in `prompts/`:
+  - Added `product-launch.js`, `lithograph.js`, `wireframe.js`, `low-poly.js`, `flat-science.js`, `tech-glow.js`, `chalkboard-math.js`, `risograph.js`, `retro-crt.js`, `synthwave.js`, `film-noir.js`, `whiteboard.js`, `watercolor.js`, `clay-iso.js`, and `editorial-map.js` alongside existing `manga.js`, `blueprint.js`, `voxel.js`, and `music-video.js`.
+- **Offline Vector & Hybrid Satellite Cartography**:
+  - `src/lib/world-atlas.js` (Natural Earth 110m TopoJSON) and `src/lib/map.js` (`window.MAP` with Mercator, Equirectangular, and Orthographic 3D globe projections, log-zoom cameras, great-circle routes, hatched country highlights, and anchored callouts).
+  - Canonical `suez-story` example (`16:9`, `9:16`, `1:1`) in `examples/tutorial/src/videos/suez-story/`.
+  - `src/lib/clips.ts` and `scripts/mapcast.ts` (`bun run mapcast <id>`) to pre-render and composite [mapcast](https://github.com/21prnv/mapcast) satellite/globe/choropleth MP4 clips behind Canvas 2D overlays, showcased in canonical example `asia-gdp-map`.
+- **Word-Timed Kinetic Captions, Responsive Layout, Micro-SFX & Multi-Variant Engine**:
+  - `src/KineticCaptions.tsx` (6 styled themes: `default`, `neon-tech`, `horror`, `gold-editorial`, `minimal-pill`, `pop-coral`, plus `highlightWords`).
+  - `src/lib/layout.js` (`window.LAYOUT` with `ZONES` for `9:16`/`1:1`/`16:9`, `AD_ZONES` for paid ads, `viewport`, `wrap`, `textBlock`, and `strings`).
+  - `src/lib/sfx.js` (`k.sfx` macro kit: `pop`, `click`, `whoosh`, `subDrop`, `riser`).
+  - `scripts/narration.ts`, `scripts/variant-args.ts`, `scripts/voiceover-beats.ts`, `scripts/captions-lib.ts`, `scripts/captions.ts` (JSON + `.srt`), `scripts/variants.ts` (batch hook × lang × aspect rendering), `scripts/lint-stills.ts` (automated clipping, safe-zone, and caption-overlap linter), and `scripts/social.ts` (`.social.json` + YouTube chapters exporter).
+  - 1:1 square cuts (`square.js`) for `tutorial`, `launch`, and `suez-story`, plus `--aspect 16:9|9:16|1:1` / `--square` CLI flags.
+- **Creator Growth Overlays, Thumbnails, Audio Polish & Brand / AI Platform Overlays**:
+  - `src/lib/creatorOverlay.ts` (audio-reactive presenter avatar/PiP, episodic series badge & cliffhanger card, timed engagement polls/CTAs, retention progress bar, and deterministic speech-activity BGM ducking).
+  - `src/ThumbnailCanvas.tsx`, `src/lib/thumbnailOverlay.ts`, and `scripts/thumbnail.ts` (`bun run thumbnail <id>`) for 16:9 YouTube thumbnails and 9:16 profile-grid-safe TikTok/Reels covers across 5 themes.
+  - `scripts/audio-polish.ts` for automatic post-render `-14 LUFS` / `-1.5 dBTP` loudness normalization (`--no-normalize`, `--lufs`, `--loop`).
+  - `src/lib/brandOverlay.ts` (automatic copyright watermark, final-4s Subscribe/Follow or Commercial CTA pill, map attribution pill) and `src/lib/aiPlatform.ts` (auto-detected Canvas 2D vector logo + `#buildwith<platform>` badge & hashtag injection across 8 platforms: Gemini, Claude, Codex, OpenAI, Cursor, Windsurf, Copilot, Antigravity).
+- **Commercial & Performance Ad Kit**:
+  - `src/lib/adKit.js` (`window.ADKIT`: `packshot`, `priceSlash`, `promoBadge`, `promoCode`, `reviewCard`, `beforeAfter`, `countdownBar`, `endCard`, Thai+EN `fontFor`).
+  - `safeMode: "ad"` (`LAYOUT.AD_ZONES`), per-video `logo`, and `brand.ctaStyle: "commercial"`.
+  - Self-hosted `IBM Plex Sans Thai`, `Kanit` (400/600/800), `Oswald`, and `Special Elite` `.woff2` fonts (13 OFL font families total).
+- **Background Music Generation (`bun run music`)**:
+  - Expanded `src/lib/sound.js` to 9 deterministic music presets (`pad`, `pulse`, `chip`, `lofi`, `tech`, `noir`, `doc`, `cinematic`, `upbeat`) with `{ underVoice: true }` ducking.
+  - `scripts/music.ts`, `scripts/music-synth.ts`, and `scripts/setup-acestep.sh` supporting `procedural` (free offline), `acestep` (free local ACE-Step 1.5), `acestep-hf` (Hugging Face ZeroGPU), `lyria` (Gemini API), and `elevenlabs` (ElevenLabs Music API), normalized to `-18 LUFS`.
+- **Autonomous Project Generator, End-to-End Pipeline & 6-Platform Syndication**:
+  - `scripts/generate-project.ts` (`bun run generate` for both `explainer` and `ad` formats with Gemini/Anthropic/OpenAI/offline template providers).
+  - `scripts/pipeline.ts`, `scripts/pipeline-lib.ts`, and `pipeline.queue.example.json` (`bun run pipeline` with persistent checkpointing, `--check-env`, `--status`, `--dry-run`, `--retry-failed`).
+  - `scripts/upload-facebook.ts`, `scripts/upload-tiktok.ts` (API + Creator Kit exporter), `scripts/upload-x.ts`, `scripts/upload-linkedin.ts`, and `scripts/optimal-schedule.ts` (`--schedule auto --audience auto|global|th|us|eu`).
+- **Code Motion Studio UI (`studio/`, `bun run ui`)**:
+  - Local Bun + React web dashboard (`http://127.0.0.1:4310`) with Kanban Pipeline Board, Project Drawer (live CLI job runner, QA checklist, media preview), Performance Analytics with YouTube channel sync, and Growth Lab AI Advisor.
+- `CHANGELOG.md` and `VIDEOS.md` tracking repository versions and video iterations.
+
+### Changed
+
+- **Multi-speaker & Paxa Labs TTS in `scripts/voiceover.ts`**: Added `paxa` engine (`PAXALABS_API_KEY`), multi-speaker `cast`, per-beat `effect` (`ghost`, `whisper`, `phone`, `echo`), content-hash caching (`--force`), and `--captions` output.
+- **Safe-Mode Social Uploads**: Defaulted all uploaders and `bun run pipeline` to Safe Mode (private/scheduled/draft/Creator Kit) unless `--publish` is explicitly passed; added native `.srt` upload & auto first-comment to `upload-youtube.ts`.
+- **Remotion Shell (`Root.tsx`, `VideoCanvas.tsx`, `config.ts`)**: Added `ASPECT_PRESETS`, `BRAND` env-driven config, `ThumbnailCanvas` composition, `OffthreadVideo` clip compositing, word-level BGM ducking, and `lint-stills` canvas text bounding-box instrumentation.
 
 ## [0.5.0] - 2026-11-28
 

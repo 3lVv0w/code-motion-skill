@@ -1020,13 +1020,37 @@
   }
 
   function draw(ctx, Wd, Hd, t) {
-    if (Hd > Wd) {
+    const clampedT = H.clamp(t, 0, DURATION)
+    if (Hd > Wd * 1.1) {
       BASE_W = 720
       BASE_H = 1280
       SCALE = Wd / 720
       ctx.save()
       ctx.scale(Wd / 720, Hd / 1280)
-      explainerPortrait(ctx, 720, 1280, H.clamp(t, 0, DURATION))
+      explainerPortrait(ctx, 720, 1280, clampedT)
+      ctx.restore()
+    } else if (Wd <= Hd * 1.1) {
+      // 1:1 square: seamless studio backdrop extension with uniform 1280x720 stage scaling so nothing stretches.
+      const [s0, s1] = T.sweep
+      const s = Wd / 1280
+      const contentH = 720 * s
+      const offsetY = (Hd - contentH) / 2
+      ctx.fillStyle = clampedT >= s1 ? '#f5f5f7' : '#050507'
+      ctx.fillRect(0, 0, Wd, Hd)
+      if (clampedT >= s0 && clampedT < s1) {
+        const bx = H.lerp(-260, 1280 + 260, io(sm(s0, s1, clampedT))) * s
+        if (bx > 0) {
+          ctx.fillStyle = '#f5f5f7'
+          ctx.fillRect(0, 0, Math.min(Wd, bx), Hd)
+        }
+      }
+      BASE_W = 1280
+      BASE_H = 720
+      SCALE = s
+      ctx.save()
+      ctx.translate(0, offsetY)
+      ctx.scale(s, s)
+      explainerLandscape(ctx, 1280, 720, clampedT)
       ctx.restore()
     } else {
       BASE_W = 1280
@@ -1034,7 +1058,7 @@
       SCALE = Wd / 1280
       ctx.save()
       ctx.scale(Wd / 1280, Hd / 720)
-      explainerLandscape(ctx, 1280, 720, H.clamp(t, 0, DURATION))
+      explainerLandscape(ctx, 1280, 720, clampedT)
       ctx.restore()
     }
   }

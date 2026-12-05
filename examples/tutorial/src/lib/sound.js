@@ -87,6 +87,14 @@
       for (let i = 1; i < v.length; i++) param.exponentialRampToValueAtTime(Math.max(v[i][1], 1), t + v[i][0]);
     }
     // amplitude: linear attack to `gain`, optional hold, exponential release to silence by `dur`
+    function envParams(p, dur) {
+      const a = p.a != null ? p.a : p.attack;
+      if (p.env === 'pad') {
+        const fade = Math.min(dur * 0.35, a == null ? 0.6 : a);
+        return [fade, Math.max(0, dur - fade * 2)];
+      }
+      return [a, p.hold];
+    }
     function shape(param, t, gain, dur, a, hold) {
       a = Math.min(a == null ? 0.004 : a, dur * 0.9);
       hold = Math.min(hold || 0, dur - a);
@@ -109,26 +117,28 @@
     }
 
     // ---- primitives
-    // tone(t, { f, type, dur, gain, a, hold, pan, verb, bus, filter, f2 (filter freq), q, detune })
+    // tone(t, { f, type, dur, gain, a, attack, env, hold, pan, verb, bus, filter, f2 (filter freq), q, detune })
     function tone(time, p) {
       const t = at(time), dur = p.dur || 0.2;
       if (t + dur < ctx.currentTime || (time < T0 - 0.001 && dur < 1.5)) return;
       const osc = ctx.createOscillator(); osc.type = p.type || 'sine';
       sweep(osc.frequency, Array.isArray(p.f) ? p.f.map(([d, v]) => [d, hz(v)]) : hz(p.f || 440), t);
       if (p.detune) osc.detune.value = p.detune;
-      const g = ctx.createGain(); shape(g.gain, t, gainOf(p, 0.3), dur, p.a, p.hold);
+      const [a, hold] = envParams(p, dur);
+      const g = ctx.createGain(); shape(g.gain, t, gainOf(p, 0.3), dur, a, hold);
       let node = osc;
       if (p.filter) { const f = ctx.createBiquadFilter(); f.type = p.filter; f.Q.value = p.q == null ? 0.8 : p.q; sweep(f.frequency, p.f2 || 2000, t); osc.connect(f); node = f; }
       node.connect(g); out(g, p);
       osc.start(t); osc.stop(t + dur + 0.02);
     }
-    // noise(t, { dur, color, filter, f, q, gain, a, hold, pan, verb, bus, rate })
+    // noise(t, { dur, color, filter, f, q, gain, a, attack, env, hold, pan, verb, bus, rate })
     function noise(time, p) {
       const t = at(time), dur = p.dur || 0.2;
       if (t + dur < ctx.currentTime || (time < T0 - 0.001 && dur < 1.5)) return;
       const src = ctx.createBufferSource(); src.buffer = noiseBuf[p.color || 'white']; src.loop = true;
       if (p.rate) src.playbackRate.value = p.rate;
-      const g = ctx.createGain(); shape(g.gain, t, gainOf(p, 0.3), dur, p.a, p.hold);
+      const [a, hold] = envParams(p, dur);
+      const g = ctx.createGain(); shape(g.gain, t, gainOf(p, 0.3), dur, a, hold);
       const f = filterNode(p, t);
       if (f) { src.connect(f); f.connect(g); } else src.connect(g);
       out(g, p);
@@ -225,32 +235,230 @@
       else throw new Error('unknown bed: ' + name);
     }
 
-    // ---- music: optional light beds that sit under the effects. music(name, t0, t1, { bpm, chords, gain })
+    // ---- music: procedural backing tracks that sit under the effects.
+    // music(name, t0, t1, { bpm, chords, gain, underVoice, voGain, seed })
+    // Presets: 'pad', 'pulse', 'chip', 'lofi', 'tech', 'noir', 'doc', 'cinematic', 'upbeat'.
+    // In voiceover mode (VO), music drops by default unless `underVoice: true` is passed (ducked by `voGain`, default 0.32).
     // chords: list of note arrays, one per bar, cycled. e.g. [['C4','E4','G4','B4'], ['A3','C4','E4','G4']]
+    const MUSIC_DEFAULTS = {
+      pad: { bpm: 100, chords: [['C4', 'E4', 'G4', 'B4'], ['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4'], ['G3', 'B3', 'D4', 'F4']] },
+      pulse: { bpm: 100, chords: [['C4', 'E4', 'G4', 'B4'], ['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4'], ['G3', 'B3', 'D4', 'F4']] },
+      chip: { bpm: 112, chords: [['C4', 'E4', 'G4', 'B4'], ['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4'], ['G3', 'B3', 'D4', 'F4']] },
+      lofi: { bpm: 78, chords: [['F3', 'A3', 'C4', 'E4'], ['E3', 'G3', 'B3', 'D4'], ['D3', 'F3', 'A3', 'C4'], ['C3', 'E3', 'G3', 'B3']] },
+      tech: { bpm: 118, chords: [['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4'], ['C3', 'E3', 'G3', 'B3'], ['G3', 'B3', 'D4', 'G4']] },
+      noir: { bpm: 72, chords: [['D3', 'F3', 'A3', 'C#4'], ['Bb2', 'D3', 'F3', 'A3'], ['G2', 'Bb2', 'D3', 'F3'], ['A2', 'C#3', 'E3', 'G3']] },
+      doc: { bpm: 96, chords: [['C4', 'E4', 'G4', 'D5'], ['A3', 'C4', 'E4', 'B4'], ['F3', 'A3', 'C4', 'G4'], ['G3', 'B3', 'D4', 'A4']] },
+      cinematic: { bpm: 86, chords: [['D3', 'A3', 'D4', 'F4'], ['Bb2', 'F3', 'Bb3', 'D4'], ['C3', 'G3', 'C4', 'E4'], ['A2', 'E3', 'A3', 'C#4']] },
+      upbeat: { bpm: 122, chords: [['C4', 'E4', 'G4', 'B4'], ['G3', 'B3', 'D4', 'F#4'], ['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4']] },
+    };
+    const MUSIC_PRESETS = Object.keys(MUSIC_DEFAULTS);
+
     function music(name, t0, t1, p) {
-      if (VO) return;
-      p = p || {}; const g = p.gain == null ? 1 : p.gain, bpm = p.bpm || 100, beat = 60 / bpm, bar = beat * 4;
-      const chords = p.chords || [['C4', 'E4', 'G4', 'B4'], ['A3', 'C4', 'E4', 'G4'], ['F3', 'A3', 'C4', 'E4'], ['G3', 'B3', 'D4', 'F4']];
+      p = p || {};
+      const preset = MUSIC_DEFAULTS[name];
+      if (!preset) throw new Error('unknown music: ' + name + ' (expected ' + MUSIC_PRESETS.join(', ') + ')');
+      if (VO && !p.underVoice) return;
+      const voScale = VO ? (p.voGain == null ? 0.32 : p.voGain) : 1;
+      const g = (p.gain == null ? 1 : p.gain) * voScale;
+      const bpm = p.bpm || preset.bpm;
+      const beat = 60 / bpm;
+      const bar = beat * 4;
+      const chords = p.chords || preset.chords;
+      const totalDur = Math.max(0.1, t1 - t0);
+      const r = rand('music-' + name + '-' + (p.seed || '0'));
+
+      // Shared lightweight percussion helpers routed to the music bus
+      const kick = (tk, lvl, f0, f1) => {
+        if (tk >= t1 - 0.03) return;
+        tone(tk, { f: [[0, f0 || 125], [0.09, f1 || 46]], dur: 0.2, gain: lvl * g, a: 0.002, bus: 'music' });
+        noise(tk, { dur: 0.014, filter: 'lowpass', f: 900, gain: lvl * 0.22 * g, a: 0.001, bus: 'music' });
+      };
+      const snare = (ts, lvl, bright) => {
+        if (ts >= t1 - 0.03) return;
+        noise(ts, { dur: 0.13, color: 'pink', filter: 'bandpass', f: bright ? 2400 : 1600, q: 0.9, gain: lvl * g, a: 0.002, verb: 0.12, bus: 'music' });
+        tone(ts, { f: [[0, 210], [0.06, 130]], type: 'triangle', dur: 0.09, gain: lvl * 0.45 * g, a: 0.001, bus: 'music' });
+      };
+      const hat = (th, lvl, open) => {
+        if (th >= t1 - 0.02) return;
+        noise(th, { dur: open ? 0.14 : 0.035, color: 'white', filter: 'highpass', f: 7200, gain: lvl * g, a: 0.001, bus: 'music' });
+      };
+
+      // Subtle continuous texture for lofi / noir
+      if (name === 'lofi') {
+        const fade = Math.min(0.4, totalDur / 4);
+        noise(t0, { dur: totalDur, color: 'pink', filter: 'bandpass', f: 1400, q: 0.6, gain: 0.014 * g, a: fade, hold: Math.max(0, totalDur - fade * 2), bus: 'music' });
+        for (let x = 0.12; x < totalDur - 0.1; x += 0.22 + r() * 0.55) {
+          noise(t0 + x, { dur: 0.005, filter: 'highpass', f: 3000, gain: (0.025 + r() * 0.03) * g, pan: r() * 1.2 - 0.6, bus: 'music' });
+        }
+      } else if (name === 'noir') {
+        const fade = Math.min(0.6, totalDur / 4);
+        noise(t0, { dur: totalDur, color: 'brown', filter: 'lowpass', f: 420, gain: 0.045 * g, a: fade, hold: Math.max(0, totalDur - fade * 2), bus: 'music' });
+      }
+
       let i = 0;
       for (let t = t0; t < t1 - 0.05; t += bar, i++) {
-        const ch = chords[i % chords.length], len = Math.min(bar, t1 - t);
-        if (name === 'pad' || name === 'pulse') ch.forEach((n, k) => { tone(t, { f: n, type: 'triangle', dur: len + 0.3, gain: 0.035 * g, a: 0.25, hold: len - 0.3, bus: 'music', filter: 'lowpass', f2: 1400, pan: (k - 1.5) * 0.25, verb: 0.25 }); tone(t, { f: hz(n) * 1.004, type: 'sine', dur: len + 0.3, gain: 0.03 * g, a: 0.3, hold: len - 0.3, bus: 'music' }); });
-        if (name === 'pulse') for (let b = 0; b < 4 && t + b * beat < t1 - 0.05; b++) {
-          const tb = t + b * beat;
-          tone(tb, { f: [[0, 110], [0.1, 50]], dur: 0.18, gain: (b % 2 ? 0.16 : 0.26) * g, bus: 'music' });
-          noise(tb + beat / 2, { dur: 0.04, filter: 'highpass', f: 7000, gain: 0.05 * g, bus: 'music' });
-          tone(tb + beat / 2, { f: hz(ch[0]) / 2, type: 'triangle', dur: beat * 0.45, gain: 0.08 * g, bus: 'music' });
+        const ch = chords[i % chords.length];
+        const len = Math.min(bar, t1 - t);
+        const rootHz = hz(ch[0]);
+        const prog = Math.min(1, (t - t0) / totalDur);
+
+        if (name === 'pad' || name === 'pulse') {
+          ch.forEach((n, k) => {
+            tone(t, { f: n, type: 'triangle', dur: len + 0.3, gain: 0.035 * g, a: 0.25, hold: Math.max(0, len - 0.3), bus: 'music', filter: 'lowpass', f2: 1400, pan: (k - 1.5) * 0.25, verb: 0.25 });
+            tone(t, { f: hz(n) * 1.004, type: 'sine', dur: len + 0.3, gain: 0.03 * g, a: 0.3, hold: Math.max(0, len - 0.3), bus: 'music' });
+          });
         }
-        if (name === 'chip') for (let s = 0; s < 8 && t + s * beat / 2 < t1 - 0.05; s++) {
-          const ts = t + s * beat / 2;
-          tone(ts, { f: hz(ch[0]) / 2, type: 'triangle', dur: beat * 0.45, gain: 0.12 * g, a: 0.001, hold: beat * 0.35, bus: 'music' });
-          tone(ts, { f: ch[[0, 1, 2, 3, 2, 1, 2, 3][s]], type: 'square', dur: beat * 0.4, gain: 0.03 * g, a: 0.001, hold: beat * 0.25, bus: 'music' });
+
+        if (name === 'pulse') {
+          for (let b = 0; b < 4 && t + b * beat < t1 - 0.05; b++) {
+            const tb = t + b * beat;
+            tone(tb, { f: [[0, 110], [0.1, 50]], dur: 0.18, gain: (b % 2 ? 0.16 : 0.26) * g, bus: 'music' });
+            noise(tb + beat / 2, { dur: 0.04, filter: 'highpass', f: 7000, gain: 0.05 * g, bus: 'music' });
+            tone(tb + beat / 2, { f: rootHz / 2, type: 'triangle', dur: beat * 0.45, gain: 0.08 * g, bus: 'music' });
+          }
+        }
+
+        if (name === 'chip') {
+          for (let s = 0; s < 8 && t + (s * beat) / 2 < t1 - 0.05; s++) {
+            const ts = t + (s * beat) / 2;
+            tone(ts, { f: rootHz / 2, type: 'triangle', dur: beat * 0.45, gain: 0.12 * g, a: 0.001, hold: beat * 0.35, bus: 'music' });
+            tone(ts, { f: ch[[0, 1, 2, 3, 2, 1, 2, 3][s] % ch.length], type: 'square', dur: beat * 0.4, gain: 0.03 * g, a: 0.001, hold: beat * 0.25, bus: 'music' });
+          }
+        }
+
+        if (name === 'lofi') {
+          // Warm electric piano chords with slight strum & detune
+          ch.forEach((n, k) => {
+            const st = t + k * 0.018;
+            if (st >= t1 - 0.04) return;
+            const f = hz(n);
+            tone(st, { f, type: 'triangle', dur: Math.min(len * 0.92, t1 - st), gain: 0.048 * g, a: 0.018, hold: Math.max(0, len * 0.45), filter: 'lowpass', f2: 1250, pan: (k - 1.5) * 0.22, verb: 0.24, bus: 'music' });
+            tone(st, { f: f * 2, type: 'sine', dur: 0.22, gain: 0.014 * g, a: 0.005, pan: (k - 1.5) * 0.22, bus: 'music' });
+          });
+          // Mellow sub bass
+          tone(t, { f: rootHz / 2, type: 'sine', dur: Math.min(beat * 2.4, len), gain: 0.15 * g, a: 0.02, hold: beat * 1.4, bus: 'music' });
+          if (t + beat * 2.5 < t1 - 0.05) {
+            tone(t + beat * 2.5, { f: (rootHz / 2) * 1.122, type: 'sine', dur: Math.min(beat * 1.4, t1 - (t + beat * 2.5)), gain: 0.11 * g, a: 0.02, hold: beat * 0.6, bus: 'music' });
+          }
+          // Swung boom-bap groove
+          kick(t, 0.22, 105, 44);
+          kick(t + beat * 2.62, 0.16, 100, 44);
+          snare(t + beat * 1.0, 0.11, false);
+          snare(t + beat * 3.0, 0.12, false);
+          for (let s = 0; s < 8; s++) {
+            const swing = s % 2 ? beat * 0.08 : 0;
+            hat(t + (s * beat) / 2 + swing, (s % 2 ? 0.022 : 0.036) * (0.85 + r() * 0.3), false);
+          }
+        }
+
+        if (name === 'tech') {
+          // Dark glassy pad
+          ch.forEach((n, k) => {
+            tone(t, { f: n, type: 'triangle', dur: len + 0.15, gain: 0.028 * g, a: 0.16, hold: Math.max(0, len - 0.2), filter: 'lowpass', f2: 1800, pan: (k - 1.5) * 0.3, verb: 0.2, bus: 'music' });
+          });
+          // Tight four-on-the-floor kick + offbeat hats + 16th bass & arp
+          for (let b = 0; b < 4 && t + b * beat < t1 - 0.05; b++) {
+            const tb = t + b * beat;
+            kick(tb, 0.26, 135, 45);
+            if (b === 1 || b === 3) snare(tb, 0.09, true);
+            hat(tb + beat * 0.5, 0.055, b === 3);
+            hat(tb + beat * 0.25, 0.02, false);
+            hat(tb + beat * 0.75, 0.025, false);
+          }
+          const arpPattern = [0, 2, 1, 3, 2, 3, 1, 2];
+          for (let s = 0; s < 16 && t + (s * beat) / 4 < t1 - 0.04; s++) {
+            const ts = t + (s * beat) / 4;
+            const accent = s % 4 === 2 ? 1.15 : s % 4 === 0 ? 0.45 : 0.85; // gentle duck on kick
+            tone(ts, { f: rootHz / 2, type: 'sawtooth', dur: beat * 0.22, gain: 0.065 * accent * g, a: 0.003, filter: 'lowpass', f2: [[0, 950], [beat * 0.2, 260]], q: 2.2, bus: 'music' });
+            if (s % 2 === 0) {
+              const note = ch[arpPattern[(s / 2) % arpPattern.length] % ch.length];
+              tone(ts, { f: hz(note) * 2, type: 'sine', dur: beat * 0.32, gain: 0.024 * g, a: 0.004, pan: ((s / 2) % 2 ? 0.35 : -0.35), verb: 0.28, bus: 'music' });
+            }
+          }
+        }
+
+        if (name === 'noir') {
+          // Deep bowed minor drone + detuned fifth
+          const fade = Math.min(0.45, len * 0.35);
+          tone(t, { f: rootHz / 2, type: 'sawtooth', dur: len + 0.4, gain: 0.065 * g, a: fade, hold: Math.max(0, len - fade), filter: 'lowpass', f2: 340, verb: 0.35, bus: 'music' });
+          tone(t, { f: rootHz * 0.75 * 1.003, type: 'triangle', dur: len + 0.4, gain: 0.04 * g, a: fade, hold: Math.max(0, len - fade), filter: 'lowpass', f2: 650, pan: -0.25, verb: 0.35, bus: 'music' });
+          // Slow ominous heartbeat pulse
+          kick(t, 0.2, 82, 34);
+          kick(t + beat * 0.55, 0.12, 74, 34);
+          // Sparse haunted piano/bell tone
+          const bellIdx = Math.floor(r() * ch.length);
+          const bellT = t + beat * (1.5 + Math.floor(r() * 2) * 0.5);
+          if (bellT < t1 - 0.1) {
+            const bf = hz(ch[bellIdx]) * 2;
+            tone(bellT, { f: bf, type: 'sine', dur: Math.min(beat * 2.2, t1 - bellT), gain: 0.045 * g, a: 0.006, pan: r() * 0.8 - 0.4, verb: 0.45, bus: 'music' });
+            tone(bellT, { f: bf * 2.005, type: 'triangle', dur: 0.45, gain: 0.012 * g, a: 0.004, verb: 0.45, bus: 'music' });
+          }
+        }
+
+        if (name === 'doc') {
+          // Warm low-mid string bed
+          tone(t, { f: rootHz / 2, type: 'triangle', dur: len + 0.25, gain: 0.08 * g, a: 0.2, hold: Math.max(0, len - 0.25), filter: 'lowpass', f2: 520, verb: 0.2, bus: 'music' });
+          tone(t, { f: ch[2] || ch[1], type: 'sine', dur: len + 0.2, gain: 0.025 * g, a: 0.25, hold: Math.max(0, len - 0.3), verb: 0.25, bus: 'music' });
+          // Editorial marimba / kalimba 8th-note motif + soft pulse
+          const motif = [0, 1, 2, 1, 3, 2, 1, 2];
+          for (let s = 0; s < 8 && t + (s * beat) / 2 < t1 - 0.04; s++) {
+            const ts = t + (s * beat) / 2;
+            const nf = hz(ch[motif[s] % ch.length]);
+            const accent = s % 2 === 0 ? 1 : 0.72;
+            tone(ts, { f: nf, type: 'sine', dur: beat * 0.42, gain: 0.065 * accent * g, a: 0.003, pan: (s % 2 ? 0.22 : -0.22), verb: 0.18, bus: 'music' });
+            tone(ts, { f: nf * 3, type: 'triangle', dur: 0.055, gain: 0.015 * accent * g, a: 0.002, pan: (s % 2 ? 0.22 : -0.22), bus: 'music' });
+            if (s % 2 === 1) noise(ts, { dur: 0.02, filter: 'bandpass', f: 3400, q: 2, gain: 0.03 * g, bus: 'music' });
+          }
+          kick(t, 0.14, 95, 48);
+          kick(t + beat * 2, 0.1, 90, 48);
+        }
+
+        if (name === 'cinematic') {
+          const swell = 0.72 + 0.45 * prog; // builds gently across the piece
+          ch.forEach((n, k) => {
+            const f = hz(n);
+            tone(t, { f, type: 'sawtooth', dur: len + 0.45, gain: 0.024 * swell * g, a: 0.45, hold: Math.max(0, len - 0.5), filter: 'lowpass', f2: 900 + prog * 900, pan: (k - 1.5) * 0.35, verb: 0.4, bus: 'music' });
+            tone(t, { f: f * 1.005, type: 'triangle', dur: len + 0.45, gain: 0.026 * swell * g, a: 0.5, hold: Math.max(0, len - 0.5), filter: 'lowpass', f2: 1400, pan: -(k - 1.5) * 0.3, verb: 0.35, bus: 'music' });
+          });
+          // Deep cinematic drum hit on downbeats
+          kick(t, 0.3 * swell, 110, 36);
+          noise(t, { dur: 0.28, color: 'brown', filter: 'lowpass', f: 420, gain: 0.14 * swell * g, verb: 0.35, bus: 'music' });
+          // Driving cello 8th ostinato
+          for (let s = 0; s < 8 && t + (s * beat) / 2 < t1 - 0.05; s++) {
+            const ts = t + (s * beat) / 2;
+            tone(ts, { f: rootHz / 2, type: 'sawtooth', dur: beat * 0.44, gain: 0.045 * swell * (s % 2 ? 0.8 : 1.05) * g, a: 0.015, filter: 'lowpass', f2: 520 + prog * 350, verb: 0.2, bus: 'music' });
+          }
+        }
+
+        if (name === 'upbeat') {
+          // Punchy pop kick + clap + hats
+          for (let b = 0; b < 4 && t + b * beat < t1 - 0.05; b++) {
+            const tb = t + b * beat;
+            kick(tb, 0.27, 140, 48);
+            if (b === 1 || b === 3) snare(tb, 0.15, true);
+            hat(tb + beat * 0.5, 0.06, b === 3);
+          }
+          // Bouncy octave bass
+          for (let s = 0; s < 8 && t + (s * beat) / 2 < t1 - 0.04; s++) {
+            const ts = t + (s * beat) / 2;
+            const oct = s % 2 === 1 ? 1 : 0.5;
+            tone(ts, { f: rootHz * oct, type: 'triangle', dur: beat * 0.36, gain: (s % 2 ? 0.095 : 0.12) * g, a: 0.005, filter: 'lowpass', f2: 1100, bus: 'music' });
+          }
+          // Bright offbeat chord plucks
+          for (const step of [0.5, 1.5, 2.5, 3.25]) {
+            const tp = t + beat * step;
+            if (tp >= t1 - 0.04) continue;
+            ch.forEach((n, k) => {
+              tone(tp, { f: n, type: 'triangle', dur: beat * 0.34, gain: 0.036 * g, a: 0.006, filter: 'lowpass', f2: 2600, pan: (k - 1.5) * 0.28, verb: 0.15, bus: 'music' });
+            });
+          }
         }
       }
     }
 
-    return { play, bed, music, tone, noise, withMinor, hz, vo: VO, sounds: Object.keys(S) };
+    return { play, bed, music, tone, noise, withMinor, hz, vo: VO, sounds: Object.keys(S), musicPresets: MUSIC_PRESETS };
   };
+  SOUND.musicPresets = ['pad', 'pulse', 'chip', 'lofi', 'tech', 'noir', 'doc', 'cinematic', 'upbeat'];
 
   // Live playback for a player: SOUND.live(scoreFn, fromT, { voiceover, master }) starts the score from explainer time
   // fromT right now and returns stop(). Call stop() on pause or seek, and SOUND.live again on play.

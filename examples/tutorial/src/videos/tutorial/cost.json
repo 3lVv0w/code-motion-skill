@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "tutorial",
+  "title": "Manga Page tutorial: how to install and use the /code-motion skill.",
+  "source": "canonical",
+  "status": "in-progress",
+  "style": "manga",
+  "wave": "Wave E",
+  "durationSec": 34,
+  "fps": 60,
+  "mp4Count": 0,
+  "calculatedAt": "2026-12-05T18:50:11.012Z",
+  "rates": {
+    "currency": "USD",
+    "thbPerUsd": 34.5,
+    "mode": "full",
+    "edgePer1kChars": 0,
+    "elevenlabsPer1kChars": 0.22,
+    "paxaPer1kChars": 0.08,
+    "sayPer1kChars": 0,
+    "proceduralPerTrack": 0,
+    "acestepPerTrack": 0,
+    "acestepHfPerTrack": 0,
+    "sunoPerTrack": 0.05,
+    "lyriaPerMin": 0.12,
+    "elevenlabsMusicPerMin": 0.4,
+    "aiInputPer1MTokens": 3,
+    "aiOutputPer1MTokens": 15,
+    "aiContextBaseTokens": 18000,
+    "aiIterationsPerVideo": 2.5,
+    "renderPer1kFrames": 0.005
+  },
+  "totals": {
+    "mode": "full",
+    "totalUsd": 0.6608,
+    "totalThb": 22.7976,
+    "fullTotalUsd": 0.6608,
+    "fullTotalThb": 22.7976,
+    "apiOnlyUsd": 0,
+    "apiOnlyThb": 0,
+    "voiceoverUsd": 0,
+    "musicUsd": 0,
+    "aiUsd": 0.6608,
+    "renderUsd": 0,
+    "customUsd": 0
+  },
+  "usage": {
+    "voiceEngine": "edge",
+    "voiceChars": 159,
+    "voiceRuns": 1,
+    "musicProvider": "procedural",
+    "musicRuns": 1,
+    "aiProvider": "ai-agent",
+    "aiIterations": 2.5,
+    "tokenSource": "estimated",
+    "inputTokens": 83339,
+    "outputTokens": 27385,
+    "cachedInputTokens": 0,
+    "totalTokens": 110724,
+    "estimatedInputTokens": 83339,
+    "estimatedOutputTokens": 27385,
+    "tokenEventsCount": 0,
+    "renderedFrames": 0
+  },
+  "unitEconomics": {
+    "costPerMinuteUsd": 1.1661,
+    "costPer1kViewsUsd": null,
+    "costPerFollowerUsd": null
+  },
+  "items": [
+    {
+      "key": "voiceover",
+      "label": "Voiceover / TTS",
+      "provider": "edge",
+      "detail": "159 chars",
+      "unitsLabel": "159 ch",
+      "amountUsd": 0,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "music",
+      "label": "Music & Score",
+      "provider": "procedural",
+      "detail": "Web Audio procedural score (offline)",
+      "unitsLabel": "1 synth track",
+      "amountUsd": 0,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "ai",
+      "label": "AI Script & Code",
+      "provider": "ai-agent",
+      "detail": "Est. ~83.3K in / 27.4K out tok (2.5× pass)",
+      "unitsLabel": "110.7K est",
+      "amountUsd": 0.6608,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "render",
+      "label": "Render Compute",
+      "provider": "none",
+      "detail": "No rendered MP4 yet",
+      "unitsLabel": "—",
+      "amountUsd": 0,
+      "isApiSpend": false,
+      "isEstimated": true
+    }
+  ],
+  "customItems": []
+}

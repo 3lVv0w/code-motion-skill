@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "asia-gdp-map",
+  "title": "\"Asia's $28.8T Engine\" — mapcast + code-motion Hybrid Documentary Explainer.",
+  "source": "canonical",
+  "status": "ready-to-review",
+  "style": "editorial-map",
+  "wave": "Wave B",
+  "durationSec": 24,
+  "fps": 60,
+  "mp4Count": 1,
+  "calculatedAt": "2026-12-05T18:50:11.012Z",
+  "rates": {
+    "currency": "USD",
+    "thbPerUsd": 34.5,
+    "mode": "full",
+    "edgePer1kChars": 0,
+    "elevenlabsPer1kChars": 0.22,
+    "paxaPer1kChars": 0.08,
+    "sayPer1kChars": 0,
+    "proceduralPerTrack": 0,
+    "acestepPerTrack": 0,
+    "acestepHfPerTrack": 0,
+    "sunoPerTrack": 0.05,
+    "lyriaPerMin": 0.12,
+    "elevenlabsMusicPerMin": 0.4,
+    "aiInputPer1MTokens": 3,
+    "aiOutputPer1MTokens": 15,
+    "aiContextBaseTokens": 18000,
+    "aiIterationsPerVideo": 2.5,
+    "renderPer1kFrames": 0.005
+  },
+  "totals": {
+    "mode": "full",
+    "totalUsd": 0.3126,
+    "totalThb": 10.7847,
+    "fullTotalUsd": 0.3126,
+    "fullTotalThb": 10.7847,
+    "apiOnlyUsd": 0,
+    "apiOnlyThb": 0,
+    "voiceoverUsd": 0,
+    "musicUsd": 0,
+    "aiUsd": 0.3054,
+    "renderUsd": 0.0072,
+    "customUsd": 0
+  },
+  "usage": {
+    "voiceEngine": "edge",
+    "voiceChars": 265,
+    "voiceRuns": 1,
+    "musicProvider": "procedural",
+    "musicRuns": 1,
+    "aiProvider": "ai-agent",
+    "aiIterations": 2.5,
+    "tokenSource": "estimated",
+    "inputTokens": 57425,
+    "outputTokens": 8875,
+    "cachedInputTokens": 0,
+    "totalTokens": 66300,
+    "estimatedInputTokens": 57425,
+    "estimatedOutputTokens": 8875,
+    "tokenEventsCount": 0,
+    "renderedFrames": 1440
+  },
+  "unitEconomics": {
+    "costPerMinuteUsd": 0.7815,
+    "costPer1kViewsUsd": null,
+    "costPerFollowerUsd": null
+  },
+  "items": [
+    {
+      "key": "voiceover",
+      "label": "Voiceover / TTS",
+      "provider": "edge",
+      "detail": "265 chars",
+      "unitsLabel": "265 ch",
+      "amountUsd": 0,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "music",
+      "label": "Music & Score",
+      "provider": "procedural",
+      "detail": "Web Audio procedural score (offline)",
+      "unitsLabel": "1 synth track",
+      "amountUsd": 0,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "ai",
+      "label": "AI Script & Code",
+      "provider": "ai-agent",
+      "detail": "Est. ~57.4K in / 8.9K out tok (2.5× pass)",
+      "unitsLabel": "66.3K est",
+      "amountUsd": 0.3054,
+      "isApiSpend": false,
+      "isEstimated": true
+    },
+    {
+      "key": "render",
+      "label": "Render Compute",
+      "provider": "remotion-local",
+      "detail": "1,440 frames (1 cut @ 60fps · 35.7 MB)",
+      "unitsLabel": "1.4K fr",
+      "amountUsd": 0.0072,
+      "isApiSpend": false,
+      "isEstimated": true
+    }
+  ],
+  "customItems": []
+}
