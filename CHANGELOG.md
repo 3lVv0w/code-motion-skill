@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
+Commit: `5d4d4a7`.
+
 ### Added
 
 - **19 Built-In Style Engines & Catalog** (`examples/tutorial/src/style/` + `src/style/registry.js` exposing `window.STYLE_CATALOG` and `window.getStyleMeta`), paired with matching prompt templates in `prompts/`:
@@ -36,15 +40,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `scripts/generate-project.ts` (`bun run generate` for both `explainer` and `ad` formats with Gemini/Anthropic/OpenAI/offline template providers).
   - `scripts/pipeline.ts`, `scripts/pipeline-lib.ts`, and `pipeline.queue.example.json` (`bun run pipeline` with persistent checkpointing, `--check-env`, `--status`, `--dry-run`, `--retry-failed`).
   - `scripts/upload-facebook.ts`, `scripts/upload-tiktok.ts` (API + Creator Kit exporter), `scripts/upload-x.ts`, `scripts/upload-linkedin.ts`, and `scripts/optimal-schedule.ts` (`--schedule auto --audience auto|global|th|us|eu`).
+- **Production Cost & AI Token Tracking (`bun run cost`, `bun run tokens`)**:
+  - `scripts/cost.ts` (`cost`, `cost:backfill`) and `studio/lib/cost.ts` for itemized TTS, music, AI token, render compute, and custom/ad spend tracking in USD/THB with per-video `cost.json` artifacts.
+  - `scripts/tokens.ts` and `studio/lib/tokens.ts` for logging manual token events and importing local agent session usage (`claude-code`, `codex`).
 - **Code Motion Studio UI (`studio/`, `bun run ui`)**:
-  - Local Bun + React web dashboard (`http://127.0.0.1:4310`) with Kanban Pipeline Board, Project Drawer (live CLI job runner, QA checklist, media preview), Performance Analytics with YouTube channel sync, and Growth Lab AI Advisor.
-- `CHANGELOG.md` and `VIDEOS.md` tracking repository versions and video iterations.
+  - Local Bun + React web dashboard (`http://127.0.0.1:4310`) with Kanban Pipeline Board, Project Drawer (live CLI job runner, QA checklist, media preview), Performance Analytics with YouTube/social sync (`ChannelHubModal`), customizable cost rates (`CostRatesModal`), and Growth Lab AI Advisor, backed by unit tests (`studio/tests/studio.test.ts`).
+- `VIDEOS.md` cataloging repository video iterations and expanded unit test suites in `examples/tutorial/tests/` (`ad-engine`, `ai-platform`, `creator-growth`, `mapcast`, `music`, `pipeline`).
 
 ### Changed
 
 - **Multi-speaker & Paxa Labs TTS in `scripts/voiceover.ts`**: Added `paxa` engine (`PAXALABS_API_KEY`), multi-speaker `cast`, per-beat `effect` (`ghost`, `whisper`, `phone`, `echo`), content-hash caching (`--force`), and `--captions` output.
 - **Safe-Mode Social Uploads**: Defaulted all uploaders and `bun run pipeline` to Safe Mode (private/scheduled/draft/Creator Kit) unless `--publish` is explicitly passed; added native `.srt` upload & auto first-comment to `upload-youtube.ts`.
 - **Remotion Shell (`Root.tsx`, `VideoCanvas.tsx`, `config.ts`)**: Added `ASPECT_PRESETS`, `BRAND` env-driven config, `ThumbnailCanvas` composition, `OffthreadVideo` clip compositing, word-level BGM ducking, and `lint-stills` canvas text bounding-box instrumentation.
+
+## [0.6.0] - 2026-11-29
+
+Merged in PR #2 (`4413833` — commit `34759a6`).
+
+### Added
+
+- **GitHub Actions CI & automated verification**:
+  - `.github/workflows/ci.yml` running `bun install` and `bun run verify` on pushes to `main` and pull requests.
+  - `examples/tutorial/scripts/verify.ts` (`bun run verify`) running TypeScript type-checking, unit tests, font/CSS integrity checks, and optional per-video audio/still verification.
+  - `examples/tutorial/scripts/inkbox.ts` (`bun run inkbox`) for safe-margin bounding-box checks and `examples/tutorial/scripts/project-paths.ts` for shared project path resolution.
+  - `examples/tutorial/tests/core.test.ts` unit test suite plus `typecheck`, `test`, `verify`, and `inkbox` scripts and TypeScript devDependencies in `examples/tutorial/package.json` (`bun.lock`).
+- **Style engines**:
+  - `examples/tutorial/src/style/music-video.js` (`window.MV` beat-sync, Ken Burns camera, atmospheric FX, and kinetic lyrics engine).
+  - Full implementation of `examples/tutorial/src/style/manga.js` replacing the initial standalone stubs.
+- **Self-hosted fonts**: Added `Fredoka` and `Silkscreen` `.woff2` fonts with OFL licenses (`OFL-fredoka.txt`, `OFL-silkscreen.txt`) and registered them in `fonts.css` and `config.ts`.
+- `CHANGELOG.md` tracking all repository changes with Semantic Versioning from the initial commit (`1a95e06`).
+
+### Changed
+
+- **CLI hardening across render, stills, voiceover, and social scripts**: Hardened `render.ts`, `stills.ts`, `voiceover.ts`, `render-svgs.ts`, `social-utils.ts`, `upload-youtube.ts`, and `upload-instagram.ts` to use shared `project-paths.ts` resolution and stricter argument/error handling.
+- Updated `harness.js`, `Root.tsx`, `tsconfig.json`, `REFERENCE.md`, prompts, and READMEs to reflect the new style engines and verification workflow.
 
 ## [0.5.0] - 2026-11-28
 
