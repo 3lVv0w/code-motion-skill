@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import type {
   ProjectRecord,
   SocialChannelPlatform,
@@ -63,6 +63,12 @@ export function ChannelHubModal({
   const meta = PLATFORM_META[platform]
 
   const [handleInput, setHandleInput] = useState(current.handle)
+  const handleInputRef = useRef(handleInput)
+  handleInputRef.current = handleInput
+  const onRefreshStateRef = useRef(onRefreshState)
+  onRefreshStateRef.current = onRefreshState
+  const onSyncChannelRef = useRef(onSyncChannel)
+  onSyncChannelRef.current = onSyncChannel
   const [followerInput, setFollowerInput] = useState(
     current.followerCount !== undefined ? String(current.followerCount) : ""
   )
@@ -94,11 +100,12 @@ export function ChannelHubModal({
     }
     refresh()
     const onMsg = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return
       if (ev.data && typeof ev.data === "object" && ev.data.type === "tiktok-oauth-connected") {
         refresh()
         void (async () => {
-          await onRefreshState?.()
-          await onSyncChannel("tt", handleInput).catch(() => {})
+          await onRefreshStateRef.current?.()
+          await onSyncChannelRef.current("tt", handleInputRef.current).catch(() => {})
         })()
       }
     }

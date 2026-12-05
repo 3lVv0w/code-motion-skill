@@ -28,3 +28,7 @@ public/*.html
 public/*-captions.json
 public/images/*
 !public/images/logos/
+
+# Generated Studio cost & token snapshots inside canonical examples
+src/videos/*/cost.json
+src/videos/*/token-usage.json

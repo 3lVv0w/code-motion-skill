@@ -8,6 +8,7 @@
     "dev": "bun --watch run server.ts",
     "ui": "bun run server.ts",
     "typecheck": "bunx tsc --noEmit",
+    "build:check": "bun -e 'const r = await Bun.build({ entrypoints: [\"src/main.tsx\"], target: \"browser\", format: \"esm\" }); if (!r.success) { console.error(r.logs); process.exit(1); } console.log(\"Studio UI bundle OK\");'",
     "test": "bun test"
   },
   "dependencies": {

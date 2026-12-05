@@ -6,13 +6,16 @@ import { afterEach, describe, expect, test } from "bun:test"
 import {
   buildTikTokAuthorizeUrl,
   deleteTikTokTokenFile,
+  escapeHtml,
   generateTikTokCodeChallenge,
   generateTikTokCodeVerifier,
   getValidTikTokAccessToken,
+  loadTikTokClientConfig,
   parseTikTokScopes,
   readTikTokTokenFile,
   writeTikTokTokenFile,
 } from "../scripts/tiktok-auth"
+import { parseTikTokInitResponse, planTikTokUploadChunks } from "../scripts/upload-tiktok"
 
 const tempDirs: string[] = []
 
@@ -97,5 +100,90 @@ describe("TikTok Login Kit for Desktop (PKCE)", () => {
 
     expect(deleteTikTokTokenFile(dir)).toBe(true)
     expect(readTikTokTokenFile(dir)).toBeNull()
+  })
+
+  test("loadTikTokClientConfig isolates CLI and Studio redirect URIs", () => {
+    const prevRedirect = process.env.TIKTOK_REDIRECT_URI
+    const prevStudio = process.env.TIKTOK_STUDIO_REDIRECT_URI
+    const prevCli = process.env.TIKTOK_CLI_REDIRECT_URI
+    try {
+      delete process.env.TIKTOK_STUDIO_REDIRECT_URI
+      delete process.env.TIKTOK_CLI_REDIRECT_URI
+      process.env.TIKTOK_REDIRECT_URI = "http://127.0.0.1:8086/callback/"
+
+      // Studio ignores a CLI :8086 redirect URI and keeps its own callback
+      const studioCfg = loadTikTokClientConfig("http://127.0.0.1:4310/api/tiktok/callback/", {
+        mode: "studio",
+      })
+      expect(studioCfg.redirectUri).toBe("http://127.0.0.1:4310/api/tiktok/callback/")
+
+      // Explicit TIKTOK_STUDIO_REDIRECT_URI takes precedence for Studio
+      process.env.TIKTOK_STUDIO_REDIRECT_URI = "http://localhost:4310/api/tiktok/callback/"
+      const studioOverride = loadTikTokClientConfig("http://127.0.0.1:4310/api/tiktok/callback/", {
+        mode: "studio",
+      })
+      expect(studioOverride.redirectUri).toBe("http://localhost:4310/api/tiktok/callback/")
+
+      // CLI respects TIKTOK_REDIRECT_URI and TIKTOK_CLI_REDIRECT_URI
+      const cliCfg = loadTikTokClientConfig("http://127.0.0.1:8086/callback/", { mode: "cli" })
+      expect(cliCfg.redirectUri).toBe("http://127.0.0.1:8086/callback/")
+    } finally {
+      if (prevRedirect === undefined) delete process.env.TIKTOK_REDIRECT_URI
+      else process.env.TIKTOK_REDIRECT_URI = prevRedirect
+      if (prevStudio === undefined) delete process.env.TIKTOK_STUDIO_REDIRECT_URI
+      else process.env.TIKTOK_STUDIO_REDIRECT_URI = prevStudio
+      if (prevCli === undefined) delete process.env.TIKTOK_CLI_REDIRECT_URI
+      else process.env.TIKTOK_CLI_REDIRECT_URI = prevCli
+    }
+  })
+
+  test("escapeHtml neutralizes HTML and script injection payloads", () => {
+    expect(escapeHtml(`<script>alert("x"&'y')</script>`)).toBe(
+      "&lt;script&gt;alert(&quot;x&quot;&amp;&#39;y&#39;)&lt;/script&gt;"
+    )
+  })
+
+  test("planTikTokUploadChunks handles single-chunk <= 64MB and multi-chunk > 64MB files", () => {
+    const smallSize = 12 * 1024 * 1024
+    const small = planTikTokUploadChunks(smallSize)
+    expect(small.totalChunkCount).toBe(1)
+    expect(small.chunkSize).toBe(smallSize)
+    expect(small.chunks).toEqual([{ index: 0, start: 0, end: smallSize - 1, size: smallSize }])
+
+    const largeSize = 75 * 1024 * 1024 + 1234 // > 64 MB
+    const large = planTikTokUploadChunks(largeSize)
+    expect(large.chunkSize).toBe(10 * 1024 * 1024)
+    expect(large.totalChunkCount).toBe(7)
+    expect(large.chunks.length).toBe(7)
+    expect(large.chunks[0].start).toBe(0)
+    expect(large.chunks[large.chunks.length - 1].end).toBe(largeSize - 1)
+    // Verify contiguous byte coverage with no gaps or overlaps
+    let covered = 0
+    for (let i = 0; i < large.chunks.length; i++) {
+      expect(large.chunks[i].start).toBe(covered)
+      covered += large.chunks[i].size
+    }
+    expect(covered).toBe(largeSize)
+
+    expect(() => planTikTokUploadChunks(0)).toThrow()
+  })
+
+  test("parseTikTokInitResponse handles valid payloads and non-JSON gateway errors", () => {
+    const ok = parseTikTokInitResponse(
+      200,
+      true,
+      JSON.stringify({ data: { publish_id: "pub_123", upload_url: "https://open-upload.tiktokapis.com/u" } })
+    )
+    expect(ok).toEqual({
+      publish_id: "pub_123",
+      upload_url: "https://open-upload.tiktokapis.com/u",
+    })
+
+    expect(() => parseTikTokInitResponse(502, false, "<html>502 Bad Gateway</html>")).toThrow(
+      /non-JSON response/
+    )
+    expect(() =>
+      parseTikTokInitResponse(401, false, JSON.stringify({ error: { code: "access_token_invalid", message: "Expired" } }))
+    ).toThrow(/Expired/)
   })
 })

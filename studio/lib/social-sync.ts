@@ -385,7 +385,7 @@ function applyMatchedPostsToStore(
   return updated
 }
 
-async function syncTikTokApi(
+export async function syncTikTokApi(
   token: string,
   grantedScopes?: Set<string>
 ): Promise<{
@@ -419,16 +419,26 @@ async function syncTikTokApi(
     `https://open.tiktokapis.com/v2/user/info/?fields=${userFields.join(",")}`,
     { headers }
   )
-  if (userRes.ok) {
-    const uj = (await userRes.json()) as { data?: { user?: Record<string, any> } }
-    const u = uj.data?.user
-    if (u) {
-      accountId = u.open_id
-      displayName = u.display_name
-      handle = u.username ? `@${String(u.username).replace(/^@/, "")}` : undefined
-      if (typeof u.follower_count === "number") followerCount = u.follower_count
-      if (typeof u.video_count === "number") videoCount = u.video_count
-    }
+  const userText = await userRes.text()
+  if (!userRes.ok) {
+    throw new Error(`TikTok user info error (${userRes.status}): ${userText.slice(0, 180)}`)
+  }
+  let uj: { data?: { user?: Record<string, any> }; error?: { code?: string; message?: string } }
+  try {
+    uj = JSON.parse(userText)
+  } catch {
+    throw new Error(`TikTok user info returned non-JSON response: ${userText.slice(0, 180)}`)
+  }
+  if (uj.error && uj.error.code && uj.error.code !== "ok") {
+    throw new Error(`TikTok user info error (${uj.error.code}): ${uj.error.message || "unknown"}`)
+  }
+  const u = uj.data?.user
+  if (u) {
+    accountId = u.open_id
+    displayName = u.display_name
+    handle = u.username ? `@${String(u.username).replace(/^@/, "")}` : undefined
+    if (typeof u.follower_count === "number") followerCount = u.follower_count
+    if (typeof u.video_count === "number") videoCount = u.video_count
   }
 
   // Only query /v2/video/list/ when Display API `video.list` scope is granted

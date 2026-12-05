@@ -12,15 +12,78 @@ import {
   runInteractiveTikTokDesktopAuth,
 } from "./tiktok-auth"
 
-const root = join(import.meta.dir, "..")
-loadSocialEnv(root)
+const TIKTOK_MAX_SINGLE_CHUNK_BYTES = 64 * 1024 * 1024 // 64 MB
+const TIKTOK_DEFAULT_MULTI_CHUNK_BYTES = 10 * 1024 * 1024 // 10 MB (TikTok requires 5..64 MB)
 
-const { flags, positional } = parseArgs(process.argv.slice(2))
-const id = positional[0]
-const isAuthOnly = Boolean(flags["auth-only"])
+export interface TikTokChunkPlan {
+  chunkSize: number
+  totalChunkCount: number
+  chunks: Array<{ index: number; start: number; end: number; size: number }>
+}
 
-if ((!id && !isAuthOnly) || flags.help || flags.h) {
-  console.log(`
+/**
+ * Plans byte chunks for TikTok Content Posting API v2 `FILE_UPLOAD`:
+ * - <= 64 MB: single chunk (`chunk_size = fileSize`, `total_chunk_count = 1`)
+ * - > 64 MB: 10 MB chunks with trailing remainder folded into the final chunk
+ *   (`total_chunk_count = Math.floor(fileSize / chunk_size)` per TikTok spec).
+ */
+export function planTikTokUploadChunks(
+  fileSize: number,
+  maxSingleChunkBytes = TIKTOK_MAX_SINGLE_CHUNK_BYTES,
+  multiChunkBytes = TIKTOK_DEFAULT_MULTI_CHUNK_BYTES
+): TikTokChunkPlan {
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw new Error(`Invalid TikTok video file size: ${fileSize}`)
+  }
+  if (fileSize <= maxSingleChunkBytes) {
+    return {
+      chunkSize: fileSize,
+      totalChunkCount: 1,
+      chunks: [{ index: 0, start: 0, end: fileSize - 1, size: fileSize }],
+    }
+  }
+  const chunkSize = Math.max(5 * 1024 * 1024, Math.min(maxSingleChunkBytes, multiChunkBytes))
+  const totalChunkCount = Math.max(1, Math.floor(fileSize / chunkSize))
+  const chunks: TikTokChunkPlan["chunks"] = []
+  for (let i = 0; i < totalChunkCount; i++) {
+    const start = i * chunkSize
+    const end = i === totalChunkCount - 1 ? fileSize - 1 : start + chunkSize - 1
+    chunks.push({ index: i, start, end, size: end - start + 1 })
+  }
+  return { chunkSize, totalChunkCount, chunks }
+}
+
+export function parseTikTokInitResponse(
+  status: number,
+  ok: boolean,
+  bodyText: string
+): { publish_id: string; upload_url: string } {
+  let parsed: {
+    data?: { publish_id?: string; upload_url?: string }
+    error?: { code?: string; message?: string }
+  }
+  try {
+    parsed = JSON.parse(bodyText)
+  } catch {
+    throw new Error(`TikTok init failed (${status}): non-JSON response: ${bodyText.slice(0, 240)}`)
+  }
+  if (!ok || !parsed.data?.upload_url || !parsed.data?.publish_id) {
+    const errDetail = parsed.error?.message || parsed.error?.code || bodyText.slice(0, 240)
+    throw new Error(`TikTok init failed (${status}): ${errDetail}`)
+  }
+  return { publish_id: parsed.data.publish_id, upload_url: parsed.data.upload_url }
+}
+
+async function run() {
+  const root = join(import.meta.dir, "..")
+  loadSocialEnv(root)
+
+  const { flags, positional } = parseArgs(process.argv.slice(2))
+  const id = positional[0]
+  const isAuthOnly = Boolean(flags["auth-only"])
+
+  if ((!id && !isAuthOnly) || flags.help || flags.h) {
+    console.log(`
 Usage: bun run upload:tt <projectId> [options]
 
 Options:
@@ -47,10 +110,9 @@ Examples:
   bun run upload:tt time-zones --dry-run
   bun run upload:tt time-zones --inbox
 `)
-  process.exit(0)
-}
+    process.exit(0)
+  }
 
-async function run() {
   if (isAuthOnly) {
     const customScopes = typeof flags.scopes === "string" ? parseTikTokScopes(flags.scopes) : undefined
     const token = await runInteractiveTikTokDesktopAuth(root, { scopes: customScopes })
@@ -139,6 +201,8 @@ async function run() {
     return
   }
 
+  const chunkPlan = planTikTokUploadChunks(fileSize)
+
   const endpoint = isInbox
     ? "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
     : "https://open.tiktokapis.com/v2/post/publish/video/init/"
@@ -148,8 +212,8 @@ async function run() {
         source_info: {
           source: "FILE_UPLOAD",
           video_size: fileSize,
-          chunk_size: fileSize,
-          total_chunk_count: 1,
+          chunk_size: chunkPlan.chunkSize,
+          total_chunk_count: chunkPlan.totalChunkCount,
         },
       }
     : {
@@ -163,8 +227,8 @@ async function run() {
         source_info: {
           source: "FILE_UPLOAD",
           video_size: fileSize,
-          chunk_size: fileSize,
-          total_chunk_count: 1,
+          chunk_size: chunkPlan.chunkSize,
+          total_chunk_count: chunkPlan.totalChunkCount,
         },
       }
 
@@ -208,31 +272,31 @@ async function run() {
     },
     body: JSON.stringify(initPayload),
   })
-  const initData = (await initRes.json()) as {
-    data?: { publish_id?: string; upload_url?: string }
-    error?: { code?: string; message?: string }
-  }
-  if (!initRes.ok || !initData.data?.upload_url) {
-    throw new Error(`TikTok init failed: ${JSON.stringify(initData)}`)
-  }
-
-  const { publish_id, upload_url } = initData.data
+  const initText = await initRes.text()
+  const { publish_id, upload_url } = parseTikTokInitResponse(initRes.status, initRes.ok, initText)
   console.log(`[TikTok] Publish ID: ${publish_id}`)
 
-  // 2. Upload single-chunk video binary
-  console.log(`[TikTok] 2/2 Uploading MP4 binary (${(fileSize / (1024 * 1024)).toFixed(2)} MB)...`)
-  const putRes = await fetch(upload_url, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "video/mp4",
-      "Content-Length": String(fileSize),
-      "Content-Range": `bytes 0-${fileSize - 1}/${fileSize}`,
-    },
-    body: Bun.file(videoPath),
-  })
-  if (!putRes.ok) {
-    const errText = await putRes.text()
-    throw new Error(`TikTok binary upload failed (${putRes.status}): ${errText}`)
+  // 2. Upload video binary in planned chunks
+  const videoFile = Bun.file(videoPath)
+  console.log(
+    `[TikTok] 2/2 Uploading MP4 binary (${(fileSize / (1024 * 1024)).toFixed(2)} MB across ${chunkPlan.totalChunkCount} chunk${chunkPlan.totalChunkCount > 1 ? "s" : ""})...`
+  )
+  for (const chunk of chunkPlan.chunks) {
+    const putRes = await fetch(upload_url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(chunk.size),
+        "Content-Range": `bytes ${chunk.start}-${chunk.end}/${fileSize}`,
+      },
+      body: videoFile.slice(chunk.start, chunk.end + 1),
+    })
+    if (!putRes.ok) {
+      const errText = await putRes.text()
+      throw new Error(
+        `TikTok binary upload failed on chunk ${chunk.index + 1}/${chunkPlan.totalChunkCount} (${putRes.status}): ${errText}`
+      )
+    }
   }
 
   console.log(`\n======================================================`)
@@ -243,7 +307,9 @@ async function run() {
   console.log(`======================================================\n`)
 }
 
-run().catch((err) => {
-  console.error(`\n❌ [ERROR] ${err.message}`)
-  process.exit(1)
-})
+if (import.meta.main) {
+  run().catch((err) => {
+    console.error(`\n❌ [ERROR] ${err.message}`)
+    process.exit(1)
+  })
+}

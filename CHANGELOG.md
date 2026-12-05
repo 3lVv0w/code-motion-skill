@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-06
+
+### Added
+
+- **Studio CI job & bundle check**: Added `verify-studio` job (`typecheck`, `bun test`, `build:check`) to `.github/workflows/ci.yml` and `build:check` script to `studio/package.json`.
+- **Studio server security helpers (`studio/lib/server-helpers.ts`)**: Extracted and unit-tested `isAllowedMediaPath`, `isAllowedFontPath`, `parseByteRange`, and `sanitizeProjectPatch` to block hidden paths, secrets, path traversal, and symlink escapes, and validate HTTP byte ranges and project `PATCH` payloads (`studio/tests/studio.test.ts`).
+- **TikTok multi-chunk upload planner**: Added `planTikTokUploadChunks` and `parseTikTokInitResponse` in `examples/tutorial/scripts/upload-tiktok.ts` (handling >64 MB `FILE_UPLOAD` chunking and non-JSON error responses), with unit tests in `examples/tutorial/tests/tiktok-auth.test.ts`.
+- **2027 Product & Monetization Roadmap**: Added `ROADMAP.md`.
+
+### Fixed
+
+- **TikTok OAuth & callback hardening**:
+  - Escaped HTML in OAuth callback responses (`escapeHtml`), separated `cli` vs. `studio` redirect URI resolution (`TIKTOK_CLI_REDIRECT_URI` / `TIKTOK_STUDIO_REDIRECT_URI`), and validated `http://` loopback redirect URIs in `examples/tutorial/scripts/tiktok-auth.ts`.
+  - Validated `window.location.origin` and avoided stale closures in `ChannelHubModal.tsx` OAuth `postMessage` handling.
+  - Surfaced `/v2/user/info/` auth errors in `studio/lib/social-sync.ts` instead of silently returning empty posts.
+- **Studio server & jobs hardening**: Hardened URI decoding and media/font serving in `studio/server.ts` and tightened `studio/lib/jobs.ts`.
+- **Git hygiene for generated Studio artifacts**: Ignored `src/videos/*/cost.json` and `src/videos/*/token-usage.json` in `examples/tutorial/.gitignore` and removed generated `cost.json` snapshots from the four canonical examples (`asia-gdp-map`, `launch`, `suez-story`, `tutorial`).
+
 ## [0.7.0] - 2026-12-06
 
 Commit: `5d4d4a7`.

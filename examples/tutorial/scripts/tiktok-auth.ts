@@ -44,13 +44,62 @@ export function parseTikTokScopes(raw?: string): string[] {
   return parsed.length > 0 ? Array.from(new Set(parsed)) : [...DEFAULT_TIKTOK_SCOPES]
 }
 
-export function loadTikTokClientConfig(defaultRedirectUri = DEFAULT_TIKTOK_CLI_REDIRECT_URI): TikTokClientConfig {
+export function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
+function isSameCallbackEndpoint(candidateUri: string, targetUri: string): boolean {
+  try {
+    const a = new URL(candidateUri)
+    const b = new URL(targetUri)
+    const normHost = (h: string) => (h === "localhost" ? "127.0.0.1" : h.toLowerCase())
+    const normPath = (p: string) => p.replace(/\/+$/, "") || "/"
+    return (
+      a.protocol === b.protocol &&
+      normHost(a.hostname) === normHost(b.hostname) &&
+      (a.port || (a.protocol === "https:" ? "443" : "80")) ===
+        (b.port || (b.protocol === "https:" ? "443" : "80")) &&
+      normPath(a.pathname) === normPath(b.pathname)
+    )
+  } catch {
+    return false
+  }
+}
+
+export function loadTikTokClientConfig(
+  defaultRedirectUri = DEFAULT_TIKTOK_CLI_REDIRECT_URI,
+  options?: { mode?: "cli" | "studio" }
+): TikTokClientConfig {
   const clientKey =
     process.env.TIKTOK_CLIENT_KEY?.trim() ||
     process.env.TIKTOK_DEV_API_KEY?.trim() ||
     undefined
   const clientSecret = process.env.TIKTOK_CLIENT_SECRET?.trim() || undefined
-  const redirectUri = process.env.TIKTOK_REDIRECT_URI?.trim() || defaultRedirectUri
+  const mode = options?.mode ?? "cli"
+
+  let redirectUri: string
+  if (mode === "studio") {
+    const studioOverride = process.env.TIKTOK_STUDIO_REDIRECT_URI?.trim()
+    const sharedOverride = process.env.TIKTOK_REDIRECT_URI?.trim()
+    if (studioOverride) {
+      redirectUri = studioOverride
+    } else if (sharedOverride && isSameCallbackEndpoint(sharedOverride, defaultRedirectUri)) {
+      redirectUri = sharedOverride
+    } else {
+      redirectUri = defaultRedirectUri
+    }
+  } else {
+    redirectUri =
+      process.env.TIKTOK_CLI_REDIRECT_URI?.trim() ||
+      process.env.TIKTOK_REDIRECT_URI?.trim() ||
+      defaultRedirectUri
+  }
+
   const scopes = parseTikTokScopes(process.env.TIKTOK_SCOPES)
   return { clientKey, clientSecret, redirectUri, scopes }
 }
@@ -305,7 +354,17 @@ export async function runInteractiveTikTokDesktopAuth(
   }
 
   const scopes = options?.scopes && options.scopes.length > 0 ? options.scopes : cfg.scopes
-  const redirectUrl = new URL(cfg.redirectUri)
+  let redirectUrl: URL
+  try {
+    redirectUrl = new URL(cfg.redirectUri)
+  } catch {
+    throw new Error(`Invalid TikTok redirect URI: "${cfg.redirectUri}"`)
+  }
+  if (redirectUrl.protocol !== "http:") {
+    throw new Error(
+      `TikTok CLI loopback listener requires an http:// redirect URI (got "${cfg.redirectUri}").`
+    )
+  }
   const hostname = redirectUrl.hostname === "localhost" ? "127.0.0.1" : redirectUrl.hostname
   const port = Number(redirectUrl.port) || 8086
   const callbackPath = redirectUrl.pathname || "/callback/"
@@ -352,7 +411,9 @@ export async function runInteractiveTikTokDesktopAuth(
 
         if (error) {
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" })
-          res.end(`<h1>TikTok Authorization Cancelled</h1><p>${error}: ${errorDesc || ""}</p>`)
+          res.end(
+            `<h1>TikTok Authorization Cancelled</h1><p>${escapeHtml(error)}: ${escapeHtml(errorDesc || "")}</p>`
+          )
           finish(new Error(`TikTok OAuth error (${error}): ${errorDesc || "Authorization denied"}`))
           return
         }
@@ -378,15 +439,16 @@ export async function runInteractiveTikTokDesktopAuth(
           `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;">` +
             `<h1>✅ TikTok Connected (code-motion-skills)</h1>` +
             `<p>OAuth token saved locally to <code>examples/tutorial/.tiktok-token.json</code>.</p>` +
-            `<p>Granted scopes: <code>${token.scope || scopes.join(",")}</code></p>` +
+            `<p>Granted scopes: <code>${escapeHtml(token.scope || scopes.join(","))}</code></p>` +
             `<p>You can close this tab and return to your terminal.</p>` +
             `</body></html>`
         )
         finish(null, token)
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
         res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" })
-        res.end(`<h1>TikTok Token Exchange Failed</h1><pre>${err instanceof Error ? err.message : String(err)}</pre>`)
-        finish(err instanceof Error ? err : new Error(String(err)))
+        res.end(`<h1>TikTok Token Exchange Failed</h1><pre>${escapeHtml(msg)}</pre>`)
+        finish(err instanceof Error ? err : new Error(msg))
       }
     })
 

@@ -26,7 +26,7 @@ export interface StartJobOptions {
   episode?: number
 }
 
-function buildCommandArgs(opts: StartJobOptions): { args: string[]; label: string } {
+export function buildCommandArgs(opts: StartJobOptions): { args: string[]; label: string } {
   const id = opts.projectId
   switch (opts.action) {
     case "render-vertical":

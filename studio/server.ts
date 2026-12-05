@@ -4,6 +4,7 @@ import { extname, join, resolve } from "node:path"
 import {
   buildTikTokAuthorizeUrl,
   deleteTikTokTokenFile,
+  escapeHtml,
   exchangeTikTokAuthCode,
   generateTikTokCodeChallenge,
   generateTikTokCodeVerifier,
@@ -15,6 +16,13 @@ import {
 import { buildGrowthReport, runAiGrowthAdvisor } from "./lib/advisor"
 import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
+import {
+  isAllowedFontPath,
+  isAllowedMediaPath,
+  parseByteRange,
+  sanitizeProjectPatch,
+  VALID_WORKFLOW_STATUSES,
+} from "./lib/server-helpers"
 import {
   appendProjectTokenEvent,
   importLocalAgentSessions,
@@ -128,25 +136,15 @@ function getContentType(filePath: string): string {
   }
 }
 
-function isAllowedMediaPath(fullPath: string): boolean {
-  const projectsRoot = resolve(REPO_ROOT, "projects")
-  const tutorialRoot = resolve(REPO_ROOT, "examples", "tutorial")
-  const resolved = resolve(fullPath)
-  const inProjects = resolved.startsWith(projectsRoot + "/")
-  const inTutorial = resolved.startsWith(tutorialRoot + "/")
-  if (!inProjects && !inTutorial) return false
-  // Never serve secrets or hidden files
-  const lower = resolved.toLowerCase()
-  if (lower.includes("/.env") || lower.endsWith(".env") || lower.includes("token.json") || lower.includes("client_secrets")) {
-    return false
-  }
-  return true
-}
-
 function serveMediaFile(req: Request, relPath: string): Response {
-  const cleanRel = decodeURIComponent(relPath).replace(/^\/+/, "")
+  let cleanRel: string
+  try {
+    cleanRel = decodeURIComponent(relPath).replace(/^\/+/, "")
+  } catch {
+    return new Response("Not found", { status: 404 })
+  }
   const fullPath = resolve(REPO_ROOT, cleanRel)
-  if (!isAllowedMediaPath(fullPath) || !existsSync(fullPath)) {
+  if (!isAllowedMediaPath(REPO_ROOT, fullPath) || !existsSync(fullPath)) {
     return new Response("Not found", { status: 404 })
   }
   const st = statSync(fullPath)
@@ -158,16 +156,15 @@ function serveMediaFile(req: Request, relPath: string): Response {
   const file = Bun.file(fullPath)
 
   if (rangeHeader) {
-    const match = rangeHeader.match(/bytes=(\d*)-(\d*)/)
-    if (match) {
-      const start = match[1] ? Number(match[1]) : 0
-      const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
-      if (start >= size || start > end) {
+    const parsed = parseByteRange(rangeHeader, size)
+    if (parsed) {
+      if (!parsed.ok) {
         return new Response(null, {
           status: 416,
           headers: { "Content-Range": `bytes */${size}` },
         })
       }
+      const { start, end } = parsed
       return new Response(file.slice(start, end + 1), {
         status: 206,
         headers: {
@@ -217,7 +214,7 @@ function buildStatePayload() {
   }
 }
 
-const VALID_STATUSES: WorkflowStatus[] = ["draft", "in-progress", "ready-to-review", "published"]
+const VALID_STATUSES: WorkflowStatus[] = VALID_WORKFLOW_STATUSES
 const VALID_ACTIONS: EngineActionId[] = [
   "render-vertical",
   "render-landscape",
@@ -255,7 +252,7 @@ function getStudioTikTokRedirectUri(): string {
 
 function getTikTokAuthStatusPayload() {
   loadWorkspaceEnv(REPO_ROOT)
-  const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri())
+  const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri(), { mode: "studio" })
   const token = readTikTokTokenFile(TUTORIAL_ROOT)
   const envToken = process.env.TIKTOK_ACCESS_TOKEN?.trim()
   const connected = Boolean(token?.access_token || envToken)
@@ -278,15 +275,6 @@ function htmlResponse(html: string, status = 200): Response {
       "Cache-Control": "no-store",
     },
   })
-}
-
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 }
 
 const server = Bun.serve({
@@ -319,9 +307,14 @@ const server = Bun.serve({
         })
       }
       if (pathname.startsWith("/fonts/")) {
-        const fontFile = decodeURIComponent(pathname.slice("/fonts/".length))
+        let fontFile: string
+        try {
+          fontFile = decodeURIComponent(pathname.slice("/fonts/".length))
+        } catch {
+          return new Response("Font not found", { status: 404 })
+        }
         const full = resolve(FONTS_DIR, fontFile)
-        if (!full.startsWith(resolve(FONTS_DIR) + "/") || !existsSync(full)) {
+        if (!isAllowedFontPath(FONTS_DIR, full) || !existsSync(full)) {
           return new Response("Font not found", { status: 404 })
         }
         return new Response(Bun.file(full), {
@@ -489,11 +482,12 @@ const server = Bun.serve({
 
         if (!sub && req.method === "PATCH") {
           const body = (await req.json()) as Record<string, unknown>
-          if (body.status && !VALID_STATUSES.includes(body.status as WorkflowStatus)) {
-            return jsonResponse({ error: "Invalid workflow status" }, 400)
+          const validated = sanitizeProjectPatch(body)
+          if (!validated.ok) {
+            return jsonResponse({ error: validated.error }, 400)
           }
           const studioData = loadStudioData(DATA_PATH)
-          upsertProjectOverride(studioData, projectId, body as any)
+          upsertProjectOverride(studioData, projectId, validated.patch)
           saveStudioData(DATA_PATH, studioData)
           return jsonResponse({ state: buildStatePayload() })
         }
@@ -710,7 +704,7 @@ const server = Bun.serve({
       if (pathname === "/api/tiktok/auth/start" && req.method === "GET") {
         loadWorkspaceEnv(REPO_ROOT)
         prunePendingTikTokOAuth()
-        const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri())
+        const cfg = loadTikTokClientConfig(getStudioTikTokRedirectUri(), { mode: "studio" })
         if (!cfg.clientKey || !cfg.clientSecret) {
           return htmlResponse(
             `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
@@ -780,7 +774,7 @@ const server = Bun.serve({
           )
         }
 
-        const cfg = loadTikTokClientConfig(pending.redirectUri)
+        const cfg = loadTikTokClientConfig(pending.redirectUri, { mode: "studio" })
         if (!cfg.clientKey || !cfg.clientSecret) {
           return htmlResponse(
             `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;">` +
@@ -806,7 +800,7 @@ const server = Bun.serve({
             `<p>Saved local token to <code>examples/tutorial/.tiktok-token.json</code>.</p>` +
             `<p>Scopes: <code>${escapeHtml(token.scope || pending.scopes.join(","))}</code></p>` +
             `<p>Redirecting back to Code Motion Studio...</p>` +
-            `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, "*"); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
+            `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
             `<p><a href="/?tiktok=connected" style="color:#60a5fa;">Continue to Studio →</a></p>` +
             `</body></html>`
         )

@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildGrowthReport } from "../lib/advisor"
+import { buildCommandArgs, startEngineJob } from "../lib/jobs"
 import {
+  isAllowedFontPath,
+  isAllowedMediaPath,
+  parseByteRange,
+  sanitizeProjectPatch,
+} from "../lib/server-helpers"
+import {
+  backfillProjectCostArtifacts,
   buildCostSummary,
   buildVideoCostArtifact,
   calculateProjectCost,
@@ -24,6 +32,7 @@ import {
   getAllChannelSyncStates,
   matchChannelPostsToProjects,
   normalizeChannelHandle,
+  syncTikTokApi,
   updateChannelProfileState,
 } from "../lib/social-sync"
 import {
@@ -395,15 +404,36 @@ describe("code-motion Studio scanner & analytics", () => {
       expect(artifact.totals.apiOnlyUsd).toBeCloseTo(ghost.cost.apiOnlyUsd, 4)
     }
 
-    // Verify all disk projects have a valid backfilled cost.json
+    // Verify any existing backfilled cost.json on disk is valid, and test backfill in a temp dir
     const diskProjects = projects.filter((p) => p.source !== "draft-only" && p.dirPath)
     for (const p of diskProjects) {
       const costPath = join(REPO_ROOT, p.dirPath!, "cost.json")
-      expect(existsSync(costPath)).toBe(true)
+      if (!existsSync(costPath)) continue
       const parsed = JSON.parse(readFileSync(costPath, "utf8"))
       expect(parsed.id).toBe(p.id)
       expect(typeof parsed.totals.fullTotalUsd).toBe("number")
       expect(typeof parsed.totals.apiOnlyUsd).toBe("number")
+    }
+
+    const tmpCostRepo = mkdtempSync(join(tmpdir(), "cm-cost-backfill-"))
+    try {
+      const sample = diskProjects[0]
+      expect(sample).toBeDefined()
+      if (sample) {
+        const fakeDir = join(tmpCostRepo, "projects", sample.id)
+        mkdirSync(fakeDir, { recursive: true })
+        const fakeProj = { ...sample, source: "local" as const, dirPath: `projects/${sample.id}` }
+        const res = backfillProjectCostArtifacts(tmpCostRepo, [fakeProj], DEFAULT_COST_RATES)
+        expect(res.written.length).toBe(1)
+        const writtenPath = join(fakeDir, "cost.json")
+        expect(existsSync(writtenPath)).toBe(true)
+        const parsed = JSON.parse(readFileSync(writtenPath, "utf8"))
+        expect(parsed.id).toBe(sample.id)
+        expect(typeof parsed.totals.fullTotalUsd).toBe("number")
+        expect(typeof parsed.totals.apiOnlyUsd).toBe("number")
+      }
+    } finally {
+      rmSync(tmpCostRepo, { recursive: true, force: true })
     }
   })
 
@@ -560,6 +590,139 @@ describe("code-motion Studio scanner & analytics", () => {
       expect(second.skippedDuplicates).toBe(1)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("server security helpers block hidden files, secrets, traversal, and symlink escapes", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cm-studio-sec-"))
+    try {
+      const repo = join(tmp, "repo")
+      const projectsDir = join(repo, "projects", "demo", "out")
+      const fontsDir = join(repo, "examples", "tutorial", "public", "fonts")
+      mkdirSync(projectsDir, { recursive: true })
+      mkdirSync(fontsDir, { recursive: true })
+
+      const okMp4 = join(projectsDir, "demo.mp4")
+      const hiddenStudioData = join(repo, "projects", ".studio-data.json")
+      const secretEnv = join(repo, "examples", "tutorial", ".env")
+      const tokenFile = join(repo, "examples", "tutorial", "tiktok-token.json")
+      const outsideSecret = join(tmp, "outside.txt")
+      const escapedLink = join(projectsDir, "escape.mp4")
+      const okFont = join(fontsDir, "test.woff2")
+      const escapedFont = join(fontsDir, "escape.woff2")
+
+      writeFileSync(okMp4, "mp4")
+      writeFileSync(hiddenStudioData, "{}")
+      writeFileSync(secretEnv, "SECRET=1")
+      writeFileSync(tokenFile, "{}")
+      writeFileSync(outsideSecret, "top-secret")
+      writeFileSync(okFont, "woff2")
+      symlinkSync(outsideSecret, escapedLink)
+      symlinkSync(outsideSecret, escapedFont)
+
+      expect(isAllowedMediaPath(repo, okMp4)).toBe(true)
+      expect(isAllowedMediaPath(repo, hiddenStudioData)).toBe(false)
+      expect(isAllowedMediaPath(repo, secretEnv)).toBe(false)
+      expect(isAllowedMediaPath(repo, tokenFile)).toBe(false)
+      expect(isAllowedMediaPath(repo, join(repo, "projects", "..", "README.md"))).toBe(false)
+      expect(isAllowedMediaPath(repo, escapedLink)).toBe(false)
+
+      expect(isAllowedFontPath(fontsDir, okFont)).toBe(true)
+      expect(isAllowedFontPath(fontsDir, join(fontsDir, ".hidden"))).toBe(false)
+      expect(isAllowedFontPath(fontsDir, join(fontsDir, "..", "secret.txt"))).toBe(false)
+      expect(isAllowedFontPath(fontsDir, escapedFont)).toBe(false)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("parseByteRange and sanitizeProjectPatch validate HTTP ranges and project PATCH payloads", () => {
+    expect(parseByteRange("bytes=0-99", 1000)).toEqual({ ok: true, start: 0, end: 99 })
+    expect(parseByteRange("bytes=500-", 1000)).toEqual({ ok: true, start: 500, end: 999 })
+    expect(parseByteRange("bytes=-200", 1000)).toEqual({ ok: true, start: 800, end: 999 })
+    expect(parseByteRange("bytes=1000-1200", 1000)).toEqual({ ok: false })
+    expect(parseByteRange("bytes=500-100", 1000)).toEqual({ ok: false })
+    expect(parseByteRange("items=0-5", 1000)).toBeNull()
+
+    const valid = sanitizeProjectPatch({
+      status: "ready-to-review",
+      notes: "Checked audio",
+      priority: "high",
+      checklist: { hook3s: true, ignoredKey: true } as any,
+      isDraftOnly: true,
+      arbitraryInjected: "nope",
+    })
+    expect(valid.ok).toBe(true)
+    if (valid.ok) {
+      expect(valid.patch.status).toBe("ready-to-review")
+      expect(valid.patch.notes).toBe("Checked audio")
+      expect(valid.patch.priority).toBe("high")
+      expect(valid.patch.checklist).toEqual({ hook3s: true })
+      expect("isDraftOnly" in valid.patch).toBe(false)
+      expect("arbitraryInjected" in valid.patch).toBe(false)
+    }
+
+    const badStatus = sanitizeProjectPatch({ status: "hacked" })
+    expect(badStatus.ok).toBe(false)
+    const badPriority = sanitizeProjectPatch({ priority: "urgent" })
+    expect(badPriority.ok).toBe(false)
+  })
+
+  test("jobs buildCommandArgs covers engine actions and rejects unsafe project IDs", () => {
+    expect(
+      buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "render-vertical" }).args
+    ).toEqual(["bun", "run", "render", "demo-vid-vertical"])
+    expect(
+      buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "tiktok-inbox" }).args
+    ).toEqual(["bun", "run", "upload:tt", "demo-vid", "--inbox"])
+    expect(
+      buildCommandArgs({
+        repoRoot: REPO_ROOT,
+        projectId: "demo-vid",
+        action: "generate",
+        topic: "DNS",
+        style: "blueprint",
+        lang: "th",
+        series: "net",
+        episode: 2,
+      }).args
+    ).toEqual([
+      "bun",
+      "run",
+      "generate",
+      "--id",
+      "demo-vid",
+      "--topic",
+      "DNS",
+      "--style",
+      "blueprint",
+      "--lang",
+      "th",
+      "--series",
+      "net",
+      "--episode",
+      "2",
+    ])
+
+    expect(() =>
+      startEngineJob({ repoRoot: REPO_ROOT, projectId: "../evil", action: "stills" })
+    ).toThrow(/Invalid project id/)
+  })
+
+  test("syncTikTokApi surfaces /v2/user/info/ auth failures instead of silently returning empty posts", async () => {
+    const origFetch = globalThis.fetch
+    try {
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: { code: "access_token_invalid", message: "Token expired" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        })) as unknown as typeof fetch
+
+      await expect(
+        syncTikTokApi("expired-token", new Set(["user.info.basic", "video.upload"]))
+      ).rejects.toThrow(/TikTok user info error \(401\)/)
+    } finally {
+      globalThis.fetch = origFetch
     }
   })
 })
