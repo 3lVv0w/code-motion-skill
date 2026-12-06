@@ -208,7 +208,7 @@ export function shouldUploadPlatform(
   if (prev.status === "failed") {
     return opts.retryFailed
       ? { run: true, reason: "retrying-failed" }
-      : { run: true, reason: "previous-failed" }
+      : { run: false, reason: `previous upload failed at ${prev.at} (pass --retry-failed to retry)` }
   }
   if (prev.status === "dry-run") return { run: true, reason: "previous-was-dry-run" }
   if (prev.status === "published") return { run: false, reason: `already published at ${prev.at}` }
@@ -250,7 +250,12 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
   const hasYtToken = existsSync(join(tutorialRoot, ".youtube-token.json"))
   const hasIg = Boolean(env.INSTAGRAM_USER_ID?.trim() && env.INSTAGRAM_ACCESS_TOKEN?.trim())
   const hasFb = Boolean(env.FACEBOOK_PAGE_ID?.trim() && env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim())
-  const hasTt = Boolean(env.TIKTOK_ACCESS_TOKEN?.trim())
+  const hasTtTokenFile = existsSync(join(tutorialRoot, ".tiktok-token.json"))
+  const hasTtClient = Boolean(
+    (env.TIKTOK_CLIENT_KEY?.trim() || env.TIKTOK_DEV_API_KEY?.trim()) && env.TIKTOK_CLIENT_SECRET?.trim()
+  )
+  const hasTtEnvToken = Boolean(env.TIKTOK_ACCESS_TOKEN?.trim())
+  const hasTt = hasTtTokenFile || hasTtEnvToken || hasTtClient
   const hasXOAuth2 = Boolean(env.X_ACCESS_TOKEN?.trim())
   const hasXOAuth1 = Boolean(
     env.X_API_KEY?.trim() && env.X_API_SECRET?.trim() && env.X_OAUTH1_TOKEN?.trim() && env.X_OAUTH1_TOKEN_SECRET?.trim()
@@ -278,9 +283,13 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
       service: "TikTok (Content Posting API)",
       category: "platform",
       configured: hasTt,
-      detail: hasTt
-        ? "TIKTOK_ACCESS_TOKEN ready (Creator Inbox & Direct Post)"
-        : "No TIKTOK_ACCESS_TOKEN (Safe mode automatically exports ready-to-post TikTok Creator Kit)",
+      detail: hasTtTokenFile
+        ? ".tiktok-token.json OAuth ready (Creator Inbox & Direct Post)"
+        : hasTtEnvToken
+          ? "TIKTOK_ACCESS_TOKEN ready (Creator Inbox & Direct Post)"
+          : hasTtClient
+            ? "Desktop OAuth client configured (run `bun run upload:tt --auth-only` or connect in Studio)"
+            : "No TikTok OAuth configured (Safe mode automatically exports ready-to-post TikTok Creator Kit)",
     },
     {
       service: "X / Twitter (API v2)",

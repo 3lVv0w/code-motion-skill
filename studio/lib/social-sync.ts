@@ -8,6 +8,7 @@ import {
   readTikTokTokenFile,
 } from "../../examples/tutorial/scripts/tiktok-auth"
 import { loadWorkspaceEnv } from "./metrics"
+import { isSafeHttpUrl } from "./server-helpers"
 import { upsertPlatformPerformance, upsertProjectOverride } from "./store"
 import type {
   DetectedChannelPost,
@@ -518,8 +519,10 @@ async function syncInstagramApi(userId: string, token: string): Promise<{
   posts: DetectedChannelPost[]
 }> {
   const base = "https://graph.facebook.com/v21.0"
+  const headers = { Authorization: `Bearer ${token}` }
   const profRes = await fetch(
-    `${base}/${encodeURIComponent(userId)}?fields=id,username,name,followers_count,media_count&access_token=${encodeURIComponent(token)}`
+    `${base}/${encodeURIComponent(userId)}?fields=id,username,name,followers_count,media_count`,
+    { headers }
   )
   if (!profRes.ok) {
     throw new Error(`Instagram Graph API error (${profRes.status}): ${(await profRes.text()).slice(0, 180)}`)
@@ -527,7 +530,8 @@ async function syncInstagramApi(userId: string, token: string): Promise<{
   const prof = (await profRes.json()) as Record<string, any>
 
   const mediaRes = await fetch(
-    `${base}/${encodeURIComponent(userId)}/media?fields=id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url,like_count,comments_count&limit=30&access_token=${encodeURIComponent(token)}`
+    `${base}/${encodeURIComponent(userId)}/media?fields=id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url,like_count,comments_count&limit=30`,
+    { headers }
   )
   if (!mediaRes.ok) {
     throw new Error(`Instagram media error (${mediaRes.status}): ${(await mediaRes.text()).slice(0, 180)}`)
@@ -545,7 +549,8 @@ async function syncInstagramApi(userId: string, token: string): Promise<{
       let saves = 0
       try {
         const insRes = await fetch(
-          `${base}/${encodeURIComponent(id)}/insights?metric=views,plays,shares,saved&access_token=${encodeURIComponent(token)}`
+          `${base}/${encodeURIComponent(id)}/insights?metric=views,plays,shares,saved`,
+          { headers }
         )
         if (insRes.ok) {
           const ins = (await insRes.json()) as {
@@ -602,8 +607,10 @@ async function syncFacebookApi(pageId: string, token: string): Promise<{
   posts: DetectedChannelPost[]
 }> {
   const base = "https://graph.facebook.com/v21.0"
+  const headers = { Authorization: `Bearer ${token}` }
   const profRes = await fetch(
-    `${base}/${encodeURIComponent(pageId)}?fields=id,name,followers_count,fan_count,link&access_token=${encodeURIComponent(token)}`
+    `${base}/${encodeURIComponent(pageId)}?fields=id,name,followers_count,fan_count,link`,
+    { headers }
   )
   if (!profRes.ok) {
     throw new Error(`Facebook Graph API error (${profRes.status}): ${(await profRes.text()).slice(0, 180)}`)
@@ -611,7 +618,8 @@ async function syncFacebookApi(pageId: string, token: string): Promise<{
   const prof = (await profRes.json()) as Record<string, any>
 
   const vidRes = await fetch(
-    `${base}/${encodeURIComponent(pageId)}/videos?fields=id,title,description,permalink_url,created_time,views,likes.summary(true),comments.summary(true),thumbnails&limit=30&access_token=${encodeURIComponent(token)}`
+    `${base}/${encodeURIComponent(pageId)}/videos?fields=id,title,description,permalink_url,created_time,views,likes.summary(true),comments.summary(true),thumbnails&limit=30`,
+    { headers }
   )
   if (!vidRes.ok) {
     throw new Error(`Facebook videos error (${vidRes.status}): ${(await vidRes.text()).slice(0, 180)}`)
@@ -882,6 +890,9 @@ export async function addManualOrOembedChannelPost(
     projectId?: string
   }
 ): Promise<{ post: DetectedChannelPost; channel: SocialChannelSyncState }> {
+  if (!isSafeHttpUrl(input.url)) {
+    throw new Error("Post URL must be a valid http:// or https:// URL.")
+  }
   if (!studioData.channelSyncs) studioData.channelSyncs = {}
   const all = getAllChannelSyncStates(repoRoot, studioData)
   const channel = { ...all[platform], posts: [...all[platform].posts] }

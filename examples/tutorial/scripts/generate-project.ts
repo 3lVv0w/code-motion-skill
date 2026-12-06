@@ -940,10 +940,13 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set.")
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash"
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: "application/json", temperature: 0.7 },
@@ -1039,24 +1042,39 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
     onTokenUsage(capturedUsage)
   }
 
-  const parsed = extractJsonObject(rawText) as {
-    title?: string
-    subtitle?: string
-    highlightWords?: string[]
-    poll?: { question?: string; options?: string[] }
-    beats?: Partial<BlueprintBeat>[]
-    social?: {
-      youtubeTitle?: string
-      youtubeDescription?: string
-      tags?: string[]
-      instagramCaption?: string
-      tiktokCaption?: string
-      xText?: string
-      linkedinCommentary?: string
-    }
-  }
+  const parsed = extractJsonObject(rawText) as RawLlmBlueprint
+  return mergeLlmBlueprint(base, parsed, input, provider)
+}
 
-  const allowedDiagrams = new Set<DiagramKind>(["hero", "metric", "compare", "timeline", "bars", "poll", "outro"])
+export interface RawLlmBlueprint {
+  title?: string
+  subtitle?: string
+  highlightWords?: string[]
+  poll?: { question?: string; options?: string[] }
+  beats?: Partial<BlueprintBeat>[]
+  social?: {
+    youtubeTitle?: string
+    youtubeDescription?: string
+    tags?: string[]
+    instagramCaption?: string
+    tiktokCaption?: string
+    xText?: string
+    linkedinCommentary?: string
+  }
+}
+
+export function mergeLlmBlueprint(
+  base: VideoBlueprint,
+  parsed: RawLlmBlueprint,
+  input: GenerateTopicInput,
+  provider: "gemini" | "anthropic" | "openai"
+): VideoBlueprint {
+  const isAd = base.format === "ad"
+  const allowedDiagrams = new Set<DiagramKind>(
+    isAd
+      ? ["hero", "beforeAfter", "packshot", "review", "offer", "price", "metric", "compare", "timeline", "bars", "outro"]
+      : ["hero", "metric", "compare", "timeline", "bars", "poll", "outro"]
+  )
   const mergedBeats: BlueprintBeat[] =
     Array.isArray(parsed.beats) && parsed.beats.length >= 4
       ? parsed.beats.slice(0, 7).map((b, i) => {
@@ -1074,7 +1092,9 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
             bullets: Array.isArray(b.bullets) && b.bullets.length ? b.bullets.slice(0, 3).map((x) => String(x).slice(0, 64)) : fallback.bullets,
             diagram,
             narration,
-            dur: estimateBeatDuration(narration, base.lang),
+            dur: isAd
+              ? Number(Math.max(3.6, Math.min(6.2, estimateBeatDuration(narration, base.lang) - 0.5)).toFixed(2))
+              : estimateBeatDuration(narration, base.lang),
           }
         })
       : base.beats
@@ -1088,10 +1108,16 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
     mergedBeats[i]!.id = bid
   }
 
-  const pollOptions: [string, string] =
-    parsed.poll?.options && parsed.poll.options.length >= 2
-      ? [String(parsed.poll.options[0]).slice(0, 34), String(parsed.poll.options[1]).slice(0, 34)]
-      : base.poll!.options
+  const hasParsedPollOptions = Boolean(parsed.poll?.options && parsed.poll.options.length >= 2)
+  const mergedPoll: VideoBlueprint["poll"] =
+    !isAd && (base.poll || parsed.poll?.question)
+      ? {
+          question: (parsed.poll?.question || base.poll?.question || "").slice(0, 72),
+          options: hasParsedPollOptions
+            ? [String(parsed.poll!.options![0]).slice(0, 34), String(parsed.poll!.options![1]).slice(0, 34)]
+            : (base.poll?.options ?? ["A", "B"]),
+        }
+      : base.poll
 
   const ai = detectAiPlatform({ override: input.aiPlatform, provider, cwd: process.cwd() })
   const llmTags =
@@ -1101,6 +1127,10 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
   const mergedTags =
     ai && !llmTags.some((t) => t.toLowerCase() === ai.tag) ? [...llmTags, ai.tag].slice(0, 12) : llmTags
 
+  const pollReplyLine = mergedPoll
+    ? `${mergedPoll.question} (${mergedPoll.options[0]} / ${mergedPoll.options[1]})`
+    : undefined
+
   return {
     ...base,
     title: (parsed.title || base.title).slice(0, 46),
@@ -1109,10 +1139,7 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
       Array.isArray(parsed.highlightWords) && parsed.highlightWords.length
         ? parsed.highlightWords.slice(0, 10).map((w) => String(w))
         : base.highlightWords,
-    poll: {
-      question: (parsed.poll?.question || base.poll!.question).slice(0, 72),
-      options: pollOptions,
-    },
+    ...(mergedPoll ? { poll: mergedPoll } : {}),
     beats: mergedBeats,
     social: {
       youtube: {
@@ -1120,7 +1147,11 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
         title: (parsed.social?.youtubeTitle || base.social.youtube.title).slice(0, 98),
         description: ensureBuildWithHashtag(parsed.social?.youtubeDescription || base.social.youtube.description, ai),
         tags: mergedTags,
-        pinnedComment: `${parsed.poll?.question || base.poll!.question} (${pollOptions[0]} / ${pollOptions[1]}) 👇`,
+        pinnedComment: isAd
+          ? base.social.youtube.pinnedComment
+          : pollReplyLine
+            ? `${pollReplyLine} 👇`
+            : base.social.youtube.pinnedComment,
       },
       instagram: {
         ...base.social.instagram,
@@ -1138,7 +1169,13 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
       },
       x: {
         text: ensureBuildWithHashtag(truncateForX(parsed.social?.xText || base.social.x.text, 240), ai, { maxLength: 240 }),
-        replyText: `${parsed.poll?.question || base.poll!.question} (${pollOptions[0]} / ${pollOptions[1]})`,
+        ...(isAd
+          ? base.social.x.replyText
+            ? { replyText: base.social.x.replyText }
+            : {}
+          : pollReplyLine
+            ? { replyText: pollReplyLine }
+            : {}),
       },
       linkedin: {
         ...base.social.linkedin,

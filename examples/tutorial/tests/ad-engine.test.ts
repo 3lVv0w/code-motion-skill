@@ -8,6 +8,7 @@ import {
   compileScoreJs,
   compileTimingJs,
   compileVisualsJs,
+  mergeLlmBlueprint,
 } from "../scripts/generate-project"
 import { buildVariantMatrix, parseAspectsFlag, resolveOutputStem } from "../scripts/variants"
 import { FONT_SPECS } from "../src/config"
@@ -282,5 +283,56 @@ describe("Commercial Ad Engine Upgrades (1 -> 5)", () => {
     expect(resolveOutputStem("glowlab-ad", { hook: "pain", lang: "th" }, "9:16")).toBe("glowlab-ad-th-pain-vertical")
     expect(resolveOutputStem("glowlab-ad", { hook: "offer" }, "1:1")).toBe("glowlab-ad-offer-square")
     expect(resolveOutputStem("glowlab-ad", {}, "16:9")).toBe("glowlab-ad")
+  })
+
+  test("6. Ad LLM blueprint merge handles missing poll and preserves all 5 commercial diagram kinds", () => {
+    const input = {
+      format: "ad" as const,
+      topic: "GlowLab Vitamin C Serum",
+      id: "glowlab-llm-ad",
+      lang: "en" as const,
+      brandName: "GlowLab",
+      oldPrice: "$79",
+      newPrice: "$49",
+      promoCode: "GLOW40",
+      offerBadge: "40% OFF",
+      ctaLabel: "Shop Now",
+      ctaUrl: "shop.glowlab.com",
+    }
+    const base = buildTemplateBlueprint(input)
+    expect(base.poll).toBeUndefined()
+
+    const merged = mergeLlmBlueprint(
+      base,
+      {
+        title: "Glow Faster in 7 Days",
+        subtitle: "GlowLab · 40% OFF",
+        highlightWords: ["GlowLab", "$49", "GLOW40"],
+        beats: [
+          { id: "hook", chapter: "Hook", kicker: "40% OFF", headline: "Dull skin?", diagram: "beforeAfter", bullets: ["Visible glow"], narration: "Stop hiding tired skin every morning." },
+          { id: "reveal", chapter: "Reveal", kicker: "GLOWLAB", headline: "Pure Vitamin C", diagram: "packshot", bullets: ["20% L-Ascorbic"], narration: "Meet GlowLab Vitamin C Serum." },
+          { id: "proof", chapter: "Proof", kicker: "4.9 STARS", headline: "5,000+ Reviews", diagram: "review", bullets: ["Verified buyers"], narration: "Loved by five thousand verified buyers." },
+          { id: "price", chapter: "Value", kicker: "SAVE 40%", headline: "Now Only $49", diagram: "price", bullets: ["Was $79"], narration: "Down from seventy-nine to just forty-nine dollars." },
+          { id: "offer", chapter: "CTA", kicker: "TODAY ONLY", headline: "Use GLOW40", diagram: "offer", bullets: ["Free shipping"], narration: "Use code GLOW40 and tap Shop Now." },
+        ],
+        social: {
+          youtubeTitle: "GlowLab Vitamin C — 40% OFF",
+          youtubeDescription: "Brighter skin in 7 days.",
+          tags: ["glowlab", "skincare"],
+          instagramCaption: "40% OFF today with GLOW40!",
+          tiktokCaption: "Glow faster with GLOW40!",
+          xText: "GlowLab Vitamin C is 40% OFF today with code GLOW40.",
+          linkedinCommentary: "Launching GlowLab Vitamin C.",
+        },
+      },
+      input,
+      "gemini"
+    )
+
+    expect(merged.format).toBe("ad")
+    expect(merged.poll).toBeUndefined()
+    expect(merged.beats.map((b) => b.diagram)).toEqual(["beforeAfter", "packshot", "review", "price", "offer"])
+    expect(merged.social.youtube.pinnedComment).toContain("GLOW40")
+    expect(merged.social.x.replyText).toBeUndefined()
   })
 })

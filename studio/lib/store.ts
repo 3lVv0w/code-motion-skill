@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import {
   DEFAULT_COST_RATES,
   sanitizeCostRates,
@@ -60,6 +61,36 @@ export function loadStudioData(dataPath: string): StudioDataFile {
   }
 }
 
+const dataPathLocks = new Map<string, Promise<unknown>>()
+
+/**
+ * Serializes read-modify-write operations on a given Studio data file path
+ * so concurrent requests cannot race on temp files or overwrite each other's updates.
+ */
+export async function withStudioDataLock<T>(
+  dataPath: string,
+  fn: () => Promise<T> | T
+): Promise<T> {
+  const key = resolve(dataPath)
+  const prev = dataPathLocks.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((res) => {
+    release = res
+  })
+  const tail = prev.then(() => next)
+  dataPathLocks.set(key, tail)
+
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (dataPathLocks.get(key) === tail) {
+      dataPathLocks.delete(key)
+    }
+  }
+}
+
 export function saveStudioData(dataPath: string, data: StudioDataFile): void {
   mkdirSync(dirname(dataPath), { recursive: true })
   const next: StudioDataFile = {
@@ -67,7 +98,7 @@ export function saveStudioData(dataPath: string, data: StudioDataFile): void {
     version: 1,
     updatedAt: new Date().toISOString(),
   }
-  const tmpPath = `${dataPath}.tmp`
+  const tmpPath = `${dataPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
   writeFileSync(tmpPath, JSON.stringify(next, null, 2) + "\n", "utf8")
   renameSync(tmpPath, dataPath)
 }
@@ -121,6 +152,11 @@ export function upsertProjectCost(
   const nextCost = reset
     ? undefined
     : sanitizeProjectCostOverride({ ...(existing.cost ?? {}), ...patch })
+  if (nextCost) {
+    if (patch.aiIterations === null) delete nextCost.aiIterations
+    if (patch.aiCostOverrideUsd === null) delete nextCost.aiCostOverrideUsd
+    if (patch.renderCostOverrideUsd === null) delete nextCost.renderCostOverrideUsd
+  }
   const merged: ProjectOverride = {
     ...existing,
     id: projectId,

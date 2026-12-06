@@ -132,7 +132,9 @@ export function sanitizeProjectCostOverride(
   if (raw.aiProvider && VALID_AI_PROVIDERS.has(raw.aiProvider)) {
     out.aiProvider = raw.aiProvider
   }
-  if (raw.aiIterations !== undefined) {
+  if (raw.aiIterations === null) {
+    out.aiIterations = null
+  } else if (raw.aiIterations !== undefined && String(raw.aiIterations) !== "") {
     out.aiIterations = Math.round(clampNonNeg(raw.aiIterations, 2.5, 50) * 10) / 10
   }
   if (raw.aiCostOverrideUsd === null) {
@@ -294,7 +296,7 @@ export function extractProjectCostSignals(
     musicDurationSec = musicJson.duration
   }
   if (!musicProviderDetected && musicJson) {
-    musicProviderDetected = hasMusicMp3 ? "procedural" : "procedural"
+    musicProviderDetected = "procedural"
   }
 
   // Sum authored code/content chars for transparent LLM token estimation
@@ -699,9 +701,9 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
       (ov.musicProvider && ov.musicProvider !== "auto") ||
       (ov.musicRuns !== undefined && ov.musicRuns !== 1) ||
       (ov.aiProvider && ov.aiProvider !== "auto") ||
-      ov.aiIterations !== undefined ||
-      ov.aiCostOverrideUsd !== undefined ||
-      ov.renderCostOverrideUsd !== undefined ||
+      (ov.aiIterations !== undefined && ov.aiIterations !== null) ||
+      (ov.aiCostOverrideUsd !== undefined && ov.aiCostOverrideUsd !== null) ||
+      (ov.renderCostOverrideUsd !== undefined && ov.renderCostOverrideUsd !== null) ||
       customItems.length > 0
   )
 

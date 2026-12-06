@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { loadWorkspaceEnv } from "./metrics"
+import { getYouTubeApiAuth, loadWorkspaceEnv } from "./metrics"
 import { upsertPlatformPerformance, upsertProjectOverride } from "./store"
 import type {
   DetectedYouTubeVideo,
@@ -83,62 +81,6 @@ export function parseCompactCount(text: string | undefined): number {
   if (suffix === "M") return Math.round(base * 1_000_000)
   if (suffix === "B") return Math.round(base * 1_000_000_000)
   return Math.round(base)
-}
-
-async function getOptionalYouTubeApiAuth(
-  repoRoot: string
-): Promise<{ bearer?: string; apiKey?: string }> {
-  loadWorkspaceEnv(repoRoot)
-  const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  const tokenPath = join(tutorialRoot, ".youtube-token.json")
-
-  if (existsSync(tokenPath)) {
-    try {
-      const tokenData = JSON.parse(readFileSync(tokenPath, "utf8")) as {
-        access_token?: string
-        refresh_token?: string
-        expiry_date?: number
-      }
-      if (tokenData.access_token && tokenData.expiry_date && tokenData.expiry_date > Date.now() + 60_000) {
-        return { bearer: tokenData.access_token }
-      }
-      let clientId = process.env.YOUTUBE_CLIENT_ID
-      let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-      const secretsPath = join(tutorialRoot, "client_secrets.json")
-      if ((!clientId || !clientSecret) && existsSync(secretsPath)) {
-        const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
-        const creds = raw.installed || raw.web || raw
-        clientId = creds.client_id
-        clientSecret = creds.client_secret
-      }
-      if (tokenData.refresh_token && clientId && clientSecret) {
-        const res = await fetch("https://oauth2.googleapis.com/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            client_id: clientId,
-            client_secret: clientSecret,
-            refresh_token: tokenData.refresh_token,
-            grant_type: "refresh_token",
-          }).toString(),
-        })
-        if (res.ok) {
-          const fresh = (await res.json()) as { access_token: string; expires_in: number }
-          tokenData.access_token = fresh.access_token
-          tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
-          writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2))
-          return { bearer: fresh.access_token }
-        }
-      }
-    } catch {
-      // Ignore invalid token
-    }
-  }
-
-  if (process.env.YOUTUBE_API_KEY) {
-    return { apiKey: process.env.YOUTUBE_API_KEY }
-  }
-  return {}
 }
 
 function extractYtInitialData(html: string): unknown | null {
@@ -760,7 +702,7 @@ export async function syncYouTubeChannel(
     "@KMVSD"
 
   const { handle, channelUrl, channelIdDirect } = normalizeYouTubeHandle(rawTarget)
-  const auth = await getOptionalYouTubeApiAuth(repoRoot)
+  const auth = await getYouTubeApiAuth(repoRoot)
 
   let syncMode: "youtube-api" | "public-feed" = "public-feed"
   let fetched: {

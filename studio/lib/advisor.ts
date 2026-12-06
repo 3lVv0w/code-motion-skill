@@ -709,11 +709,14 @@ Existing catalog (${projects.length} projects): ${JSON.stringify(catalogDigest)}
     | undefined
 
   if (ai.provider === "gemini") {
-    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY!)}`
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash"
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": process.env.GEMINI_API_KEY!,
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],

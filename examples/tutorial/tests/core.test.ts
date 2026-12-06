@@ -9,6 +9,7 @@ import { stripAspectSuffix } from "../scripts/project-paths"
 import { appendBrandFooter, parseArgs } from "../scripts/social-utils"
 import { parseVariantArgs } from "../scripts/variant-args"
 import { buildMixFilter, resolveBeatVoice, type NarrationSpec } from "../scripts/voiceover"
+import { resolveVoiceoverBeatsEngine, resolveVoiceoverBeatsVoice } from "../scripts/voiceover-beats"
 import { ASPECT_PRESETS, parseAspectRatio } from "../src/config"
 import { drawBrandOverlay, resolveBrandOverlay } from "../src/lib/brandOverlay"
 
@@ -675,6 +676,19 @@ describe("voiceover multi-character cast", () => {
     expect(fc).toContain("[1:a]highpass=f=220,lowpass=f=3200,aecho=")
     expect(fc).toContain("adelay=9000:all=1[a1]")
     expect(fc).toContain("amix=inputs=2:normalize=0,apad,atrim=0:60[out]")
+  })
+
+  test("voiceover-beats defaults to edge (free) and respects spec.engine and --engine overrides", () => {
+    expect(resolveVoiceoverBeatsEngine({})).toBe("edge")
+    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" })).toBe("elevenlabs")
+    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
+    expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
+
+    expect(
+      resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
+    ).toBe("custom-voice-id")
+    expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
+    expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
   })
 })
 

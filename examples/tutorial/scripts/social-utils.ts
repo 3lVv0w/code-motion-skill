@@ -429,6 +429,7 @@ const DEFAULT_BOOLEAN_FLAGS = new Set([
   "captions",
   "export-kit",
   "inbox",
+  "non-interactive",
   "no-srt",
   "no-comment",
   "skip-generate",

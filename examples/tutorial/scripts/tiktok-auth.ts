@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join } from "node:path"
 
@@ -162,6 +162,11 @@ export function readTikTokTokenFile(tutorialRoot: string): TikTokTokenFile | nul
 export function writeTikTokTokenFile(tutorialRoot: string, token: TikTokTokenFile): void {
   const tokenPath = getTikTokTokenPath(tutorialRoot)
   writeFileSync(tokenPath, JSON.stringify(token, null, 2), { mode: 0o600 })
+  try {
+    chmodSync(tokenPath, 0o600)
+  } catch {
+    // Ignore on filesystems that do not support POSIX chmod
+  }
 }
 
 export function deleteTikTokTokenFile(tutorialRoot: string): boolean {

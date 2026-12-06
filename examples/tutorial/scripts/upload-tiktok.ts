@@ -93,6 +93,7 @@ Options:
   --export-kit            Package MP4 + 9:16 cover + .srt + caption.txt into out/<id>-tiktok-kit/
                           (automatic fallback in safe mode when TikTok OAuth token is unset)
   --auth-only             Run TikTok Login Kit for Desktop (PKCE) OAuth flow and save .tiktok-token.json
+  --non-interactive       Fail fast instead of opening a browser OAuth flow when token is missing/expired
   --scopes "<s1,s2>"      Override TikTok OAuth scopes for --auth-only (default: user.info.basic,video.upload)
   --dry-run               Validate credentials, files, and payload without uploading
 
@@ -246,7 +247,10 @@ Examples:
     return
   }
 
-  if (!tiktokToken && hasDesktopCreds) {
+  const nonInteractive =
+    Boolean(flags["non-interactive"]) || (!process.stdin.isTTY && !process.stdout.isTTY)
+
+  if (!tiktokToken && hasDesktopCreds && !nonInteractive) {
     console.log(`\n🔑 No valid TikTok access token found — starting Desktop OAuth PKCE login...`)
     const tokenFile = await runInteractiveTikTokDesktopAuth(root, {
       scopes: typeof flags.scopes === "string" ? parseTikTokScopes(flags.scopes) : undefined,
@@ -256,8 +260,8 @@ Examples:
 
   if (!tiktokToken) {
     throw new Error(
-      `TikTok OAuth token missing!\n` +
-        `Set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in .env and run \`bun run upload:tt --auth-only\`,\n` +
+      `TikTok OAuth token missing or expired!\n` +
+        `Connect TikTok in Code Motion Studio (Channel Hub → TT) or run \`bun run upload:tt --auth-only\`,\n` +
         `or run \`bun run upload:tt ${id} --export-kit\` to bundle MP4 + cover + caption without API keys.`
     )
   }

@@ -1,7 +1,24 @@
 import { existsSync, realpathSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
-import type { PlatformCode, ProjectOverride, ReviewChecklist, WorkflowStatus } from "./types"
+import { extname, relative, resolve, sep } from "node:path"
+import type { PlatformCode, ProjectOverride, ReviewChecklist, StudioDataFile, WorkflowStatus } from "./types"
 import { ALL_PLATFORMS } from "./types"
+
+export const ALLOWED_MEDIA_EXTENSIONS = new Set([
+  ".mp4",
+  ".webm",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".svg",
+  ".html",
+  ".mp3",
+  ".wav",
+  ".srt",
+  ".vtt",
+])
+
+const VALID_AUDIENCES = new Set(["global", "th", "both"])
 
 export const VALID_WORKFLOW_STATUSES: WorkflowStatus[] = [
   "draft",
@@ -42,10 +59,16 @@ function containsBlockedSecretName(resolvedPath: string): boolean {
   )
 }
 
+function isAllowedMediaExtension(filePath: string): boolean {
+  const ext = extname(filePath).toLowerCase()
+  return ext.length > 0 && ALLOWED_MEDIA_EXTENSIONS.has(ext)
+}
+
 /**
  * Validates that a media file requested via `/media/...` resides strictly inside
- * `projects/` or `examples/tutorial/`, has no hidden (dotfile/dotdir) segments,
- * does not reference secrets, and does not escape via symlinks.
+ * `projects/` or `examples/tutorial/`, uses an allowed media/preview extension,
+ * has no hidden (dotfile/dotdir) segments, does not reference secrets, and does
+ * not escape via symlinks.
  */
 export function isAllowedMediaPath(repoRoot: string, fullPath: string): boolean {
   const projectsRoot = resolve(repoRoot, "projects")
@@ -57,7 +80,11 @@ export function isAllowedMediaPath(repoRoot: string, fullPath: string): boolean 
   if (!inProjects && !inTutorial) return false
 
   const relFromBase = inProjects ? relative(projectsRoot, resolved) : relative(tutorialRoot, resolved)
-  if (hasHiddenSegment(relFromBase) || containsBlockedSecretName(resolved)) {
+  if (
+    hasHiddenSegment(relFromBase) ||
+    containsBlockedSecretName(resolved) ||
+    !isAllowedMediaExtension(resolved)
+  ) {
     return false
   }
 
@@ -74,7 +101,11 @@ export function isAllowedMediaPath(repoRoot: string, fullPath: string): boolean 
       const realRel = realInProjects
         ? relative(realProjects, realTarget)
         : relative(realTutorial, realTarget)
-      if (hasHiddenSegment(realRel) || containsBlockedSecretName(realTarget)) {
+      if (
+        hasHiddenSegment(realRel) ||
+        containsBlockedSecretName(realTarget) ||
+        !isAllowedMediaExtension(realTarget)
+      ) {
         return false
       }
     } catch {
@@ -244,4 +275,165 @@ export function sanitizeProjectPatch(
   }
 
   return { ok: true, patch }
+}
+
+/**
+ * Validates that a URL uses an explicit `http:` or `https:` scheme.
+ */
+export function isSafeHttpUrl(raw: string | undefined | null): boolean {
+  if (!raw || typeof raw !== "string") return false
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+function getAllowedHosts(boundHost: string, port: number): Set<string> {
+  const hosts = new Set<string>([
+    `127.0.0.1:${port}`,
+    `localhost:${port}`,
+    `[::1]:${port}`,
+  ])
+  if (boundHost && boundHost !== "0.0.0.0") {
+    const normalized = boundHost.includes(":") && !boundHost.startsWith("[") ? `[${boundHost}]` : boundHost
+    hosts.add(`${normalized.toLowerCase()}:${port}`)
+  }
+  return hosts
+}
+
+function getAllowedOrigins(boundHost: string, port: number): Set<string> {
+  const origins = new Set<string>()
+  for (const host of getAllowedHosts(boundHost, port)) {
+    origins.add(`http://${host}`)
+  }
+  return origins
+}
+
+/**
+ * Validates the HTTP `Host` header against local Studio hostnames to block DNS rebinding.
+ */
+export function isAllowedHostHeader(
+  hostHeader: string | null,
+  boundHost: string,
+  port: number
+): boolean {
+  if (!hostHeader) return true
+  const normalized = hostHeader.trim().toLowerCase()
+  return getAllowedHosts(boundHost, port).has(normalized)
+}
+
+/**
+ * Protects mutating Studio API routes (`POST`, `PATCH`, `PUT`, `DELETE`) against CSRF
+ * and cross-origin simple requests (e.g. `text/plain` `fetch` with `mode: "no-cors"`).
+ */
+export function validateMutatingRequest(
+  req: Request,
+  boundHost: string,
+  port: number
+): { ok: true } | { ok: false; status: number; error: string } {
+  const hostHeader = req.headers.get("host")
+  if (!isAllowedHostHeader(hostHeader, boundHost, port)) {
+    return { ok: false, status: 403, error: "Forbidden host header." }
+  }
+
+  const allowedOrigins = getAllowedOrigins(boundHost, port)
+  const origin = req.headers.get("origin")
+  if (origin !== null) {
+    if (!allowedOrigins.has(origin.trim().toLowerCase())) {
+      return { ok: false, status: 403, error: "Cross-origin mutating requests are not allowed." }
+    }
+  } else {
+    const referer = req.headers.get("referer")
+    if (referer) {
+      try {
+        const refOrigin = new URL(referer).origin.toLowerCase()
+        if (!allowedOrigins.has(refOrigin)) {
+          return { ok: false, status: 403, error: "Cross-origin referer is not allowed." }
+        }
+      } catch {
+        return { ok: false, status: 403, error: "Invalid referer header." }
+      }
+    }
+  }
+
+  const hasStudioHeader = req.headers.get("x-studio-request") === "1"
+  const contentType = (req.headers.get("content-type") || "").toLowerCase()
+  const isJsonContentType = contentType.startsWith("application/json")
+  if (!hasStudioHeader && !isJsonContentType) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Mutating API requests require Content-Type: application/json or X-Studio-Request: 1.",
+    }
+  }
+
+  return { ok: true }
+}
+
+/**
+ * Whitelists and validates fields accepted by `PATCH /api/goals`.
+ */
+export function sanitizeGoalsPatch(
+  raw: unknown
+): { ok: true; patch: Partial<StudioDataFile["channelGoals"]> } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Request body must be a JSON object." }
+  }
+  const src = raw as Record<string, unknown>
+  const patch: Partial<StudioDataFile["channelGoals"]> = {}
+
+  if ("targetFollowers" in src && src.targetFollowers !== undefined) {
+    const n = Number(src.targetFollowers)
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000_000) {
+      return { ok: false, error: "Invalid targetFollowers value." }
+    }
+    patch.targetFollowers = Math.round(n)
+  }
+  if ("weeklyUploadsTarget" in src && src.weeklyUploadsTarget !== undefined) {
+    const n = Number(src.weeklyUploadsTarget)
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      return { ok: false, error: "Invalid weeklyUploadsTarget value." }
+    }
+    patch.weeklyUploadsTarget = Math.round(n)
+  }
+  if ("primaryNiche" in src && src.primaryNiche !== undefined) {
+    if (typeof src.primaryNiche !== "string") {
+      return { ok: false, error: "primaryNiche must be a string." }
+    }
+    patch.primaryNiche = src.primaryNiche.trim().slice(0, 240)
+  }
+  if ("targetAudience" in src && src.targetAudience !== undefined) {
+    if (typeof src.targetAudience !== "string" || !VALID_AUDIENCES.has(src.targetAudience)) {
+      return { ok: false, error: "Invalid targetAudience (expected global, th, or both)." }
+    }
+    patch.targetAudience = src.targetAudience as "global" | "th" | "both"
+  }
+
+  return { ok: true, patch }
+}
+
+/**
+ * Returns a non-colliding project slug for imported channel/YouTube posts so imports
+ * never overwrite existing local/canonical projects or overrides.
+ */
+export function resolveUniqueProjectId(
+  baseId: string,
+  existingIds: Set<string>,
+  fallbackSuffix: string
+): string {
+  const cleanSuffix = fallbackSuffix.toLowerCase().replace(/[^a-z0-9]/g, "").slice(-8) || "imp"
+  if (!existingIds.has(baseId)) return baseId
+
+  const withSuffix = `${baseId.slice(0, 46)}-${cleanSuffix}`.replace(/-+/g, "-").replace(/^-|-$/g, "")
+  if (!existingIds.has(withSuffix)) return withSuffix
+
+  for (let n = 2; n <= 999; n++) {
+    const candidate = `${baseId.slice(0, 48)}-${n}`
+    if (!existingIds.has(candidate)) return candidate
+  }
+  return `${baseId.slice(0, 40)}-${Date.now().toString(36)}`
 }

@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-06
+
+### Security
+
+- **Studio API CSRF, Host & `/media/` isolation (`studio/server.ts`, `studio/lib/server-helpers.ts`, `studio/src/api.ts`)**:
+  - Enforced local `Host` validation on `/api/*` and Origin/Referer + `Content-Type: application/json` or `X-Studio-Request: 1` checks on mutating API routes (`POST`/`PATCH`/`DELETE`).
+  - Restricted `/media/` to an explicit media/preview extension allowlist (`ALLOWED_MEDIA_EXTENSIONS`) and added `X-Content-Type-Options: nosniff` plus sandboxed `Content-Security-Policy` headers (`sandbox allow-scripts` for `.html`, `sandbox` for `.svg`).
+  - Validated `http:`/`https:` URL schemes across performance/post endpoints and `ChannelHubModal.tsx` links, whitelisted `PATCH /api/goals` (`sanitizeGoalsPatch`), and validated `style`/`lang`/`priority`/`episode` inputs on project creation and engine actions.
+- **Credential & OAuth hardening**:
+  - Bound the YouTube CLI loopback listener (`examples/tutorial/scripts/upload-youtube.ts`) to `127.0.0.1` using the parsed `YOUTUBE_REDIRECT_URI`, added error handling and a 180 s timeout, and enforced `0o600` permissions on `.youtube-token.json` and `.tiktok-token.json` (`chmodSync` even on pre-existing files).
+  - Moved Gemini API keys (`studio/lib/advisor.ts`, `examples/tutorial/scripts/generate-project.ts`) and Meta Graph tokens (`studio/lib/social-sync.ts`) from URL query parameters to request headers, and restricted `Authorization` header forwarding on `music.ts` audio downloads to same-origin URLs.
+
+### Fixed
+
+- **Commercial ad LLM generator crash (`examples/tutorial/scripts/generate-project.ts`)**: Extracted `mergeLlmBlueprint`, guarded optional `base.poll` references so `bun run generate --format ad` no longer crashes with live LLM providers, and added all 5 ad diagram kinds (`beforeAfter`, `packshot`, `review`, `price`, `offer`) to `allowedDiagrams`.
+- **Studio persistence races & UI clearing (`studio/lib/store.ts`, `studio/server.ts`, `studio/lib/tokens.ts`, `studio/src/components/ProjectDrawer.tsx`, `studio/lib/cost.ts`)**:
+  - Switched `.studio-data.json` and `usage.json` writes to unique temp files with an in-process mutex (`withStudioDataLock`) and reload-and-merge semantics after async channel/AI syncs so concurrent edits are not clobbered.
+  - Sent `null` instead of `undefined` when clearing `hookText`, `series`, and `aiIterations` in `ProjectDrawer.tsx`, and prevented channel/YouTube import slug collisions (`resolveUniqueProjectId`).
+- **Studio advisor, metrics, and job runner (`studio/lib/advisor.ts`, `studio/lib/metrics.ts`, `studio/lib/youtube.ts`, `studio/lib/jobs.ts`)**:
+  - Fixed invalid default Gemini model (`gemini-3.5-flash-lite` → `gemini-2.5-flash`), deduplicated YouTube OAuth refresh into `getYouTubeApiAuth`, mapped malformed metrics JSON imports (`MetricsImportError`) to HTTP `400`, and buffered UTF-8/lines with error handling in `jobs.ts`.
+- **Voiceover & multi-platform uploaders (`examples/tutorial/scripts/`)**:
+  - Aligned `voiceover-beats.ts` with `voiceover.ts` to default to free Edge TTS with automatic ElevenLabs fallback while respecting `narration.json` `engine` and `elevenlabs` settings.
+  - Added `--non-interactive` support to `upload-tiktok.ts` (used by Studio `tiktok-inbox` jobs), allowed `upload-youtube.ts --auth-only` without a positional project ID, capped X transcoding poll loops, failed on LinkedIn processing timeout, and parsed Facebook error responses safely.
+- **Pipeline, CI & git hygiene**: Updated `auditPipelineEnv` to detect `.tiktok-token.json` and Desktop OAuth client credentials, honored `--retry-failed` in `shouldUploadPlatform`, added `src/videos/*/usage.json` to `examples/tutorial/.gitignore`, and switched `.github/workflows/ci.yml` to `bun install --frozen-lockfile`.
+
 ## [0.7.1] - 2026-12-06
 
 ### Added

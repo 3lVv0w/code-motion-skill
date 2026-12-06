@@ -71,8 +71,8 @@ export function buildCommandArgs(opts: StartJobOptions): { args: string[]; label
       }
     case "tiktok-inbox":
       return {
-        args: ["bun", "run", "upload:tt", id, "--inbox"],
-        label: `bun run upload:tt ${id} --inbox`,
+        args: ["bun", "run", "upload:tt", id, "--inbox", "--non-interactive"],
+        label: `bun run upload:tt ${id} --inbox --non-interactive`,
       }
     case "schedule-dry-run":
       return {
@@ -141,23 +141,44 @@ export function startEngineJob(opts: StartJobOptions): EngineJob {
       env: process.env,
     })
 
+    const pushLine = (line: string) => {
+      if (!line) return
+      job.logs.push(line)
+      if (job.logs.length > MAX_LOG_LINES) {
+        job.logs.shift()
+      }
+    }
+
     const pump = async (stream: ReadableStream<Uint8Array> | null) => {
       if (!stream) return
       const reader = stream.getReader()
       const decoder = new TextDecoder()
+      let carry = ""
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        pushLines(decoder.decode(value, { stream: true }))
+        carry += decoder.decode(value, { stream: true }).replace(/\r/g, "\n")
+        const parts = carry.split("\n")
+        carry = parts.pop() ?? ""
+        for (const line of parts) pushLine(line)
       }
+      carry += decoder.decode().replace(/\r/g, "\n")
+      for (const line of carry.split("\n")) pushLine(line)
     }
 
-    void Promise.all([pump(proc.stdout), pump(proc.stderr), proc.exited]).then(([, , code]) => {
-      job.exitCode = code
-      job.status = code === 0 ? "done" : "failed"
-      job.finishedAt = new Date().toISOString()
-      pushLines(code === 0 ? `[OK] Finished with exit code 0` : `[ERR] Exited with code ${code}`)
-    })
+    void Promise.all([pump(proc.stdout), pump(proc.stderr), proc.exited])
+      .then(([, , code]) => {
+        job.exitCode = code
+        job.status = code === 0 ? "done" : "failed"
+        job.finishedAt = new Date().toISOString()
+        pushLine(code === 0 ? `[OK] Finished with exit code 0` : `[ERR] Exited with code ${code}`)
+      })
+      .catch((err) => {
+        job.status = "failed"
+        job.exitCode = -1
+        job.finishedAt = new Date().toISOString()
+        pushLine(`[ERR] Stream read error: ${err instanceof Error ? err.message : String(err)}`)
+      })
   } catch (err) {
     job.status = "failed"
     job.exitCode = -1

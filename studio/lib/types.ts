@@ -333,7 +333,7 @@ export interface ProjectCostOverride {
   musicProvider?: MusicCostProvider
   musicRuns?: number
   aiProvider?: AiCostProvider
-  aiIterations?: number
+  aiIterations?: number | null
   aiCostOverrideUsd?: number | null
   renderCostOverrideUsd?: number | null
   customItems?: CustomCostItem[]

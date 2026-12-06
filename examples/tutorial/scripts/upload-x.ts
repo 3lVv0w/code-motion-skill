@@ -10,6 +10,7 @@ import { loadSocialConfig, loadSocialEnv, parseArgs, truncateForX } from "./soci
 export const X_MAX_VIDEO_BYTES = 512 * 1024 * 1024 // 512 MB official X video limit
 export const X_CHUNK_BYTES = 4 * 1024 * 1024 // 4 MB chunks
 export const X_MAX_POST_CHARS = 280
+const X_MAX_POLL_ATTEMPTS = 40
 
 export interface XOAuth1Creds {
   apiKey: string
@@ -171,12 +172,16 @@ async function uploadMediaOAuth2(videoPath: string, fileSize: number, accessToke
     data?: { processing_info?: { state?: string; check_after_secs?: number; error?: unknown } }
   }
   let proc = finJson.data?.processing_info
+  let pollAttempts = 0
   while (proc && proc.state !== "succeeded") {
     if (proc.state === "failed") {
       throw new Error(`X video transcoding failed: ${JSON.stringify(proc.error ?? proc)}`)
     }
+    if (++pollAttempts > X_MAX_POLL_ATTEMPTS) {
+      throw new Error(`Timed out waiting for X video transcoding after ${X_MAX_POLL_ATTEMPTS} checks (media_id=${mediaId}, state=${proc.state}).`)
+    }
     const waitSec = Math.max(2, Math.min(30, Number(proc.check_after_secs || 5)))
-    console.log(`[X] Video processing (${proc.state})... checking again in ${waitSec}s`)
+    console.log(`[X] Video processing (${proc.state}, check ${pollAttempts}/${X_MAX_POLL_ATTEMPTS})... checking again in ${waitSec}s`)
     await sleep(waitSec * 1000)
     const statusRes = await fetch(`${endpoint}?command=STATUS&media_id=${encodeURIComponent(mediaId)}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -255,12 +260,16 @@ async function uploadMediaOAuth1(videoPath: string, fileSize: number, creds: XOA
     processing_info?: { state?: string; check_after_secs?: number; error?: unknown }
   }
   let proc = finJson.processing_info
+  let pollAttempts = 0
   while (proc && proc.state !== "succeeded") {
     if (proc.state === "failed") {
       throw new Error(`X video transcoding failed: ${JSON.stringify(proc.error ?? proc)}`)
     }
+    if (++pollAttempts > X_MAX_POLL_ATTEMPTS) {
+      throw new Error(`Timed out waiting for X video transcoding after ${X_MAX_POLL_ATTEMPTS} checks (media_id=${mediaId}, state=${proc.state}).`)
+    }
     const waitSec = Math.max(2, Math.min(30, Number(proc.check_after_secs || 5)))
-    console.log(`[X] Video processing (${proc.state})... checking again in ${waitSec}s`)
+    console.log(`[X] Video processing (${proc.state}, check ${pollAttempts}/${X_MAX_POLL_ATTEMPTS})... checking again in ${waitSec}s`)
     await sleep(waitSec * 1000)
     const statusUrl = `${endpoint}?command=STATUS&media_id=${encodeURIComponent(mediaId)}`
     const statusRes = await fetch(statusUrl, {

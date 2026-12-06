@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
@@ -9,6 +9,7 @@ import {
   escapeHtml,
   generateTikTokCodeChallenge,
   generateTikTokCodeVerifier,
+  getTikTokTokenPath,
   getValidTikTokAccessToken,
   loadTikTokClientConfig,
   parseTikTokScopes,
@@ -100,6 +101,22 @@ describe("TikTok Login Kit for Desktop (PKCE)", () => {
 
     expect(deleteTikTokTokenFile(dir)).toBe(true)
     expect(readTikTokTokenFile(dir)).toBeNull()
+  })
+
+  test("writeTikTokTokenFile tightens permissions to 0600 even on pre-existing 0644 files", () => {
+    if (process.platform === "win32") return
+    const dir = makeTempDir()
+    const tokenPath = getTikTokTokenPath(dir)
+    writeFileSync(tokenPath, "{}")
+    chmodSync(tokenPath, 0o644)
+
+    writeTikTokTokenFile(dir, {
+      access_token: "act.tight_perms",
+      expiry_date: Date.now() + 3_600_000,
+    })
+
+    const mode = statSync(tokenPath).mode & 0o777
+    expect(mode).toBe(0o600)
   })
 
   test("loadTikTokClientConfig isolates CLI and Studio redirect URIs", () => {

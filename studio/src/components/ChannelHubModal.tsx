@@ -43,6 +43,11 @@ interface Props {
   onRefreshState?: () => Promise<void>
 }
 
+function safeHref(url: string | undefined): string {
+  if (!url) return "#"
+  return /^https?:\/\//i.test(url.trim()) ? url.trim() : "#"
+}
+
 export function ChannelHubModal({
   channels,
   initialPlatform,
@@ -376,7 +381,7 @@ export function ChannelHubModal({
 
             <a
               className="btn btn-ghost"
-              href={current.profileUrl}
+              href={safeHref(current.profileUrl)}
               target="_blank"
               rel="noreferrer"
             >
@@ -653,7 +658,7 @@ export function ChannelHubModal({
                     borderRadius: 2,
                   }}
                 >
-                  <a href={post.url} target="_blank" rel="noreferrer" style={{ display: "block" }}>
+                  <a href={safeHref(post.url)} target="_blank" rel="noreferrer" style={{ display: "block" }}>
                     {post.thumbnailUrl ? (
                       <img
                         src={post.thumbnailUrl}
@@ -714,7 +719,7 @@ export function ChannelHubModal({
                     </div>
 
                     <a
-                      href={post.url}
+                      href={safeHref(post.url)}
                       target="_blank"
                       rel="noreferrer"
                       style={{

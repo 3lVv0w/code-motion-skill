@@ -33,6 +33,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      "X-Studio-Request": "1",
       ...(init?.headers ?? {}),
     },
   })

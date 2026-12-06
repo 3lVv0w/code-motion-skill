@@ -1,5 +1,5 @@
 import { createServer } from "node:http"
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -11,8 +11,9 @@ loadSocialEnv(root)
 
 const { flags, positional } = parseArgs(process.argv.slice(2))
 const id = positional[0]
+const isAuthOnly = Boolean(flags["auth-only"])
 
-if (!id) {
+if ((!id && !isAuthOnly) || flags.help || flags.h) {
   console.log(`
 Usage: bun run upload:yt <projectId> [options]
 
@@ -33,14 +34,23 @@ Options:
   --auth-only          Run OAuth authorization flow and save token only
 
 Examples:
+  bun run upload:yt --auth-only
   bun run upload:yt time-zones --dry-run
   bun run upload:yt time-zones --schedule "2026-10-26T15:30:00Z"
 `)
   process.exit(0)
 }
 
-const { config, projectDir } = loadSocialConfig(root, id)
 const tokenPath = join(root, ".youtube-token.json")
+
+function writeYouTubeTokenFile(tokens: Record<string, unknown>) {
+  writeFileSync(tokenPath, JSON.stringify(tokens, null, 2), { mode: 0o600 })
+  try {
+    chmodSync(tokenPath, 0o600)
+  } catch {
+    // Ignore on filesystems without POSIX chmod
+  }
+}
 
 // Load OAuth Client Credentials
 let clientId = process.env.YOUTUBE_CLIENT_ID
@@ -99,7 +109,7 @@ async function getValidAccessToken(): Promise<string> {
           const fresh = await refreshRes.json()
           tokenData.access_token = fresh.access_token
           tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
-          writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2))
+          writeYouTubeTokenFile(tokenData)
           console.log(`[YouTube] Token refreshed successfully.`)
           return tokenData.access_token
         } else {
@@ -134,86 +144,134 @@ async function getValidAccessToken(): Promise<string> {
       state,
     }).toString()
 
+  let parsedRedirect: URL
+  try {
+    parsedRedirect = new URL(redirectUri)
+  } catch {
+    throw new Error(`Invalid YOUTUBE_REDIRECT_URI: "${redirectUri}"`)
+  }
+  if (parsedRedirect.protocol !== "http:") {
+    throw new Error(`YouTube CLI loopback listener requires an http:// redirect URI (got "${redirectUri}").`)
+  }
+  const listenHost = parsedRedirect.hostname === "localhost" ? "127.0.0.1" : parsedRedirect.hostname
+  const listenPort = Number(parsedRedirect.port) || 8085
+  const callbackPath = parsedRedirect.pathname.replace(/\/+$/, "") || "/oauth2callback"
+
   return new Promise<string>((resolve, reject) => {
+    const timeoutMs = 180_000
+    let settled = false
+
+    function finish(err: Error | null, accessToken?: string) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      server.close()
+      if (err) reject(err)
+      else resolve(accessToken!)
+    }
+
     const server = createServer(async (req, res) => {
       try {
-        const reqUrl = new URL(req.url || "/", `http://${req.headers.host}`)
-        if (reqUrl.pathname === "/oauth2callback") {
-          const code = reqUrl.searchParams.get("code")
-          const returnedState = reqUrl.searchParams.get("state")
-          if (!code || returnedState !== state) {
-            res.writeHead(400, { "Content-Type": "text/plain" })
-            res.end("Missing auth code or invalid OAuth state.")
-            return
-          }
-
-          console.log(`[YouTube] Exchanging authorization code for tokens...`)
-          const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              code,
-              client_id: clientId!,
-              client_secret: clientSecret!,
-              redirect_uri: redirectUri,
-              grant_type: "authorization_code",
-            }).toString(),
-          })
-
-          if (!tokenRes.ok) {
-            const err = await tokenRes.text()
-            res.writeHead(500, { "Content-Type": "text/plain" })
-            res.end(`Failed to exchange token: ${err}`)
-            server.close()
-            reject(new Error(err))
-            return
-          }
-
-          const tokens = await tokenRes.json()
-          tokens.expiry_date = Date.now() + tokens.expires_in * 1000
-          writeFileSync(tokenPath, JSON.stringify(tokens, null, 2))
-
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-          res.end(`
-            <html>
-              <body style="font-family: system-ui, sans-serif; text-align: center; padding: 60px; background: #0f0f0f; color: #fff;">
-                <h1 style="color: #4ade80;">🎉 Authorization Successful!</h1>
-                <p style="font-size: 18px; color: #aaa;">Your YouTube Studio credentials have been saved.</p>
-                <p>You can close this tab and return to your terminal.</p>
-              </body>
-            </html>
-          `)
-          server.close()
-          console.log(`[YouTube] ✅ Authorization complete. Tokens saved to .youtube-token.json\n`)
-          resolve(tokens.access_token)
+        const reqUrl = new URL(req.url || "/", `http://${listenHost}:${listenPort}`)
+        const reqPath = reqUrl.pathname.replace(/\/+$/, "") || "/"
+        if (reqPath !== callbackPath) {
+          res.writeHead(404, { "Content-Type": "text/plain" })
+          res.end("Not Found")
+          return
         }
+
+        const oauthError = reqUrl.searchParams.get("error")
+        if (oauthError) {
+          res.writeHead(400, { "Content-Type": "text/plain" })
+          res.end(`YouTube authorization cancelled: ${oauthError}`)
+          finish(new Error(`YouTube OAuth error: ${oauthError}`))
+          return
+        }
+
+        const code = reqUrl.searchParams.get("code")
+        const returnedState = reqUrl.searchParams.get("state")
+        if (!code || returnedState !== state) {
+          res.writeHead(400, { "Content-Type": "text/plain" })
+          res.end("Missing auth code or invalid OAuth state.")
+          return
+        }
+
+        console.log(`[YouTube] Exchanging authorization code for tokens...`)
+        const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            code,
+            client_id: clientId!,
+            client_secret: clientSecret!,
+            redirect_uri: redirectUri,
+            grant_type: "authorization_code",
+          }).toString(),
+        })
+
+        if (!tokenRes.ok) {
+          const err = await tokenRes.text()
+          res.writeHead(500, { "Content-Type": "text/plain" })
+          res.end(`Failed to exchange token: ${err}`)
+          finish(new Error(err))
+          return
+        }
+
+        const tokens = (await tokenRes.json()) as Record<string, unknown> & {
+          access_token: string
+          expires_in: number
+        }
+        tokens.expiry_date = Date.now() + tokens.expires_in * 1000
+        writeYouTubeTokenFile(tokens)
+
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+        res.end(`
+          <html>
+            <body style="font-family: system-ui, sans-serif; text-align: center; padding: 60px; background: #0f0f0f; color: #fff;">
+              <h1 style="color: #4ade80;">🎉 Authorization Successful!</h1>
+              <p style="font-size: 18px; color: #aaa;">Your YouTube Studio credentials have been saved.</p>
+              <p>You can close this tab and return to your terminal.</p>
+            </body>
+          </html>
+        `)
+        console.log(`[YouTube] ✅ Authorization complete. Tokens saved to .youtube-token.json\n`)
+        finish(null, tokens.access_token)
       } catch (e) {
-        server.close()
-        reject(e)
+        finish(e instanceof Error ? e : new Error(String(e)))
       }
     })
 
-    server.listen(8085, () => {
+    const timer = setTimeout(() => {
+      finish(new Error(`YouTube OAuth timed out after ${Math.round(timeoutMs / 1000)}s.`))
+    }, timeoutMs)
+
+    server.on("error", (err) => {
+      finish(new Error(`Failed to start local YouTube callback server on ${listenHost}:${listenPort}: ${err.message}`))
+    })
+
+    server.listen(listenPort, listenHost, () => {
       console.log(`\n👉 Authorize here:\n${authUrl}\n`)
       console.log(`Attempting to open your default browser automatically...`)
       if (process.platform === "darwin") {
-        execFile("open", [authUrl])
+        execFile("open", [authUrl], () => {})
       } else if (process.platform === "win32") {
-        execFile("cmd", ["/c", "start", "", authUrl])
+        execFile("cmd", ["/c", "start", "", authUrl], () => {})
       } else {
-        execFile("xdg-open", [authUrl])
+        execFile("xdg-open", [authUrl], () => {})
       }
     })
   })
 }
 
 async function run() {
-  if (flags["auth-only"]) {
+  if (isAuthOnly) {
     console.log(`[YouTube] Running authorization-only flow...`)
     await getValidAccessToken()
     console.log(`[YouTube] Authorization verified and token ready.`)
     process.exit(0)
   }
+
+  const { config, projectDir } = loadSocialConfig(root, id!)
 
   // 1. Resolve Video File Path
   const isSquare = Boolean(flags.square)

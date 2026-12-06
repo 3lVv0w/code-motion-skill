@@ -22,6 +22,7 @@ export type Beat = { start: number; text: string; chapter?: string }
 export type Hook = { id: string; text: string }
 export type Social = { title?: string; description?: string; tags?: string[] }
 export type NarrationSpec = {
+  engine?: "edge" | "elevenlabs" | "say"
   voice?: string
   locale?: string
   rate?: string
@@ -30,6 +31,7 @@ export type NarrationSpec = {
   beats: Beat[]
   hooks?: Hook[]
   social?: Social
+  elevenlabs?: { voice?: string; model?: string }
 }
 export type VariantKey = { hook?: string; lang?: string }
 

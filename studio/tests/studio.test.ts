@@ -6,9 +6,14 @@ import { buildGrowthReport } from "../lib/advisor"
 import { buildCommandArgs, startEngineJob } from "../lib/jobs"
 import {
   isAllowedFontPath,
+  isAllowedHostHeader,
   isAllowedMediaPath,
+  isSafeHttpUrl,
   parseByteRange,
+  resolveUniqueProjectId,
+  sanitizeGoalsPatch,
   sanitizeProjectPatch,
+  validateMutatingRequest,
 } from "../lib/server-helpers"
 import {
   backfillProjectCostArtifacts,
@@ -25,7 +30,7 @@ import {
   extractOpenAiUsage,
   importLocalAgentSessions,
 } from "../lib/tokens"
-import { extractYouTubeVideoId, parseMetricsImport } from "../lib/metrics"
+import { extractYouTubeVideoId, MetricsImportError, parseMetricsImport } from "../lib/metrics"
 import { scanAllProjects, slugifyProjectId } from "../lib/scanner"
 import {
   extractExternalPostId,
@@ -44,10 +49,13 @@ import {
 import {
   DEFAULT_STUDIO_DATA,
   deleteDraftProject,
+  loadStudioData,
+  saveStudioData,
   updateCostRates,
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
+  withStudioDataLock,
 } from "../lib/store"
 
 const REPO_ROOT = resolve(import.meta.dir, "../..")
@@ -603,6 +611,9 @@ describe("code-motion Studio scanner & analytics", () => {
       mkdirSync(fontsDir, { recursive: true })
 
       const okMp4 = join(projectsDir, "demo.mp4")
+      const okHtml = join(projectsDir, "storyboard.html")
+      const blockedTs = join(repo, "examples", "tutorial", "scripts", "render.ts")
+      const blockedJson = join(projectsDir, "social.json")
       const hiddenStudioData = join(repo, "projects", ".studio-data.json")
       const secretEnv = join(repo, "examples", "tutorial", ".env")
       const tokenFile = join(repo, "examples", "tutorial", "tiktok-token.json")
@@ -611,7 +622,11 @@ describe("code-motion Studio scanner & analytics", () => {
       const okFont = join(fontsDir, "test.woff2")
       const escapedFont = join(fontsDir, "escape.woff2")
 
+      mkdirSync(join(repo, "examples", "tutorial", "scripts"), { recursive: true })
       writeFileSync(okMp4, "mp4")
+      writeFileSync(okHtml, "<html></html>")
+      writeFileSync(blockedTs, "console.log('src')")
+      writeFileSync(blockedJson, "{}")
       writeFileSync(hiddenStudioData, "{}")
       writeFileSync(secretEnv, "SECRET=1")
       writeFileSync(tokenFile, "{}")
@@ -621,6 +636,9 @@ describe("code-motion Studio scanner & analytics", () => {
       symlinkSync(outsideSecret, escapedFont)
 
       expect(isAllowedMediaPath(repo, okMp4)).toBe(true)
+      expect(isAllowedMediaPath(repo, okHtml)).toBe(true)
+      expect(isAllowedMediaPath(repo, blockedTs)).toBe(false)
+      expect(isAllowedMediaPath(repo, blockedJson)).toBe(false)
       expect(isAllowedMediaPath(repo, hiddenStudioData)).toBe(false)
       expect(isAllowedMediaPath(repo, secretEnv)).toBe(false)
       expect(isAllowedMediaPath(repo, tokenFile)).toBe(false)
@@ -674,7 +692,7 @@ describe("code-motion Studio scanner & analytics", () => {
     ).toEqual(["bun", "run", "render", "demo-vid-vertical"])
     expect(
       buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "tiktok-inbox" }).args
-    ).toEqual(["bun", "run", "upload:tt", "demo-vid", "--inbox"])
+    ).toEqual(["bun", "run", "upload:tt", "demo-vid", "--inbox", "--non-interactive"])
     expect(
       buildCommandArgs({
         repoRoot: REPO_ROOT,
@@ -723,6 +741,125 @@ describe("code-motion Studio scanner & analytics", () => {
       ).rejects.toThrow(/TikTok user info error \(401\)/)
     } finally {
       globalThis.fetch = origFetch
+    }
+  })
+
+  test("CSRF, Host, URL, goals, and unique project ID helpers enforce Studio API boundaries", () => {
+    expect(isAllowedHostHeader("127.0.0.1:4310", "127.0.0.1", 4310)).toBe(true)
+    expect(isAllowedHostHeader("localhost:4310", "127.0.0.1", 4310)).toBe(true)
+    expect(isAllowedHostHeader("evil.example:4310", "127.0.0.1", 4310)).toBe(false)
+
+    // Cross-origin simple POST (text/plain) must be rejected
+    const csrfReq = new Request("http://127.0.0.1:4310/api/projects/demo/actions", {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:4310",
+        Origin: "https://evil.example",
+        "Content-Type": "text/plain",
+      },
+      body: JSON.stringify({ action: "tiktok-inbox" }),
+    })
+    expect(validateMutatingRequest(csrfReq, "127.0.0.1", 4310).ok).toBe(false)
+
+    // Same-origin text/plain without X-Studio-Request or application/json is rejected
+    const noHeaderReq = new Request("http://127.0.0.1:4310/api/projects/demo/actions", {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:4310",
+        Origin: "http://127.0.0.1:4310",
+        "Content-Type": "text/plain",
+      },
+      body: "{}",
+    })
+    expect(validateMutatingRequest(noHeaderReq, "127.0.0.1", 4310).ok).toBe(false)
+
+    // Valid Studio UI request passes
+    const validReq = new Request("http://127.0.0.1:4310/api/projects/demo/actions", {
+      method: "POST",
+      headers: {
+        Host: "127.0.0.1:4310",
+        Origin: "http://127.0.0.1:4310",
+        "Content-Type": "application/json",
+        "X-Studio-Request": "1",
+      },
+      body: "{}",
+    })
+    expect(validateMutatingRequest(validReq, "127.0.0.1", 4310)).toEqual({ ok: true })
+
+    // URL scheme validation
+    expect(isSafeHttpUrl("https://www.tiktok.com/@kmvsd.motion/video/123")).toBe(true)
+    expect(isSafeHttpUrl("http://localhost:4310/test")).toBe(true)
+    expect(isSafeHttpUrl("javascript:alert(1)")).toBe(false)
+    expect(isSafeHttpUrl("data:text/html,<script>alert(1)</script>")).toBe(false)
+
+    // Goals sanitization
+    const goodGoals = sanitizeGoalsPatch({
+      targetFollowers: 25000,
+      weeklyUploadsTarget: 5,
+      primaryNiche: "Explainers",
+      targetAudience: "th",
+      injected: "ignored",
+    })
+    expect(goodGoals.ok).toBe(true)
+    if (goodGoals.ok) {
+      expect(goodGoals.patch).toEqual({
+        targetFollowers: 25000,
+        weeklyUploadsTarget: 5,
+        primaryNiche: "Explainers",
+        targetAudience: "th",
+      })
+    }
+    expect(sanitizeGoalsPatch({ targetFollowers: -5 }).ok).toBe(false)
+    expect(sanitizeGoalsPatch({ targetAudience: "mars" }).ok).toBe(false)
+
+    // Unique project ID avoids clobbering existing projects on import
+    const existing = new Set(["tutorial", "tutorial-abc123"])
+    expect(resolveUniqueProjectId("new-vid", existing, "xyz999")).toBe("new-vid")
+    expect(resolveUniqueProjectId("tutorial", existing, "xyz999")).toBe("tutorial-xyz999")
+    expect(resolveUniqueProjectId("tutorial", existing, "abc123")).toBe("tutorial-2")
+
+    // Clearing hookText, series, and aiIterations via null works
+    const cleared = sanitizeProjectPatch({ hookText: null, series: null })
+    expect(cleared.ok).toBe(true)
+    if (cleared.ok) {
+      expect("hookText" in cleared.patch).toBe(true)
+      expect(cleared.patch.hookText).toBeUndefined()
+      expect("series" in cleared.patch).toBe(true)
+      expect(cleared.patch.series).toBeUndefined()
+    }
+    const costStore = structuredClone(DEFAULT_STUDIO_DATA)
+    upsertProjectCost(costStore, "demo", { aiIterations: 4 })
+    expect(costStore.overrides.demo?.cost?.aiIterations).toBe(4)
+    upsertProjectCost(costStore, "demo", { aiIterations: null })
+    expect(costStore.overrides.demo?.cost?.aiIterations).toBeUndefined()
+
+    // Malformed JSON throws MetricsImportError instead of raw SyntaxError
+    expect(() => parseMetricsImport("{bad json")).toThrow(MetricsImportError)
+  })
+
+  test("withStudioDataLock and saveStudioData serialize concurrent writes without temp-file races", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cm-store-lock-"))
+    try {
+      const dataPath = join(tmp, ".studio-data.json")
+      saveStudioData(dataPath, structuredClone(DEFAULT_STUDIO_DATA))
+
+      await Promise.all(
+        Array.from({ length: 8 }, (_, idx) =>
+          withStudioDataLock(dataPath, async () => {
+            const d = loadStudioData(dataPath)
+            await new Promise((r) => setTimeout(r, 2))
+            upsertProjectOverride(d, `proj-${idx}`, { title: `Project ${idx}`, isDraftOnly: true })
+            saveStudioData(dataPath, d)
+          })
+        )
+      )
+
+      const finalData = loadStudioData(dataPath)
+      for (let i = 0; i < 8; i++) {
+        expect(finalData.overrides[`proj-${i}`]?.title).toBe(`Project ${i}`)
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

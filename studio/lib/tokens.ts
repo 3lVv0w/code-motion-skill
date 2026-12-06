@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import type {
   CostRates,
   ProjectRecord,
@@ -200,7 +201,9 @@ export function writeProjectTokenUsage(
     updatedAt: new Date().toISOString(),
     events: sorted,
   }
-  writeFileSync(filePath, JSON.stringify(payload, null, 2) + "\n", "utf8")
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
+  writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + "\n", "utf8")
+  renameSync(tmpPath, filePath)
   return payload
 }
 
@@ -401,7 +404,7 @@ export function importLocalAgentSessions(
       }
 
       let activeProjects: string[] = []
-      const sessionId = filePath.split("/").pop()?.replace(/\.jsonl$/, "") || "session"
+      const sessionId = basename(filePath).replace(/\.jsonl$/, "") || "session"
 
       for (let i = 0; i < lines.length; i++) {
         let row: Record<string, unknown>
@@ -466,7 +469,7 @@ export function importLocalAgentSessions(
       scannedFiles += 1
 
       const lines = text.split("\n").filter(Boolean)
-      const sessionId = filePath.split("/").pop()?.replace(/\.jsonl$/, "") || "codex"
+      const sessionId = basename(filePath).replace(/\.jsonl$/, "") || "codex"
       let activeProjects: string[] = []
 
       for (let i = 0; i < lines.length; i++) {

@@ -18,9 +18,14 @@ import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
 import {
   isAllowedFontPath,
+  isAllowedHostHeader,
   isAllowedMediaPath,
+  isSafeHttpUrl,
   parseByteRange,
+  resolveUniqueProjectId,
+  sanitizeGoalsPatch,
   sanitizeProjectPatch,
+  validateMutatingRequest,
   VALID_WORKFLOW_STATUSES,
 } from "./lib/server-helpers"
 import {
@@ -29,7 +34,12 @@ import {
   removeProjectTokenEvent,
   sanitizeTokenEvent,
 } from "./lib/tokens"
-import { fetchYouTubeVideoStats, loadWorkspaceEnv, parseMetricsImport } from "./lib/metrics"
+import {
+  fetchYouTubeVideoStats,
+  loadWorkspaceEnv,
+  MetricsImportError,
+  parseMetricsImport,
+} from "./lib/metrics"
 import { isSafeProjectId, scanAllProjects, slugifyProjectId, STYLE_LIST } from "./lib/scanner"
 import {
   deleteDraftProject,
@@ -41,6 +51,7 @@ import {
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
+  withStudioDataLock,
 } from "./lib/store"
 import {
   addManualOrOembedChannelPost,
@@ -151,6 +162,15 @@ function serveMediaFile(req: Request, relPath: string): Response {
   if (!st.isFile()) return new Response("Not found", { status: 404 })
 
   const contentType = getContentType(fullPath)
+  const ext = extname(fullPath).toLowerCase()
+  const securityHeaders: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+  }
+  if (ext === ".html") {
+    securityHeaders["Content-Security-Policy"] = "sandbox allow-scripts"
+  } else if (ext === ".svg") {
+    securityHeaders["Content-Security-Policy"] = "sandbox"
+  }
   const size = st.size
   const rangeHeader = req.headers.get("range")
   const file = Bun.file(fullPath)
@@ -172,6 +192,7 @@ function serveMediaFile(req: Request, relPath: string): Response {
           "Content-Range": `bytes ${start}-${end}/${size}`,
           "Accept-Ranges": "bytes",
           "Content-Length": String(end - start + 1),
+          ...securityHeaders,
         },
       })
     }
@@ -184,6 +205,7 @@ function serveMediaFile(req: Request, relPath: string): Response {
       "Accept-Ranges": "bytes",
       "Content-Length": String(size),
       "Cache-Control": contentType.startsWith("image/") ? "public, max-age=15" : "no-store",
+      ...securityHeaders,
     },
   })
 }
@@ -211,6 +233,36 @@ function buildStatePayload() {
       subscriberHistory: [],
     },
     aiAdviceHistory: studioData.aiAdviceHistory.slice(0, 8),
+  }
+}
+
+const VALID_STYLE_IDS = new Set(STYLE_LIST.map((s) => s.id))
+const VALID_LANGS = new Set(["en", "th", "bilingual"])
+const VALID_PRIORITIES = new Set(["high", "medium", "low"])
+
+function mergeChannelSyncResult(
+  target: ReturnType<typeof loadStudioData>,
+  scratch: ReturnType<typeof loadStudioData>,
+  platform: SocialChannelPlatform,
+  updatedProjects: string[]
+) {
+  if (!target.channelSyncs) target.channelSyncs = {}
+  if (scratch.channelSyncs?.[platform]) {
+    target.channelSyncs[platform] = scratch.channelSyncs[platform]
+  }
+  if (platform === "yt" && scratch.youtubeSync) {
+    target.youtubeSync = scratch.youtubeSync
+  }
+  for (const projId of updatedProjects) {
+    const syncedPerf = scratch.overrides[projId]?.performance?.[platform]
+    if (syncedPerf) {
+      const { platform: _p, ...metrics } = syncedPerf
+      upsertPlatformPerformance(target, projId, platform, metrics)
+    }
+    const existingStatus = target.overrides[projId]?.status
+    if (!existingStatus || existingStatus === "ready-to-review") {
+      upsertProjectOverride(target, projId, { status: "published" })
+    }
   }
 }
 
@@ -328,7 +380,19 @@ const server = Bun.serve({
         return serveMediaFile(req, pathname.slice("/media/".length))
       }
 
-      // API Routes
+      // API Routes — enforce local Host header and CSRF checks on mutating requests
+      if (pathname.startsWith("/api/")) {
+        if (!isAllowedHostHeader(req.headers.get("host"), HOST, PORT)) {
+          return jsonResponse({ error: "Forbidden host header." }, 403)
+        }
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          const check = validateMutatingRequest(req, HOST, PORT)
+          if (!check.ok) {
+            return jsonResponse({ error: check.error }, check.status)
+          }
+        }
+      }
+
       if (pathname === "/api/state" && req.method === "GET") {
         return jsonResponse(buildStatePayload())
       }
@@ -338,40 +402,43 @@ const server = Bun.serve({
       }
 
       if (pathname === "/api/goals" && req.method === "PATCH") {
-        const body = (await req.json()) as Partial<{
-          targetFollowers: number
-          weeklyUploadsTarget: number
-          primaryNiche: string
-          targetAudience: "global" | "th" | "both"
-        }>
-        const studioData = loadStudioData(DATA_PATH)
-        studioData.channelGoals = {
-          ...studioData.channelGoals,
-          ...body,
+        const body = await req.json()
+        const validated = sanitizeGoalsPatch(body)
+        if (!validated.ok) {
+          return jsonResponse({ error: validated.error }, 400)
         }
-        saveStudioData(DATA_PATH, studioData)
-        return jsonResponse({ goals: studioData.channelGoals })
+        const goals = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          studioData.channelGoals = {
+            ...studioData.channelGoals,
+            ...validated.patch,
+          }
+          saveStudioData(DATA_PATH, studioData)
+          return studioData.channelGoals
+        })
+        return jsonResponse({ goals })
       }
 
       if (pathname === "/api/cost-rates" && req.method === "PATCH") {
         const body = (await req.json()) as Partial<CostRates> & { reset?: boolean }
         const { reset, ...patch } = body
-        const studioData = loadStudioData(DATA_PATH)
-        const nextRates = updateCostRates(studioData, patch, Boolean(reset))
-        saveStudioData(DATA_PATH, studioData)
+        const nextRates = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const updated = updateCostRates(studioData, patch, Boolean(reset))
+          saveStudioData(DATA_PATH, studioData)
+          return updated
+        })
         return jsonResponse({ costRates: nextRates, state: buildStatePayload() })
       }
 
       if (pathname === "/api/costs/backfill" && req.method === "POST") {
-        const studioData = loadStudioData(DATA_PATH)
-        const projects = scanAllProjects(REPO_ROOT, studioData)
-        const { written, skipped } = backfillProjectCostArtifacts(
-          REPO_ROOT,
-          projects,
-          studioData.costRates
-        )
-        saveStudioData(DATA_PATH, studioData)
-        const summary = buildCostSummary(projects)
+        const { written, skipped, summary } = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const res = backfillProjectCostArtifacts(REPO_ROOT, projects, studioData.costRates)
+          saveStudioData(DATA_PATH, studioData)
+          return { ...res, summary: buildCostSummary(projects) }
+        })
         return jsonResponse({
           written,
           skipped,
@@ -385,18 +452,21 @@ const server = Bun.serve({
           sources?: Array<"claude-code" | "codex">
           dryRun?: boolean
         }
-        const studioData = loadStudioData(DATA_PATH)
-        const projects = scanAllProjects(REPO_ROOT, studioData)
-        const result = importLocalAgentSessions(REPO_ROOT, projects, {
-          sources: Array.isArray(body.sources) && body.sources.length > 0 ? body.sources : undefined,
-          dryRun: Boolean(body.dryRun),
+        const result = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const res = importLocalAgentSessions(REPO_ROOT, projects, {
+            sources: Array.isArray(body.sources) && body.sources.length > 0 ? body.sources : undefined,
+            dryRun: Boolean(body.dryRun),
+          })
+          if (!body.dryRun && res.affectedProjects.length > 0) {
+            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) =>
+              res.affectedProjects.includes(p.id)
+            )
+            backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+          }
+          return res
         })
-        if (!body.dryRun && result.affectedProjects.length > 0) {
-          const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) =>
-            result.affectedProjects.includes(p.id)
-          )
-          backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
-        }
         return jsonResponse({ ...result, state: buildStatePayload() })
       }
 
@@ -425,8 +495,27 @@ const server = Bun.serve({
         if (!isSafeProjectId(id)) {
           return jsonResponse({ error: `Invalid project id "${id}". Use lowercase letters, numbers, and hyphens.` }, 400)
         }
+        const style = typeof body.style === "string" && body.style.trim() ? body.style.trim() : "tech-glow"
+        if (!VALID_STYLE_IDS.has(style)) {
+          return jsonResponse({ error: `Unsupported style "${style}".` }, 400)
+        }
+        const lang = body.lang ?? "en"
+        if (!VALID_LANGS.has(lang)) {
+          return jsonResponse({ error: "Invalid language (expected en, th, or bilingual)." }, 400)
+        }
+        const priority = body.priority ?? "medium"
+        if (!VALID_PRIORITIES.has(priority)) {
+          return jsonResponse({ error: "Invalid priority (expected high, medium, or low)." }, 400)
+        }
+        let episode: number | undefined
+        if (body.episode !== undefined && body.episode !== null && String(body.episode) !== "") {
+          const ep = Number(body.episode)
+          if (!Number.isFinite(ep) || ep < 0) {
+            return jsonResponse({ error: "Invalid episode number." }, 400)
+          }
+          episode = Math.round(ep)
+        }
 
-        const studioData = loadStudioData(DATA_PATH)
         const status: WorkflowStatus =
           body.status && VALID_STATUSES.includes(body.status)
             ? body.status
@@ -434,25 +523,30 @@ const server = Bun.serve({
               ? "in-progress"
               : "draft"
 
-        upsertProjectOverride(studioData, id, {
-          title,
-          topic: body.topic?.trim() || title,
-          status,
-          style: body.style || "tech-glow",
-          lang: body.lang || "en",
-          series: body.series?.trim() || undefined,
-          episode: body.episode ? Number(body.episode) : undefined,
-          hookText: body.hookText?.trim() || undefined,
-          notes: body.notes?.trim() || "",
-          priority: body.priority || "medium",
-          targetPlatforms:
-            Array.isArray(body.targetPlatforms) && body.targetPlatforms.length > 0
-              ? body.targetPlatforms.filter((p) => ALL_PLATFORMS.includes(p))
-              : ["yt", "tt", "ig"],
-          tags: Array.isArray(body.tags) ? body.tags : [],
-          isDraftOnly: !body.scaffold,
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          upsertProjectOverride(studioData, id, {
+            title,
+            topic: body.topic?.trim() || title,
+            status,
+            style,
+            lang,
+            series: body.series?.trim() || undefined,
+            episode,
+            hookText: body.hookText?.trim() || undefined,
+            notes: body.notes?.trim() || "",
+            priority,
+            targetPlatforms:
+              Array.isArray(body.targetPlatforms) && body.targetPlatforms.length > 0
+                ? body.targetPlatforms.filter((p) => ALL_PLATFORMS.includes(p))
+                : ["yt", "tt", "ig"],
+            tags: Array.isArray(body.tags)
+              ? body.tags.filter((t): t is string => typeof t === "string").map((t) => t.trim()).filter(Boolean)
+              : [],
+            isDraftOnly: !body.scaffold,
+          })
+          saveStudioData(DATA_PATH, studioData)
         })
-        saveStudioData(DATA_PATH, studioData)
 
         let job = null
         if (body.scaffold) {
@@ -461,10 +555,10 @@ const server = Bun.serve({
             projectId: id,
             action: "generate",
             topic: body.topic?.trim() || title,
-            style: body.style || "tech-glow",
-            lang: body.lang === "th" ? "th" : "en",
+            style,
+            lang: lang === "th" ? "th" : "en",
             series: body.series?.trim() || undefined,
-            episode: body.episode ? Number(body.episode) : undefined,
+            episode,
           })
         }
 
@@ -474,7 +568,12 @@ const server = Bun.serve({
       // Project-specific routes: /api/projects/:id[/sub]
       const projMatch = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(.+))?$/)
       if (projMatch) {
-        const projectId = decodeURIComponent(projMatch[1])
+        let projectId: string
+        try {
+          projectId = decodeURIComponent(projMatch[1])
+        } catch {
+          return jsonResponse({ error: "Invalid project id encoding" }, 400)
+        }
         const sub = projMatch[2]
         if (!isSafeProjectId(projectId)) {
           return jsonResponse({ error: "Invalid project id" }, 400)
@@ -486,35 +585,42 @@ const server = Bun.serve({
           if (!validated.ok) {
             return jsonResponse({ error: validated.error }, 400)
           }
-          const studioData = loadStudioData(DATA_PATH)
-          upsertProjectOverride(studioData, projectId, validated.patch)
-          saveStudioData(DATA_PATH, studioData)
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            upsertProjectOverride(studioData, projectId, validated.patch)
+            saveStudioData(DATA_PATH, studioData)
+          })
           return jsonResponse({ state: buildStatePayload() })
         }
 
         if (!sub && req.method === "DELETE") {
-          const studioData = loadStudioData(DATA_PATH)
-          const deleted = deleteDraftProject(studioData, projectId)
+          const deleted = await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const ok = deleteDraftProject(studioData, projectId)
+            if (ok) saveStudioData(DATA_PATH, studioData)
+            return ok
+          })
           if (!deleted) {
             return jsonResponse(
               { error: "Only draft-only ideas can be deleted from the UI. Disk projects are protected." },
               400
             )
           }
-          saveStudioData(DATA_PATH, studioData)
           return jsonResponse({ state: buildStatePayload() })
         }
 
         if (sub === "cost" && req.method === "PATCH") {
           const body = (await req.json()) as Partial<ProjectCostOverride> & { reset?: boolean }
           const { reset, ...patch } = body
-          const studioData = loadStudioData(DATA_PATH)
-          upsertProjectCost(studioData, projectId, patch, Boolean(reset))
-          saveStudioData(DATA_PATH, studioData)
-          const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
-          if (refreshed.length > 0) {
-            backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
-          }
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            upsertProjectCost(studioData, projectId, patch, Boolean(reset))
+            saveStudioData(DATA_PATH, studioData)
+            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+            if (refreshed.length > 0) {
+              backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+            }
+          })
           return jsonResponse({ state: buildStatePayload() })
         }
 
@@ -524,44 +630,53 @@ const server = Bun.serve({
           if (ev.inputTokens === 0 && ev.outputTokens === 0 && ev.cachedInputTokens === 0) {
             return jsonResponse({ error: "Enter at least one non-zero token count." }, 400)
           }
-          const studioData = loadStudioData(DATA_PATH)
-          const projects = scanAllProjects(REPO_ROOT, studioData)
-          const proj = projects.find((p) => p.id === projectId)
-          if (proj?.dirPath && proj.source !== "draft-only") {
-            appendProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, ev)
-            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
-            if (refreshed.length > 0) {
-              backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const projects = scanAllProjects(REPO_ROOT, studioData)
+            const proj = projects.find((p) => p.id === projectId)
+            if (proj?.dirPath && proj.source !== "draft-only") {
+              appendProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, ev)
+              const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+              if (refreshed.length > 0) {
+                backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+              }
+            } else {
+              const existing = studioData.overrides[projectId]?.cost?.tokenEvents ?? []
+              upsertProjectCost(studioData, projectId, { tokenEvents: [ev, ...existing] })
+              saveStudioData(DATA_PATH, studioData)
             }
-          } else {
-            const existing = studioData.overrides[projectId]?.cost?.tokenEvents ?? []
-            upsertProjectCost(studioData, projectId, { tokenEvents: [ev, ...existing] })
-            saveStudioData(DATA_PATH, studioData)
-          }
+          })
           return jsonResponse({ event: ev, state: buildStatePayload() }, 201)
         }
 
         if (sub && sub.startsWith("tokens/") && req.method === "DELETE") {
-          const eventId = decodeURIComponent(sub.slice("tokens/".length))
-          const studioData = loadStudioData(DATA_PATH)
-          const projects = scanAllProjects(REPO_ROOT, studioData)
-          const proj = projects.find((p) => p.id === projectId)
-          if (proj?.dirPath && proj.source !== "draft-only") {
-            removeProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, eventId)
+          let eventId: string
+          try {
+            eventId = decodeURIComponent(sub.slice("tokens/".length))
+          } catch {
+            return jsonResponse({ error: "Invalid token event id encoding" }, 400)
           }
-          const existingOv = studioData.overrides[projectId]?.cost?.tokenEvents
-          if (existingOv?.some((e) => e.id === eventId)) {
-            upsertProjectCost(studioData, projectId, {
-              tokenEvents: existingOv.filter((e) => e.id !== eventId),
-            })
-            saveStudioData(DATA_PATH, studioData)
-          }
-          if (proj?.dirPath && proj.source !== "draft-only") {
-            const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
-            if (refreshed.length > 0) {
-              backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const projects = scanAllProjects(REPO_ROOT, studioData)
+            const proj = projects.find((p) => p.id === projectId)
+            if (proj?.dirPath && proj.source !== "draft-only") {
+              removeProjectTokenEvent(resolve(REPO_ROOT, proj.dirPath), projectId, eventId)
             }
-          }
+            const existingOv = studioData.overrides[projectId]?.cost?.tokenEvents
+            if (existingOv?.some((e) => e.id === eventId)) {
+              upsertProjectCost(studioData, projectId, {
+                tokenEvents: existingOv.filter((e) => e.id !== eventId),
+              })
+              saveStudioData(DATA_PATH, studioData)
+            }
+            if (proj?.dirPath && proj.source !== "draft-only") {
+              const refreshed = scanAllProjects(REPO_ROOT, studioData).filter((p) => p.id === projectId)
+              if (refreshed.length > 0) {
+                backfillProjectCostArtifacts(REPO_ROOT, refreshed, studioData.costRates)
+              }
+            }
+          })
           return jsonResponse({ state: buildStatePayload() })
         }
 
@@ -585,61 +700,71 @@ const server = Bun.serve({
           if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) {
             return jsonResponse({ error: "Valid platform (yt, tt, ig, fb, x, li) is required." }, 400)
           }
-          const studioData = loadStudioData(DATA_PATH)
-          upsertPlatformPerformance(studioData, projectId, body.platform, {
-            url: body.url?.trim() || undefined,
-            externalId: body.externalId?.trim() || undefined,
-            publishedAt: body.publishedAt?.trim() || undefined,
-            views: Number(body.views ?? 0),
-            likes: Number(body.likes ?? 0),
-            comments: Number(body.comments ?? 0),
-            shares: Number(body.shares ?? 0),
-            saves: Number(body.saves ?? 0),
-            followersGained: Number(body.followersGained ?? 0),
-            avgWatchPercent:
-              body.avgWatchPercent !== undefined && String(body.avgWatchPercent) !== ""
-                ? Number(body.avgWatchPercent)
-                : undefined,
-            ctrPercent:
-              body.ctrPercent !== undefined && String(body.ctrPercent) !== ""
-                ? Number(body.ctrPercent)
-                : undefined,
-            notes: body.notes?.trim() || undefined,
-            source: "manual",
-          })
-          if (body.markPublished) {
-            upsertProjectOverride(studioData, projectId, { status: "published" })
+          const cleanUrl = body.url?.trim() || undefined
+          if (cleanUrl && !isSafeHttpUrl(cleanUrl)) {
+            return jsonResponse({ error: "URL must start with http:// or https://." }, 400)
           }
-          saveStudioData(DATA_PATH, studioData)
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            upsertPlatformPerformance(studioData, projectId, body.platform, {
+              url: cleanUrl,
+              externalId: body.externalId?.trim() || undefined,
+              publishedAt: body.publishedAt?.trim() || undefined,
+              views: Number(body.views ?? 0),
+              likes: Number(body.likes ?? 0),
+              comments: Number(body.comments ?? 0),
+              shares: Number(body.shares ?? 0),
+              saves: Number(body.saves ?? 0),
+              followersGained: Number(body.followersGained ?? 0),
+              avgWatchPercent:
+                body.avgWatchPercent !== undefined && String(body.avgWatchPercent) !== ""
+                  ? Number(body.avgWatchPercent)
+                  : undefined,
+              ctrPercent:
+                body.ctrPercent !== undefined && String(body.ctrPercent) !== ""
+                  ? Number(body.ctrPercent)
+                  : undefined,
+              notes: body.notes?.trim() || undefined,
+              source: "manual",
+            })
+            if (body.markPublished) {
+              upsertProjectOverride(studioData, projectId, { status: "published" })
+            }
+            saveStudioData(DATA_PATH, studioData)
+          })
           return jsonResponse({ state: buildStatePayload() })
         }
 
         if (sub === "sync-youtube" && req.method === "POST") {
           const body = (await req.json()) as { urlOrId?: string }
-          const studioData = loadStudioData(DATA_PATH)
-          const existingYt = studioData.overrides[projectId]?.performance?.yt
+          const snapshot = loadStudioData(DATA_PATH)
+          const existingYt = snapshot.overrides[projectId]?.performance?.yt
           const target = body.urlOrId?.trim() || existingYt?.externalId || existingYt?.url
           if (!target) {
             return jsonResponse({ error: "Provide a YouTube URL or 11-character video ID to sync." }, 400)
           }
           const stats = await fetchYouTubeVideoStats(REPO_ROOT, target)
-          upsertPlatformPerformance(studioData, projectId, "yt", {
-            url: stats.url,
-            externalId: stats.videoId,
-            publishedAt: stats.publishedAt ?? existingYt?.publishedAt,
-            views: stats.views,
-            likes: stats.likes,
-            comments: stats.comments,
-            shares: existingYt?.shares ?? 0,
-            saves: existingYt?.saves ?? 0,
-            followersGained: existingYt?.followersGained ?? 0,
-            avgWatchPercent: existingYt?.avgWatchPercent,
-            ctrPercent: existingYt?.ctrPercent,
-            notes: existingYt?.notes,
-            source: "youtube-api",
+          await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const latestYt = studioData.overrides[projectId]?.performance?.yt
+            upsertPlatformPerformance(studioData, projectId, "yt", {
+              url: stats.url,
+              externalId: stats.videoId,
+              publishedAt: stats.publishedAt ?? latestYt?.publishedAt,
+              views: stats.views,
+              likes: stats.likes,
+              comments: stats.comments,
+              shares: latestYt?.shares ?? 0,
+              saves: latestYt?.saves ?? 0,
+              followersGained: latestYt?.followersGained ?? 0,
+              avgWatchPercent: latestYt?.avgWatchPercent,
+              ctrPercent: latestYt?.ctrPercent,
+              notes: latestYt?.notes,
+              source: "youtube-api",
+            })
+            upsertProjectOverride(studioData, projectId, { status: "published" })
+            saveStudioData(DATA_PATH, studioData)
           })
-          upsertProjectOverride(studioData, projectId, { status: "published" })
-          saveStudioData(DATA_PATH, studioData)
           return jsonResponse({ synced: stats, state: buildStatePayload() })
         }
 
@@ -655,15 +780,30 @@ const server = Bun.serve({
           if (!VALID_ACTIONS.includes(body.action)) {
             return jsonResponse({ error: `Unsupported action: ${body.action}` }, 400)
           }
+          let safeStyle: string | undefined
+          if (body.style !== undefined) {
+            if (typeof body.style !== "string" || !VALID_STYLE_IDS.has(body.style.trim())) {
+              return jsonResponse({ error: `Unsupported style: ${String(body.style)}` }, 400)
+            }
+            safeStyle = body.style.trim()
+          }
+          let safeEpisode: number | undefined
+          if (body.episode !== undefined && body.episode !== null && String(body.episode) !== "") {
+            const ep = Number(body.episode)
+            if (!Number.isFinite(ep) || ep < 0) {
+              return jsonResponse({ error: "Invalid episode number." }, 400)
+            }
+            safeEpisode = Math.round(ep)
+          }
           const job = startEngineJob({
             repoRoot: REPO_ROOT,
             projectId,
             action: body.action,
-            topic: body.topic,
-            style: body.style,
-            lang: body.lang,
-            series: body.series,
-            episode: body.episode,
+            topic: typeof body.topic === "string" ? body.topic.trim() : undefined,
+            style: safeStyle,
+            lang: body.lang === "th" ? "th" : body.lang === "en" ? "en" : undefined,
+            series: typeof body.series === "string" ? body.series.trim() : undefined,
+            episode: safeEpisode,
           })
           return jsonResponse({ job, jobs: listJobs() }, 202)
         }
@@ -674,18 +814,32 @@ const server = Bun.serve({
         if (!body.content?.trim()) {
           return jsonResponse({ error: "Paste CSV or JSON performance data to import." }, 400)
         }
-        const rows = parseMetricsImport(body.content)
+        let rows: ReturnType<typeof parseMetricsImport>
+        try {
+          rows = parseMetricsImport(body.content)
+        } catch (err) {
+          if (err instanceof MetricsImportError) {
+            return jsonResponse({ error: err.message }, 400)
+          }
+          throw err
+        }
         if (rows.length === 0) {
           return jsonResponse({ error: "No valid rows found. Check column headers (projectId, platform, views, ...)." }, 400)
         }
-        const studioData = loadStudioData(DATA_PATH)
-        let imported = 0
-        for (const row of rows) {
-          if (!isSafeProjectId(row.projectId)) continue
-          upsertPlatformPerformance(studioData, row.projectId, row.platform, row.metrics)
-          imported += 1
-        }
-        saveStudioData(DATA_PATH, studioData)
+        const imported = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          let count = 0
+          for (const row of rows) {
+            if (!isSafeProjectId(row.projectId)) continue
+            if (row.metrics.url && !isSafeHttpUrl(row.metrics.url)) {
+              row.metrics.url = undefined
+            }
+            upsertPlatformPerformance(studioData, row.projectId, row.platform, row.metrics)
+            count += 1
+          }
+          saveStudioData(DATA_PATH, studioData)
+          return count
+        })
         return jsonResponse({ imported, state: buildStatePayload() })
       }
 
@@ -751,6 +905,7 @@ const server = Bun.serve({
         const code = url.searchParams.get("code") || ""
 
         if (error) {
+          if (state) pendingTikTokOAuth.delete(state)
           return htmlResponse(
             `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
               `<h2>TikTok Authorization Cancelled</h2>` +
@@ -807,10 +962,11 @@ const server = Bun.serve({
       }
 
       if (pathname === "/api/channels/sync-all" && req.method === "POST") {
-        const studioData = loadStudioData(DATA_PATH)
-        const projects = scanAllProjects(REPO_ROOT, studioData)
-        const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
+        const scratchData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, scratchData)
+        const channels = getAllChannelSyncStates(REPO_ROOT, scratchData)
         const results: Array<{ platform: SocialChannelPlatform; ok: boolean; detail: string }> = []
+        const syncedPlatforms: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
 
         for (const p of SOCIAL_CHANNEL_PLATFORMS) {
           if (p !== "yt" && !channels[p].apiConfigured) {
@@ -822,7 +978,8 @@ const server = Bun.serve({
             continue
           }
           try {
-            const res = await syncSocialChannel(REPO_ROOT, p, projects, studioData)
+            const res = await syncSocialChannel(REPO_ROOT, p, projects, scratchData)
+            syncedPlatforms.push({ platform: p, updatedProjects: res.updatedProjects })
             results.push({
               platform: p,
               ok: true,
@@ -836,7 +993,15 @@ const server = Bun.serve({
             })
           }
         }
-        saveStudioData(DATA_PATH, studioData)
+        if (syncedPlatforms.length > 0) {
+          await withStudioDataLock(DATA_PATH, () => {
+            const latest = loadStudioData(DATA_PATH)
+            for (const { platform: p, updatedProjects } of syncedPlatforms) {
+              mergeChannelSyncResult(latest, scratchData, p, updatedProjects)
+            }
+            saveStudioData(DATA_PATH, latest)
+          })
+        }
         return jsonResponse({ results, state: buildStatePayload() })
       }
 
@@ -847,24 +1012,31 @@ const server = Bun.serve({
 
         if (op === "sync" && req.method === "POST") {
           const body = (await req.json().catch(() => ({}))) as { handleOrUrl?: string }
-          const studioData = loadStudioData(DATA_PATH)
-          const projects = scanAllProjects(REPO_ROOT, studioData)
+          const scratchData = loadStudioData(DATA_PATH)
+          const projects = scanAllProjects(REPO_ROOT, scratchData)
           const result = await syncSocialChannel(
             REPO_ROOT,
             platform,
             projects,
-            studioData,
+            scratchData,
             body.handleOrUrl
           )
-          saveStudioData(DATA_PATH, studioData)
+          await withStudioDataLock(DATA_PATH, () => {
+            const latest = loadStudioData(DATA_PATH)
+            mergeChannelSyncResult(latest, scratchData, platform, result.updatedProjects)
+            saveStudioData(DATA_PATH, latest)
+          })
           return jsonResponse({ ...result, state: buildStatePayload() })
         }
 
         if (op === "profile" && req.method === "PATCH") {
           const body = (await req.json()) as { handleOrUrl?: string; followerCount?: number }
-          const studioData = loadStudioData(DATA_PATH)
-          const channel = updateChannelProfileState(REPO_ROOT, platform, studioData, body)
-          saveStudioData(DATA_PATH, studioData)
+          const channel = await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const updated = updateChannelProfileState(REPO_ROOT, platform, studioData, body)
+            saveStudioData(DATA_PATH, studioData)
+            return updated
+          })
           return jsonResponse({ channel, state: buildStatePayload() })
         }
 
@@ -883,145 +1055,168 @@ const server = Bun.serve({
           if (!body.url?.trim()) {
             return jsonResponse({ error: "Post URL is required." }, 400)
           }
-          const studioData = loadStudioData(DATA_PATH)
-          const projects = scanAllProjects(REPO_ROOT, studioData)
-          const res = await addManualOrOembedChannelPost(REPO_ROOT, platform, projects, studioData, {
-            url: body.url,
-            title: body.title,
-            views: body.views,
-            likes: body.likes,
-            comments: body.comments,
-            shares: body.shares,
-            saves: body.saves,
-            followersGained: body.followersGained,
-            projectId: body.projectId,
+          if (!isSafeHttpUrl(body.url)) {
+            return jsonResponse({ error: "Post URL must start with http:// or https://." }, 400)
+          }
+          if (body.projectId && !isSafeProjectId(body.projectId)) {
+            return jsonResponse({ error: "Invalid projectId." }, 400)
+          }
+          const res = await withStudioDataLock(DATA_PATH, async () => {
+            const studioData = loadStudioData(DATA_PATH)
+            const projects = scanAllProjects(REPO_ROOT, studioData)
+            const added = await addManualOrOembedChannelPost(REPO_ROOT, platform, projects, studioData, {
+              url: body.url!,
+              title: body.title,
+              views: body.views,
+              likes: body.likes,
+              comments: body.comments,
+              shares: body.shares,
+              saves: body.saves,
+              followersGained: body.followersGained,
+              projectId: body.projectId,
+            })
+            saveStudioData(DATA_PATH, studioData)
+            return added
           })
-          saveStudioData(DATA_PATH, studioData)
           return jsonResponse({ ...res, state: buildStatePayload() }, 201)
         }
 
         if (op === "link" && req.method === "POST") {
           const body = (await req.json()) as { externalId?: string; projectId?: string | null }
           if (!body.externalId) return jsonResponse({ error: "externalId is required." }, 400)
-          const studioData = loadStudioData(DATA_PATH)
-          if (!studioData.channelSyncs) studioData.channelSyncs = {}
-          const all = getAllChannelSyncStates(REPO_ROOT, studioData)
-          const channel = all[platform]
-          const post = channel.posts.find((p) => p.externalId === body.externalId)
-          if (!post) return jsonResponse({ error: "Post not found." }, 404)
+          if (body.projectId && !isSafeProjectId(body.projectId)) {
+            return jsonResponse({ error: "Invalid projectId." }, 400)
+          }
+          const found = await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            if (!studioData.channelSyncs) studioData.channelSyncs = {}
+            const all = getAllChannelSyncStates(REPO_ROOT, studioData)
+            const channel = all[platform]
+            const post = channel.posts.find((p) => p.externalId === body.externalId)
+            if (!post) return false
 
-          if (!body.projectId) {
-            post.matchedProjectId = undefined
-            post.matchConfidence = 0
-            post.matchReason = undefined
-            post.linkedManually = false
-          } else {
-            if (!isSafeProjectId(body.projectId)) {
-              return jsonResponse({ error: "Invalid projectId." }, 400)
+            if (!body.projectId) {
+              post.matchedProjectId = undefined
+              post.matchConfidence = 0
+              post.matchReason = undefined
+              post.linkedManually = false
+            } else {
+              for (const other of channel.posts) {
+                if (other.externalId !== post.externalId && other.matchedProjectId === body.projectId) {
+                  other.matchedProjectId = undefined
+                  other.matchConfidence = 0
+                  other.linkedManually = false
+                }
+              }
+              post.matchedProjectId = body.projectId
+              post.matchConfidence = 1
+              post.matchReason = "Manual link"
+              post.linkedManually = true
+
+              const prev = studioData.overrides[body.projectId]?.performance?.[platform]
+              upsertPlatformPerformance(studioData, body.projectId, platform, {
+                url: post.url,
+                externalId: post.externalId,
+                publishedAt: post.publishedAt ?? prev?.publishedAt,
+                views: Math.max(post.views, prev?.views ?? 0),
+                likes: Math.max(post.likes, prev?.likes ?? 0),
+                comments: Math.max(post.comments, prev?.comments ?? 0),
+                shares: Math.max(post.shares, prev?.shares ?? 0),
+                saves: Math.max(post.saves, prev?.saves ?? 0),
+                followersGained: prev?.followersGained ?? 0,
+                avgWatchPercent: prev?.avgWatchPercent,
+                ctrPercent: prev?.ctrPercent,
+                notes: prev?.notes,
+                source:
+                  post.source === "youtube-rss" || post.source === "youtube-public"
+                    ? "youtube-auto"
+                    : post.source,
+              })
+              upsertProjectOverride(studioData, body.projectId, { status: "published" })
             }
-            for (const other of channel.posts) {
-              if (other.externalId !== post.externalId && other.matchedProjectId === body.projectId) {
-                other.matchedProjectId = undefined
-                other.matchConfidence = 0
-                other.linkedManually = false
+
+            // Keep legacy youtubeSync in sync too
+            if (platform === "yt" && studioData.youtubeSync) {
+              const legacy = studioData.youtubeSync.videos.find((v) => v.videoId === body.externalId)
+              if (legacy) {
+                legacy.matchedProjectId = post.matchedProjectId
+                legacy.matchConfidence = post.matchConfidence
+                legacy.matchReason = post.matchReason
+                legacy.linkedManually = post.linkedManually
               }
             }
-            post.matchedProjectId = body.projectId
-            post.matchConfidence = 1
-            post.matchReason = "Manual link"
-            post.linkedManually = true
 
-            const prev = studioData.overrides[body.projectId]?.performance?.[platform]
-            upsertPlatformPerformance(studioData, body.projectId, platform, {
-              url: post.url,
-              externalId: post.externalId,
-              publishedAt: post.publishedAt ?? prev?.publishedAt,
-              views: Math.max(post.views, prev?.views ?? 0),
-              likes: Math.max(post.likes, prev?.likes ?? 0),
-              comments: Math.max(post.comments, prev?.comments ?? 0),
-              shares: Math.max(post.shares, prev?.shares ?? 0),
-              saves: Math.max(post.saves, prev?.saves ?? 0),
-              followersGained: prev?.followersGained ?? 0,
-              avgWatchPercent: prev?.avgWatchPercent,
-              ctrPercent: prev?.ctrPercent,
-              notes: prev?.notes,
-              source:
-                post.source === "youtube-rss" || post.source === "youtube-public"
-                  ? "youtube-auto"
-                  : post.source,
-            })
-            upsertProjectOverride(studioData, body.projectId, { status: "published" })
-          }
-
-          // Keep legacy youtubeSync in sync too
-          if (platform === "yt" && studioData.youtubeSync) {
-            const legacy = studioData.youtubeSync.videos.find((v) => v.videoId === body.externalId)
-            if (legacy) {
-              legacy.matchedProjectId = post.matchedProjectId
-              legacy.matchConfidence = post.matchConfidence
-              legacy.matchReason = post.matchReason
-              legacy.linkedManually = post.linkedManually
-            }
-          }
-
-          studioData.channelSyncs[platform] = channel
-          saveStudioData(DATA_PATH, studioData)
+            studioData.channelSyncs[platform] = channel
+            saveStudioData(DATA_PATH, studioData)
+            return true
+          })
+          if (!found) return jsonResponse({ error: "Post not found." }, 404)
           return jsonResponse({ state: buildStatePayload() })
         }
 
         if (op === "import" && req.method === "POST") {
           const body = (await req.json()) as { externalId?: string }
           if (!body.externalId) return jsonResponse({ error: "externalId is required." }, 400)
-          const studioData = loadStudioData(DATA_PATH)
-          if (!studioData.channelSyncs) studioData.channelSyncs = {}
-          const all = getAllChannelSyncStates(REPO_ROOT, studioData)
-          const channel = all[platform]
-          const post = channel.posts.find((p) => p.externalId === body.externalId)
-          if (!post) return jsonResponse({ error: "Post not found." }, 404)
+          const id = await withStudioDataLock(DATA_PATH, () => {
+            const studioData = loadStudioData(DATA_PATH)
+            if (!studioData.channelSyncs) studioData.channelSyncs = {}
+            const all = getAllChannelSyncStates(REPO_ROOT, studioData)
+            const channel = all[platform]
+            const post = channel.posts.find((p) => p.externalId === body.externalId)
+            if (!post) return null
 
-          const id = slugifyProjectId(post.title) || `${platform}-${post.externalId.slice(-8).toLowerCase()}`
-          upsertProjectOverride(studioData, id, {
-            title: post.title,
-            topic: post.title,
-            status: "published",
-            style: "custom",
-            lang: /[\u0E00-\u0E7F]/.test(post.title) ? "th" : "en",
-            hookText: post.description?.split("\n")[0]?.slice(0, 180),
-            notes: `Auto-imported from ${platform.toUpperCase()} (${post.url})`,
-            targetPlatforms: [platform],
-            isDraftOnly: true,
+            const existingIds = new Set(scanAllProjects(REPO_ROOT, studioData).map((p) => p.id))
+            const baseId = slugifyProjectId(post.title) || `${platform}-${post.externalId.slice(-8).toLowerCase()}`
+            const uniqueId = resolveUniqueProjectId(baseId, existingIds, post.externalId)
+            upsertProjectOverride(studioData, uniqueId, {
+              title: post.title,
+              topic: post.title,
+              status: "published",
+              style: "custom",
+              lang: /[\u0E00-\u0E7F]/.test(post.title) ? "th" : "en",
+              hookText: post.description?.split("\n")[0]?.slice(0, 180),
+              notes: `Auto-imported from ${platform.toUpperCase()} (${post.url})`,
+              targetPlatforms: [platform],
+              isDraftOnly: true,
+            })
+            upsertPlatformPerformance(studioData, uniqueId, platform, {
+              url: post.url,
+              externalId: post.externalId,
+              publishedAt: post.publishedAt,
+              views: post.views,
+              likes: post.likes,
+              comments: post.comments,
+              shares: post.shares,
+              saves: post.saves,
+              followersGained: 0,
+              source:
+                post.source === "youtube-rss" || post.source === "youtube-public"
+                  ? "youtube-auto"
+                  : post.source,
+            })
+            post.matchedProjectId = uniqueId
+            post.matchConfidence = 1
+            post.matchReason = `Imported from ${platform.toUpperCase()}`
+            post.linkedManually = true
+            studioData.channelSyncs[platform] = channel
+            saveStudioData(DATA_PATH, studioData)
+            return uniqueId
           })
-          upsertPlatformPerformance(studioData, id, platform, {
-            url: post.url,
-            externalId: post.externalId,
-            publishedAt: post.publishedAt,
-            views: post.views,
-            likes: post.likes,
-            comments: post.comments,
-            shares: post.shares,
-            saves: post.saves,
-            followersGained: 0,
-            source:
-              post.source === "youtube-rss" || post.source === "youtube-public"
-                ? "youtube-auto"
-                : post.source,
-          })
-          post.matchedProjectId = id
-          post.matchConfidence = 1
-          post.matchReason = `Imported from ${platform.toUpperCase()}`
-          post.linkedManually = true
-          studioData.channelSyncs[platform] = channel
-          saveStudioData(DATA_PATH, studioData)
+          if (!id) return jsonResponse({ error: "Post not found." }, 404)
           return jsonResponse({ id, state: buildStatePayload() }, 201)
         }
       }
 
       if (pathname === "/api/youtube/sync" && req.method === "POST") {
         const body = (await req.json().catch(() => ({}))) as { handleOrUrl?: string }
-        const studioData = loadStudioData(DATA_PATH)
-        const projects = scanAllProjects(REPO_ROOT, studioData)
-        const result = await syncYouTubeChannel(REPO_ROOT, projects, studioData, body.handleOrUrl)
-        saveStudioData(DATA_PATH, studioData)
+        const scratchData = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, scratchData)
+        const result = await syncYouTubeChannel(REPO_ROOT, projects, scratchData, body.handleOrUrl)
+        await withStudioDataLock(DATA_PATH, () => {
+          const latest = loadStudioData(DATA_PATH)
+          mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects)
+          saveStudioData(DATA_PATH, latest)
+        })
         return jsonResponse({ ...result, state: buildStatePayload() })
       }
 
@@ -1030,109 +1225,117 @@ const server = Bun.serve({
         if (!body.videoId) {
           return jsonResponse({ error: "videoId is required." }, 400)
         }
-        const studioData = loadStudioData(DATA_PATH)
-        const sync = studioData.youtubeSync
-        if (!sync) {
-          return jsonResponse({ error: "Run YouTube Auto-Detect first." }, 400)
-        }
-        const video = sync.videos.find((v) => v.videoId === body.videoId)
-        if (!video) {
-          return jsonResponse({ error: `Detected video "${body.videoId}" not found.` }, 404)
-        }
-
-        if (!body.projectId) {
-          video.matchedProjectId = undefined
-          video.matchConfidence = 0
-          video.matchReason = undefined
-          video.linkedManually = false
-          saveStudioData(DATA_PATH, studioData)
-          return jsonResponse({ state: buildStatePayload() })
-        }
-
-        if (!isSafeProjectId(body.projectId)) {
+        if (body.projectId && !isSafeProjectId(body.projectId)) {
           return jsonResponse({ error: "Invalid projectId." }, 400)
         }
+        const status = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const sync = studioData.youtubeSync
+          if (!sync) return "no-sync" as const
+          const video = sync.videos.find((v) => v.videoId === body.videoId)
+          if (!video) return "not-found" as const
 
-        // Clear any other video linked to the same projectId
-        for (const other of sync.videos) {
-          if (other.videoId !== video.videoId && other.matchedProjectId === body.projectId) {
-            other.matchedProjectId = undefined
-            other.matchConfidence = 0
-            other.linkedManually = false
+          if (!body.projectId) {
+            video.matchedProjectId = undefined
+            video.matchConfidence = 0
+            video.matchReason = undefined
+            video.linkedManually = false
+            saveStudioData(DATA_PATH, studioData)
+            return "ok" as const
           }
-        }
 
-        video.matchedProjectId = body.projectId
-        video.matchConfidence = 1
-        video.matchReason = "Manual link"
-        video.linkedManually = true
+          // Clear any other video linked to the same projectId
+          for (const other of sync.videos) {
+            if (other.videoId !== video.videoId && other.matchedProjectId === body.projectId) {
+              other.matchedProjectId = undefined
+              other.matchConfidence = 0
+              other.linkedManually = false
+            }
+          }
 
-        const existingYt = studioData.overrides[body.projectId]?.performance?.yt
-        upsertPlatformPerformance(studioData, body.projectId, "yt", {
-          url: video.url,
-          externalId: video.videoId,
-          publishedAt: video.publishedAt ?? existingYt?.publishedAt,
-          views: Math.max(video.views, existingYt?.views ?? 0),
-          likes: Math.max(video.likes, existingYt?.likes ?? 0),
-          comments: Math.max(video.comments, existingYt?.comments ?? 0),
-          shares: existingYt?.shares ?? 0,
-          saves: existingYt?.saves ?? 0,
-          followersGained: existingYt?.followersGained ?? 0,
-          avgWatchPercent: existingYt?.avgWatchPercent,
-          ctrPercent: existingYt?.ctrPercent,
-          notes: existingYt?.notes,
-          source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
+          video.matchedProjectId = body.projectId
+          video.matchConfidence = 1
+          video.matchReason = "Manual link"
+          video.linkedManually = true
+
+          const existingYt = studioData.overrides[body.projectId]?.performance?.yt
+          upsertPlatformPerformance(studioData, body.projectId, "yt", {
+            url: video.url,
+            externalId: video.videoId,
+            publishedAt: video.publishedAt ?? existingYt?.publishedAt,
+            views: Math.max(video.views, existingYt?.views ?? 0),
+            likes: Math.max(video.likes, existingYt?.likes ?? 0),
+            comments: Math.max(video.comments, existingYt?.comments ?? 0),
+            shares: existingYt?.shares ?? 0,
+            saves: existingYt?.saves ?? 0,
+            followersGained: existingYt?.followersGained ?? 0,
+            avgWatchPercent: existingYt?.avgWatchPercent,
+            ctrPercent: existingYt?.ctrPercent,
+            notes: existingYt?.notes,
+            source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
+          })
+          upsertProjectOverride(studioData, body.projectId, { status: "published" })
+          saveStudioData(DATA_PATH, studioData)
+          return "ok" as const
         })
-        upsertProjectOverride(studioData, body.projectId, { status: "published" })
-        saveStudioData(DATA_PATH, studioData)
+        if (status === "no-sync") return jsonResponse({ error: "Run YouTube Auto-Detect first." }, 400)
+        if (status === "not-found") return jsonResponse({ error: `Detected video "${body.videoId}" not found.` }, 404)
         return jsonResponse({ state: buildStatePayload() })
       }
 
       if (pathname === "/api/youtube/import" && req.method === "POST") {
         const body = (await req.json()) as { videoId?: string }
         if (!body.videoId) return jsonResponse({ error: "videoId is required." }, 400)
-        const studioData = loadStudioData(DATA_PATH)
-        const video = studioData.youtubeSync?.videos.find((v) => v.videoId === body.videoId)
-        if (!video) return jsonResponse({ error: "Detected video not found." }, 404)
+        const id = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const video = studioData.youtubeSync?.videos.find((v) => v.videoId === body.videoId)
+          if (!video) return null
 
-        const id = slugifyProjectId(video.title) || `yt-${video.videoId.toLowerCase()}`
-        upsertProjectOverride(studioData, id, {
-          title: video.title,
-          topic: video.title,
-          status: "published",
-          style: "custom",
-          lang: /[\u0E00-\u0E7F]/.test(video.title) ? "th" : "en",
-          hookText: video.description?.split("\n")[0]?.slice(0, 180),
-          notes: `Auto-imported from YouTube (${video.url})`,
-          targetPlatforms: ["yt"],
-          isDraftOnly: true,
+          const existingIds = new Set(scanAllProjects(REPO_ROOT, studioData).map((p) => p.id))
+          const baseId = slugifyProjectId(video.title) || `yt-${video.videoId.toLowerCase()}`
+          const uniqueId = resolveUniqueProjectId(baseId, existingIds, video.videoId)
+          upsertProjectOverride(studioData, uniqueId, {
+            title: video.title,
+            topic: video.title,
+            status: "published",
+            style: "custom",
+            lang: /[\u0E00-\u0E7F]/.test(video.title) ? "th" : "en",
+            hookText: video.description?.split("\n")[0]?.slice(0, 180),
+            notes: `Auto-imported from YouTube (${video.url})`,
+            targetPlatforms: ["yt"],
+            isDraftOnly: true,
+          })
+          upsertPlatformPerformance(studioData, uniqueId, "yt", {
+            url: video.url,
+            externalId: video.videoId,
+            publishedAt: video.publishedAt,
+            views: video.views,
+            likes: video.likes,
+            comments: video.comments,
+            shares: 0,
+            saves: 0,
+            followersGained: 0,
+            source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
+          })
+          video.matchedProjectId = uniqueId
+          video.matchConfidence = 1
+          video.matchReason = "Imported from YouTube"
+          video.linkedManually = true
+          saveStudioData(DATA_PATH, studioData)
+          return uniqueId
         })
-        upsertPlatformPerformance(studioData, id, "yt", {
-          url: video.url,
-          externalId: video.videoId,
-          publishedAt: video.publishedAt,
-          views: video.views,
-          likes: video.likes,
-          comments: video.comments,
-          shares: 0,
-          saves: 0,
-          followersGained: 0,
-          source: video.source === "youtube-api" ? "youtube-api" : "youtube-auto",
-        })
-        video.matchedProjectId = id
-        video.matchConfidence = 1
-        video.matchReason = "Imported from YouTube"
-        video.linkedManually = true
-        saveStudioData(DATA_PATH, studioData)
+        if (!id) return jsonResponse({ error: "Detected video not found." }, 404)
         return jsonResponse({ id, state: buildStatePayload() }, 201)
       }
 
       if (pathname === "/api/ideas/save" && req.method === "POST") {
         const idea = (await req.json()) as IdeaSuggestion
         if (!idea?.title) return jsonResponse({ error: "Idea title required" }, 400)
-        const studioData = loadStudioData(DATA_PATH)
-        saveOrUpdateIdea(studioData, idea)
-        saveStudioData(DATA_PATH, studioData)
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          saveOrUpdateIdea(studioData, idea)
+          saveStudioData(DATA_PATH, studioData)
+        })
         return jsonResponse({ state: buildStatePayload() })
       }
 
@@ -1141,28 +1344,34 @@ const server = Bun.serve({
         const idea = body.idea
         if (!idea?.title) return jsonResponse({ error: "Idea payload required" }, 400)
         const id = slugifyProjectId(idea.title) || `idea-${Date.now()}`
-        const studioData = loadStudioData(DATA_PATH)
-        upsertProjectOverride(studioData, id, {
-          title: idea.title,
-          topic: idea.title,
-          status: body.scaffold ? "in-progress" : "draft",
-          style: idea.style || "tech-glow",
-          lang: idea.lang || "en",
-          series: idea.series,
-          hookText: idea.hook,
-          notes: [
-            idea.rationale ? `Rationale: ${idea.rationale}` : "",
-            idea.followerAngle ? `Follower angle: ${idea.followerAngle}` : "",
-            idea.pollPrompt ? `Poll prompt: ${idea.pollPrompt}` : "",
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          priority: "high",
-          targetPlatforms: idea.platforms?.length ? idea.platforms : ["yt", "tt", "ig"],
-          isDraftOnly: !body.scaffold,
+        const safeStyle = idea.style && VALID_STYLE_IDS.has(idea.style) ? idea.style : "tech-glow"
+        const safeLang = idea.lang && VALID_LANGS.has(idea.lang) ? idea.lang : "en"
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          upsertProjectOverride(studioData, id, {
+            title: idea.title,
+            topic: idea.title,
+            status: body.scaffold ? "in-progress" : "draft",
+            style: safeStyle,
+            lang: safeLang,
+            series: idea.series,
+            hookText: idea.hook,
+            notes: [
+              idea.rationale ? `Rationale: ${idea.rationale}` : "",
+              idea.followerAngle ? `Follower angle: ${idea.followerAngle}` : "",
+              idea.pollPrompt ? `Poll prompt: ${idea.pollPrompt}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            priority: "high",
+            targetPlatforms: idea.platforms?.length
+              ? idea.platforms.filter((p) => ALL_PLATFORMS.includes(p))
+              : ["yt", "tt", "ig"],
+            isDraftOnly: !body.scaffold,
+          })
+          saveOrUpdateIdea(studioData, { ...idea, promotedProjectId: id })
+          saveStudioData(DATA_PATH, studioData)
         })
-        saveOrUpdateIdea(studioData, { ...idea, promotedProjectId: id })
-        saveStudioData(DATA_PATH, studioData)
 
         let job = null
         if (body.scaffold) {
@@ -1171,8 +1380,8 @@ const server = Bun.serve({
             projectId: id,
             action: "generate",
             topic: idea.title,
-            style: idea.style || "tech-glow",
-            lang: idea.lang === "th" ? "th" : "en",
+            style: safeStyle,
+            lang: safeLang === "th" ? "th" : "en",
             series: idea.series,
           })
         }
@@ -1182,28 +1391,31 @@ const server = Bun.serve({
 
       if (pathname === "/api/advisor/ai" && req.method === "POST") {
         const body = (await req.json()) as { focus?: string }
-        const studioData = loadStudioData(DATA_PATH)
-        const projects = scanAllProjects(REPO_ROOT, studioData)
-        const report = buildGrowthReport(REPO_ROOT, projects, studioData)
+        const snapshot = loadStudioData(DATA_PATH)
+        const projects = scanAllProjects(REPO_ROOT, snapshot)
+        const report = buildGrowthReport(REPO_ROOT, projects, snapshot)
         const result = await runAiGrowthAdvisor(
           REPO_ROOT,
           projects,
           report,
           body.focus?.trim() || "Grow followers fastest across YouTube Shorts, TikTok, and Instagram Reels"
         )
-        studioData.aiAdviceHistory.unshift({
-          at: new Date().toISOString(),
-          provider: result.provider,
-          focus: body.focus?.trim() || "Follower Growth",
-          summary: result.summary,
-          ideas: result.ideas,
-          followerTactics: result.followerTactics,
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          studioData.aiAdviceHistory.unshift({
+            at: new Date().toISOString(),
+            provider: result.provider,
+            focus: body.focus?.trim() || "Follower Growth",
+            summary: result.summary,
+            ideas: result.ideas,
+            followerTactics: result.followerTactics,
+          })
+          studioData.aiAdviceHistory = studioData.aiAdviceHistory.slice(0, 12)
+          for (const idea of result.ideas) {
+            saveOrUpdateIdea(studioData, idea)
+          }
+          saveStudioData(DATA_PATH, studioData)
         })
-        studioData.aiAdviceHistory = studioData.aiAdviceHistory.slice(0, 12)
-        for (const idea of result.ideas) {
-          saveOrUpdateIdea(studioData, idea)
-        }
-        saveStudioData(DATA_PATH, studioData)
         return jsonResponse({ result, state: buildStatePayload() })
       }
 
@@ -1226,18 +1438,18 @@ console.log(`
 // Auto-detect & sync configured social channels on startup if older than 10 minutes
 void (async () => {
   try {
-    const studioData = loadStudioData(DATA_PATH)
-    const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
-    const projects = scanAllProjects(REPO_ROOT, studioData)
-    let dirty = false
+    const scratchData = loadStudioData(DATA_PATH)
+    const channels = getAllChannelSyncStates(REPO_ROOT, scratchData)
+    const projects = scanAllProjects(REPO_ROOT, scratchData)
+    const synced: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
 
     for (const p of SOCIAL_CHANNEL_PLATFORMS) {
       if (p !== "yt" && !channels[p].apiConfigured) continue
       const last = channels[p].lastSyncedAt ? Date.parse(channels[p].lastSyncedAt!) : 0
       if (Date.now() - last <= 10 * 60_000) continue
       try {
-        const res = await syncSocialChannel(REPO_ROOT, p, projects, studioData)
-        dirty = true
+        const res = await syncSocialChannel(REPO_ROOT, p, projects, scratchData)
+        synced.push({ platform: p, updatedProjects: res.updatedProjects })
         console.log(
           `[${p.toUpperCase()} Auto-Detect] ${res.channel.handle} (${res.channel.followerLabel ?? "followers n/a"}) · ${res.channel.posts.length} posts · ${res.matchedCount} auto-matched`
         )
@@ -1248,8 +1460,14 @@ void (async () => {
       }
     }
 
-    if (dirty) {
-      saveStudioData(DATA_PATH, studioData)
+    if (synced.length > 0) {
+      await withStudioDataLock(DATA_PATH, () => {
+        const latest = loadStudioData(DATA_PATH)
+        for (const { platform: p, updatedProjects } of synced) {
+          mergeChannelSyncResult(latest, scratchData, p, updatedProjects)
+        }
+        saveStudioData(DATA_PATH, latest)
+      })
     }
   } catch (err) {
     console.warn(

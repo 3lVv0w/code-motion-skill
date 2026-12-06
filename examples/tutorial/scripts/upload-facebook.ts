@@ -35,6 +35,20 @@ const { config, projectDir } = loadSocialConfig(root, id)
 const pageId = process.env.FACEBOOK_PAGE_ID?.trim()
 const pageToken = process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim()
 
+async function parseFacebookJson<T>(res: Response, step: string): Promise<T> {
+  const bodyText = await res.text()
+  let parsed: T
+  try {
+    parsed = JSON.parse(bodyText) as T
+  } catch {
+    throw new Error(`Facebook Reels ${step} failed (${res.status}): non-JSON response: ${bodyText.slice(0, 240)}`)
+  }
+  if (!res.ok) {
+    throw new Error(`Facebook Reels ${step} failed (${res.status}): ${JSON.stringify(parsed)}`)
+  }
+  return parsed
+}
+
 async function run() {
   const relativeVideo = config.files?.verticalVideo || `out/${id}-vertical.mp4`
   const videoPath = join(projectDir, relativeVideo)
@@ -136,9 +150,9 @@ async function run() {
       access_token: pageToken,
     }),
   })
-  const startData = (await startRes.json()) as { video_id?: string; upload_url?: string; error?: unknown }
-  if (!startRes.ok || !startData.video_id) {
-    throw new Error(`Facebook Reels start failed: ${JSON.stringify(startData)}`)
+  const startData = await parseFacebookJson<{ video_id?: string; upload_url?: string; error?: unknown }>(startRes, "start")
+  if (!startData.video_id) {
+    throw new Error(`Facebook Reels start failed: missing video_id (${JSON.stringify(startData)})`)
   }
   const videoId = startData.video_id
   const uploadUrl = startData.upload_url || `https://rupload.facebook.com/video-upload/v21.0/${videoId}`
@@ -155,10 +169,7 @@ async function run() {
     },
     body: Bun.file(videoPath),
   })
-  const uploadData = await uploadRes.json()
-  if (!uploadRes.ok) {
-    throw new Error(`Facebook Reels binary upload failed: ${JSON.stringify(uploadData)}`)
-  }
+  await parseFacebookJson<Record<string, unknown>>(uploadRes, "binary upload")
 
   // 3. Finish & publish/schedule
   console.log(`[Facebook] 3/3 Finalizing and ${scheduledUnix ? "scheduling" : "publishing"} Reel...`)
@@ -178,10 +189,7 @@ async function run() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(finishBody),
   })
-  const finishData = await finishRes.json()
-  if (!finishRes.ok) {
-    throw new Error(`Facebook Reels finish failed: ${JSON.stringify(finishData)}`)
-  }
+  await parseFacebookJson<Record<string, unknown>>(finishRes, "finish")
 
   console.log(`\n======================================================`)
   console.log(`🎉 FACEBOOK REELS SUBMISSION COMPLETE`)

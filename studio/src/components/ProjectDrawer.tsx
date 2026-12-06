@@ -91,7 +91,7 @@ export function ProjectDrawer({
     project.cost.override?.aiProvider ?? "auto"
   )
   const [aiIterationsOv, setAiIterationsOv] = useState(
-    project.cost.override?.aiIterations !== undefined
+    project.cost.override?.aiIterations != null
       ? String(project.cost.override.aiIterations)
       : ""
   )
@@ -135,7 +135,7 @@ export function ProjectDrawer({
     setMusicRunsOv(String(project.cost.override?.musicRuns ?? 1))
     setAiProviderOv(project.cost.override?.aiProvider ?? "auto")
     setAiIterationsOv(
-      project.cost.override?.aiIterations !== undefined
+      project.cost.override?.aiIterations != null
         ? String(project.cost.override.aiIterations)
         : ""
     )
@@ -162,7 +162,7 @@ export function ProjectDrawer({
         musicProvider: musicProviderOv,
         musicRuns: Math.max(0, Number(musicRunsOv) || 0),
         aiProvider: aiProviderOv,
-        aiIterations: aiIterationsOv.trim() !== "" ? Number(aiIterationsOv) : undefined,
+        aiIterations: aiIterationsOv.trim() !== "" ? Number(aiIterationsOv) : null,
         aiCostOverrideUsd: aiCostOv.trim() !== "" ? Number(aiCostOv) : null,
         renderCostOverrideUsd: renderCostOv.trim() !== "" ? Number(renderCostOv) : null,
       })
@@ -248,8 +248,8 @@ export function ProjectDrawer({
     try {
       await onUpdate(project.id, {
         notes,
-        hookText: hookText.trim() || undefined,
-        series: series.trim() || undefined,
+        hookText: hookText.trim() || null,
+        series: series.trim() || null,
         priority,
       })
     } finally {

@@ -1,7 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { PlatformCode, PlatformPerformance } from "./types"
 import { ALL_PLATFORMS } from "./types"
+
+export class MetricsImportError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "MetricsImportError"
+  }
+}
 
 export function loadWorkspaceEnv(repoRoot: string): void {
   const candidates = [
@@ -55,7 +62,7 @@ export function extractYouTubeVideoId(input: string): string | null {
   return m?.[1] ?? null
 }
 
-async function getYouTubeAuth(repoRoot: string): Promise<{ apiKey?: string; bearer?: string }> {
+export async function getYouTubeApiAuth(repoRoot: string): Promise<{ apiKey?: string; bearer?: string }> {
   loadWorkspaceEnv(repoRoot)
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
   const tokenPath = join(tutorialRoot, ".youtube-token.json")
@@ -94,7 +101,10 @@ async function getYouTubeAuth(repoRoot: string): Promise<{ apiKey?: string; bear
           const fresh = (await res.json()) as { access_token: string; expires_in: number }
           tokenData.access_token = fresh.access_token
           tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
-          writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2))
+          writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
+          try {
+            chmodSync(tokenPath, 0o600)
+          } catch {}
           return { bearer: fresh.access_token }
         }
       }
@@ -125,7 +135,7 @@ export async function fetchYouTubeVideoStats(
     throw new Error("Could not extract a valid 11-character YouTube video ID from the URL or ID.")
   }
 
-  const auth = await getYouTubeAuth(repoRoot)
+  const auth = await getYouTubeApiAuth(repoRoot)
   if (!auth.bearer && !auth.apiKey) {
     throw new Error(
       "YouTube sync requires either YOUTUBE_API_KEY in examples/tutorial/.env or an authenticated .youtube-token.json (run `bun run upload:yt <id> --auth-only`)."
@@ -221,29 +231,36 @@ export function parseMetricsImport(content: string): ImportedMetricRow[] {
 
   // JSON array support
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    const parsed = JSON.parse(trimmed)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      throw new MetricsImportError("Invalid JSON syntax in metrics import payload.")
+    }
     const items = Array.isArray(parsed) ? parsed : [parsed]
     const rows: ImportedMetricRow[] = []
     for (const item of items) {
-      const projectId = String(item.projectId ?? item.id ?? "").trim()
-      const platform = normalizePlatform(String(item.platform ?? "yt"))
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      const projectId = String(rec.projectId ?? rec.id ?? "").trim()
+      const platform = normalizePlatform(String(rec.platform ?? "yt"))
       if (!projectId || !platform) continue
       rows.push({
         projectId,
         platform,
         metrics: {
-          url: item.url ? String(item.url) : undefined,
-          publishedAt: item.publishedAt ? String(item.publishedAt) : undefined,
-          views: Number(item.views ?? 0),
-          likes: Number(item.likes ?? 0),
-          comments: Number(item.comments ?? 0),
-          shares: Number(item.shares ?? 0),
-          saves: Number(item.saves ?? 0),
-          followersGained: Number(item.followersGained ?? item.followers ?? 0),
+          url: rec.url ? String(rec.url) : undefined,
+          publishedAt: rec.publishedAt ? String(rec.publishedAt) : undefined,
+          views: Number(rec.views ?? 0),
+          likes: Number(rec.likes ?? 0),
+          comments: Number(rec.comments ?? 0),
+          shares: Number(rec.shares ?? 0),
+          saves: Number(rec.saves ?? 0),
+          followersGained: Number(rec.followersGained ?? rec.followers ?? 0),
           avgWatchPercent:
-            item.avgWatchPercent !== undefined ? Number(item.avgWatchPercent) : undefined,
-          ctrPercent: item.ctrPercent !== undefined ? Number(item.ctrPercent) : undefined,
-          notes: item.notes ? String(item.notes) : undefined,
+            rec.avgWatchPercent !== undefined ? Number(rec.avgWatchPercent) : undefined,
+          ctrPercent: rec.ctrPercent !== undefined ? Number(rec.ctrPercent) : undefined,
+          notes: rec.notes ? String(rec.notes) : undefined,
           source: "csv",
         },
       })

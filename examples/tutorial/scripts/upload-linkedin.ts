@@ -149,7 +149,7 @@ Examples:
       : isPublish
         ? config.linkedin?.visibility || "PUBLIC"
         : "CONNECTIONS"
-  const lifecycleState: "PUBLISHED" | "DRAFT" = isPublish ? "PUBLISHED" : isOrg ? "DRAFT" : "DRAFT"
+  const lifecycleState: "PUBLISHED" | "DRAFT" = isPublish ? "PUBLISHED" : "DRAFT"
 
   console.log(`\n======================================================`)
   console.log(`💼 LinkedIn Video Submission: ${id}`)
@@ -283,6 +283,8 @@ Examples:
     throw new Error(`LinkedIn finalizeUpload failed (${finRes.status}): ${await finRes.text()}`)
   }
 
+  let isAvailable = false
+  let lastStatus = "UNKNOWN"
   for (let attempt = 1; attempt <= 24; attempt++) {
     await sleep(5000)
     const statusRes = await fetch(`https://api.linkedin.com/rest/videos/${encodeURIComponent(videoUrn)}`, {
@@ -290,11 +292,18 @@ Examples:
     })
     if (!statusRes.ok) continue
     const statusData = (await statusRes.json()) as { status?: string }
-    console.log(`[LinkedIn] Video status (${attempt}/24): ${statusData.status}`)
-    if (statusData.status === "AVAILABLE") break
-    if (statusData.status === "PROCESSING_FAILED") {
+    lastStatus = statusData.status || "UNKNOWN"
+    console.log(`[LinkedIn] Video status (${attempt}/24): ${lastStatus}`)
+    if (lastStatus === "AVAILABLE") {
+      isAvailable = true
+      break
+    }
+    if (lastStatus === "PROCESSING_FAILED") {
       throw new Error(`LinkedIn video processing failed for ${videoUrn}`)
     }
+  }
+  if (!isAvailable) {
+    throw new Error(`Timed out waiting for LinkedIn video ${videoUrn} to become AVAILABLE (last status: ${lastStatus}).`)
   }
 
   // 4. Create Post

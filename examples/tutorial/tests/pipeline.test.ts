@@ -208,18 +208,32 @@ describe("Automated Generation & Multi-Platform Social Pipeline", () => {
       expect(shouldUploadPlatform(state, "demo", "yt", { publish: true }).run).toBe(false)
       expect(shouldUploadPlatform(state, "demo", "yt", { publish: true, force: true }).run).toBe(true)
 
-      // Failed -> allow retry
+      // Failed -> skip by default, allow retry only with --retry-failed or --force
       recordUpload(state, "demo", "ig", { status: "failed", mode: "safe", error: "401" })
+      expect(shouldUploadPlatform(state, "demo", "ig").run).toBe(false)
       expect(shouldUploadPlatform(state, "demo", "ig", { retryFailed: true }).run).toBe(true)
+      expect(shouldUploadPlatform(state, "demo", "ig", { force: true }).run).toBe(true)
 
       savePipelineState(statePath, state)
       const reloaded = loadPipelineState(statePath)
       expect(reloaded.projects.demo?.uploads.yt?.status).toBe("published")
 
-      const audit = auditPipelineEnv(tmpDir, { GEMINI_API_KEY: "test", X_ACCESS_TOKEN: "tok" })
+      const audit = auditPipelineEnv(tmpDir, {
+        GEMINI_API_KEY: "test",
+        X_ACCESS_TOKEN: "tok",
+        TIKTOK_CLIENT_KEY: "tt-key",
+        TIKTOK_CLIENT_SECRET: "tt-sec",
+      })
       expect(audit.find((r) => r.service.startsWith("X / Twitter"))?.configured).toBe(true)
       expect(audit.find((r) => r.service.startsWith("AI Script"))?.configured).toBe(true)
+      expect(audit.find((r) => r.service.startsWith("TikTok"))?.configured).toBe(true)
       expect(audit.find((r) => r.service.startsWith("YouTube"))?.configured).toBe(false)
+
+      // Also detects .tiktok-token.json when env keys are absent
+      writeFileSync(join(tmpDir, ".tiktok-token.json"), JSON.stringify({ access_token: "act.123" }))
+      const auditWithFile = auditPipelineEnv(tmpDir, {})
+      expect(auditWithFile.find((r) => r.service.startsWith("TikTok"))?.configured).toBe(true)
+      expect(auditWithFile.find((r) => r.service.startsWith("TikTok"))?.detail).toContain(".tiktok-token.json")
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })
     }

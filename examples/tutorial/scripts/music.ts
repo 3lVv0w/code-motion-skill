@@ -365,6 +365,14 @@ async function checkAceStepHealth(baseUrl: string): Promise<boolean> {
   }
 }
 
+function isSameOriginUrl(targetUrl: string, baseUrl: string): boolean {
+  try {
+    return new URL(targetUrl).origin === new URL(baseUrl).origin
+  } catch {
+    return false
+  }
+}
+
 async function generateWithAceStepLocal(spec: ResolvedMusicSpec, rawPath: string): Promise<void> {
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   if (spec.acestepApiKey) headers.Authorization = `Bearer ${spec.acestepApiKey}`
@@ -450,7 +458,10 @@ async function generateWithAceStepLocal(spec: ResolvedMusicSpec, rawPath: string
       ? `${spec.acestepUrl}${audioPathOrUrl}`
       : `${spec.acestepUrl}/v1/audio?path=${encodeURIComponent(audioPathOrUrl)}`
 
-  const audioRes = await fetch(downloadUrl, { headers })
+  const audioRes = await fetch(
+    downloadUrl,
+    isSameOriginUrl(downloadUrl, spec.acestepUrl) ? { headers } : undefined
+  )
   if (!audioRes.ok) {
     throw new Error(`Failed to download ACE-Step audio from ${downloadUrl} (${audioRes.status})`)
   }
@@ -551,7 +562,10 @@ async function generateWithAceStepHf(spec: ResolvedMusicSpec, rawPath: string): 
     throw new Error(`Could not find audio file URL in HF Space output: ${completePayload.slice(0, 300)}`)
   }
 
-  const audioRes = await fetch(audioUrl, { headers })
+  const audioRes = await fetch(
+    audioUrl,
+    isSameOriginUrl(audioUrl, baseUrl) ? { headers } : undefined
+  )
   if (!audioRes.ok) {
     throw new Error(`Failed to download HF Space audio (${audioRes.status})`)
   }
