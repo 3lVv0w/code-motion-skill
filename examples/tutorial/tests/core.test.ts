@@ -786,7 +786,8 @@ describe("brandOverlay & social footer", () => {
     expect(enLate.ctaActive).toBe(true)
     expect(enLate.ctaEnter).toBeGreaterThan(0.9)
     expect(enLate.ctaHeadline).toContain("Subscribe")
-    expect(enLate.ctaSubtext).toContain("YT @KMVSD")
+    const expectedYtHandle = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
+    expect(enLate.ctaSubtext).toContain(`YT ${expectedYtHandle}`)
     expect(enLate.ctaSubtext).toContain("TT @kmvsd.motion")
     expect(enLate.ctaSubtext).toContain("IG @krseisenh")
     expect(enLate.ctaSubtext).toContain("FB krseisenh.m.vivek")
@@ -881,15 +882,17 @@ describe("brandOverlay & social footer", () => {
   })
 
   test("appendBrandFooter adds adaptive copyright and Subscribe/Follow invite without duplication", () => {
+    const expectedYtUrl = process.env.REMOTION_YOUTUBE_URL?.trim() || "https://www.youtube.com/@KMVSD"
+    const expectedYtHandle = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
     const defaultYt = appendBrandFooter("Default accounts check.", "youtube")
-    expect(defaultYt).toContain("https://www.youtube.com/@KMVSD")
+    expect(defaultYt).toContain(expectedYtUrl)
     expect(defaultYt).toContain("https://www.tiktok.com/@kmvsd.motion")
     expect(defaultYt).toContain("https://www.instagram.com/krseisenh/")
     expect(defaultYt).toContain("https://www.facebook.com/krseisenh.m.vivek/")
     expect(defaultYt).toContain("© 2026 KMVSD")
 
     const defaultIg = appendBrandFooter("Default accounts check.", "instagram")
-    expect(defaultIg).toContain("YT: @KMVSD")
+    expect(defaultIg).toContain(`YT: ${expectedYtHandle}`)
     expect(defaultIg).toContain("TT: @kmvsd.motion")
     expect(defaultIg).toContain("IG: @krseisenh")
     expect(defaultIg).toContain("FB: krseisenh.m.vivek")
@@ -1082,6 +1085,15 @@ describe("layout.js, sfx.js, variants and captions alignment", () => {
 
     const parsedAlreadySquared = parseVariantArgs(["tutorial-square", "--square"])
     expect(parsedAlreadySquared.suffix).toBeUndefined()
+
+    const parsed4k = parseVariantArgs(["tutorial", "--4k"])
+    expect(parsed4k.dimensions).toEqual({ width: 3840, height: 2160 })
+
+    const parsed1080p = parseVariantArgs(["tutorial", "--1080p"])
+    expect(parsed1080p.dimensions).toEqual({ width: 1920, height: 1080 })
+
+    const parsedCustomDims = parseVariantArgs(["tutorial", "--width", "2560", "--height", "1440"])
+    expect(parsedCustomDims.dimensions).toEqual({ width: 2560, height: 1440 })
 
     expect(() => parseVariantArgs(["tutorial", "--aspect", "4:3"])).toThrow(/Unsupported --aspect/)
 

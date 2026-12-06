@@ -3,8 +3,18 @@ import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { type CaptionTrack, trackToSrt } from "./captions-lib"
 import { detectContentLanguage, loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
+import {
+  buildYouTubeCaptionMultipart,
+  buildYouTubeUploadUrl,
+  injectSectionsIntoDescription,
+  parseCliCaptionSpecs,
+  resolveYouTubeCaptionTracks,
+  resolveYouTubeChannelProfile,
+  resolveYouTubeSections,
+  resolveYouTubeThumbnailPath,
+  resolveYouTubeTokenPath,
+} from "./youtube-meta"
 
 const root = join(import.meta.dir, "..")
 loadSocialEnv(root)
@@ -18,6 +28,9 @@ if ((!id && !isAuthOnly) || flags.help || flags.h) {
 Usage: bun run upload:yt <projectId> [options]
 
 Options:
+  --channel <profile>  YouTube channel profile & token (e.g. kmvsd-motion aligned with TikTok @kmvsd.motion, or kmvsd)
+  --no-notify          Disable subscriber feed notifications (notifySubscribers=false; great for off-niche tests)
+  --thumbnail <file>   Override custom thumbnail path (otherwise prefers out/<id>-thumb.png over raw frame stills)
   --vertical           Upload vertical 9:16 video (default: true for Shorts)
   --landscape          Upload 16:9 landscape video
   --square             Upload 1:1 square video
@@ -26,24 +39,28 @@ Options:
   --desc "<text>"      Override description
   --comment "<text>"   Post an automatic first engagement comment after upload
   --lang <en|th>       Override YouTube defaultLanguage (auto-detected if omitted)
-  --no-srt             Skip uploading native .srt captions even when present
+  --sections <file>    Load YouTube Sections/Chapters from a JSON file (auto-detected from social.json / narration.json)
+  --no-sections        Skip injecting YouTube Sections/Chapters timestamps into description
+  --cc <lang:file>     Upload Closed Captions (repeatable or comma-separated, e.g. --cc th:out/a.th.srt,en:out/a.en.srt)
+  --cc-langs <list>    Filter auto-discovered CC languages (e.g. --cc-langs th,en,ja)
+  --no-cc / --no-srt   Skip uploading native Closed Captions (.srt / .vtt)
   --no-comment         Skip posting the automatic first comment
   --privacy <status>   private | public | unlisted (must be private if scheduled)
   --publish            Publish as public immediately (default safe mode is private or scheduled)
   --dry-run            Validate credentials, files, and payload without uploading
-  --auth-only          Run OAuth authorization flow and save token only
+  --auth-only          Run OAuth authorization flow and save token only (combine with --channel kmvsd-motion)
 
 Examples:
-  bun run upload:yt --auth-only
-  bun run upload:yt time-zones --dry-run
+  bun run upload:yt --auth-only --channel kmvsd-motion
+  bun run upload:yt isan-ghost-ep01 --channel kmvsd-motion --dry-run
+  bun run upload:yt time-zones --no-notify --dry-run
+  bun run upload:yt saphan-nam --landscape --cc th:out/saphan-nam.th.srt,en:out/saphan-nam.en.srt --dry-run
   bun run upload:yt time-zones --schedule "2026-10-26T15:30:00Z"
 `)
   process.exit(0)
 }
 
-const tokenPath = join(root, ".youtube-token.json")
-
-function writeYouTubeTokenFile(tokens: Record<string, unknown>) {
+function writeYouTubeTokenFile(tokenPath: string, tokens: Record<string, unknown>) {
   writeFileSync(tokenPath, JSON.stringify(tokens, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)
@@ -70,7 +87,9 @@ if ((!clientId || !clientSecret) && existsSync(clientSecretsPath)) {
   }
 }
 
-async function getValidAccessToken(): Promise<string> {
+async function getValidAccessToken(channelArg?: string): Promise<string> {
+  const channelProfile = resolveYouTubeChannelProfile(channelArg, process.env)
+  const tokenPath = resolveYouTubeTokenPath(root, channelProfile.id, process.env)
   if (!clientId || !clientSecret) {
     throw new Error(
       `YouTube OAuth credentials missing!\n` +
@@ -93,7 +112,7 @@ async function getValidAccessToken(): Promise<string> {
 
       // If refresh token exists, refresh
       if (tokenData.refresh_token) {
-        console.log(`[YouTube] Refreshing expired access token...`)
+        console.log(`[YouTube:${channelProfile.id}] Refreshing expired access token...`)
         const refreshRes = await fetch("https://oauth2.googleapis.com/token", {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -109,27 +128,31 @@ async function getValidAccessToken(): Promise<string> {
           const fresh = await refreshRes.json()
           tokenData.access_token = fresh.access_token
           tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
-          writeYouTubeTokenFile(tokenData)
-          console.log(`[YouTube] Token refreshed successfully.`)
+          writeYouTubeTokenFile(tokenPath, tokenData)
+          console.log(`[YouTube:${channelProfile.id}] Token refreshed successfully.`)
           return tokenData.access_token
         } else {
           const errText = await refreshRes.text()
-          console.warn(`[YouTube] Token refresh failed (${errText}), re-authenticating...`)
+          console.warn(`[YouTube:${channelProfile.id}] Token refresh failed (${errText}), re-authenticating...`)
         }
       }
     } catch (err) {
-      console.warn(`[YouTube] Existing token invalid, re-authenticating...`)
+      console.warn(`[YouTube:${channelProfile.id}] Existing token invalid, re-authenticating...`)
     }
   }
 
   // 2. Interactive OAuth Flow
   console.log(`\n======================================================`)
   console.log(`🔑 YouTube Studio OAuth 2.0 Authorization Required`)
+  console.log(`   Channel Profile: ${channelProfile.id} (${channelProfile.handle})`)
+  console.log(`   Token File:      ${channelProfile.tokenFileName}`)
+  console.log(`   👉 Select your "${channelProfile.handle}" Brand Channel in Google's account picker!`)
   console.log(`======================================================`)
 
   const scopes = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
   ]
   const state = randomBytes(16).toString("hex")
   const authUrl =
@@ -222,19 +245,19 @@ async function getValidAccessToken(): Promise<string> {
           expires_in: number
         }
         tokens.expiry_date = Date.now() + tokens.expires_in * 1000
-        writeYouTubeTokenFile(tokens)
+        writeYouTubeTokenFile(tokenPath, tokens)
 
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
         res.end(`
           <html>
             <body style="font-family: system-ui, sans-serif; text-align: center; padding: 60px; background: #0f0f0f; color: #fff;">
               <h1 style="color: #4ade80;">🎉 Authorization Successful!</h1>
-              <p style="font-size: 18px; color: #aaa;">Your YouTube Studio credentials have been saved.</p>
+              <p style="font-size: 18px; color: #aaa;">YouTube channel profile <strong>${channelProfile.handle}</strong> saved to <code>${channelProfile.tokenFileName}</code>.</p>
               <p>You can close this tab and return to your terminal.</p>
             </body>
           </html>
         `)
-        console.log(`[YouTube] ✅ Authorization complete. Tokens saved to .youtube-token.json\n`)
+        console.log(`[YouTube:${channelProfile.id}] ✅ Authorization complete. Tokens saved to ${channelProfile.tokenFileName}\n`)
         finish(null, tokens.access_token)
       } catch (e) {
         finish(e instanceof Error ? e : new Error(String(e)))
@@ -264,14 +287,26 @@ async function getValidAccessToken(): Promise<string> {
 }
 
 async function run() {
+  const cliChannel = typeof flags.channel === "string" ? flags.channel : undefined
   if (isAuthOnly) {
-    console.log(`[YouTube] Running authorization-only flow...`)
-    await getValidAccessToken()
-    console.log(`[YouTube] Authorization verified and token ready.`)
+    const profile = resolveYouTubeChannelProfile(cliChannel, process.env)
+    console.log(`[YouTube] Running authorization-only flow for channel "${profile.id}" (${profile.handle})...`)
+    await getValidAccessToken(profile.id)
+    console.log(`[YouTube] Authorization verified and token ready (${profile.tokenFileName}).`)
     process.exit(0)
   }
 
   const { config, projectDir } = loadSocialConfig(root, id!)
+  const channelProfile = resolveYouTubeChannelProfile(cliChannel ?? config.youtube?.channel, process.env)
+  const tokenPath = resolveYouTubeTokenPath(root, channelProfile.id, process.env)
+  const notifySubscribers = flags["no-notify"] ? false : config.youtube?.notifySubscribers !== false
+  const uploadEndpoint = buildYouTubeUploadUrl({ notifySubscribers })
+  const resolvedThumb = resolveYouTubeThumbnailPath({
+    projectDir,
+    id: id!,
+    cliThumbnail: typeof flags.thumbnail === "string" ? flags.thumbnail : undefined,
+    configThumbnail: config.files?.thumbnail,
+  })
 
   // 1. Resolve Video File Path
   const isSquare = Boolean(flags.square)
@@ -293,9 +328,9 @@ async function run() {
 
   const fileSize = statSync(videoPath).size
 
-  // 2. Resolve Metadata
+  // 2. Resolve Metadata, YouTube Sections (Chapters) & Multi-Language CC Captions
   const title = (flags.title as string) || config.youtube?.title || `${id} #shorts`
-  const description = (flags.desc as string) || (flags.description as string) || config.youtube?.description || ""
+  let description = (flags.desc as string) || (flags.description as string) || config.youtube?.description || ""
   const tags = flags.tags ? (flags.tags as string).split(",").map((s) => s.trim()) : config.youtube?.tags || []
   const categoryId = config.youtube?.categoryId || "27"
   const scheduleTime = (flags.schedule as string) || config.youtube?.publishAt
@@ -308,38 +343,48 @@ async function run() {
       ? undefined
       : (typeof flags.comment === "string" && flags.comment.trim()) || config.youtube?.pinnedComment?.trim()
 
-  // Resolve SRT subtitle source (existing .srt file or synthesize from <id>-captions.json)
-  let srtContent: string | undefined
-  let srtSourceLabel = ""
-  if (!flags["no-srt"]) {
-    const srtCandidates = [
-      config.files?.srt ? join(projectDir, config.files.srt) : "",
-      join(projectDir, "out", `${id}.srt`),
-      join(root, "out", `${id}.srt`),
-    ].filter(Boolean)
-    const foundSrt = srtCandidates.find((p) => existsSync(p))
-    if (foundSrt) {
-      srtContent = readFileSync(foundSrt, "utf8")
-      srtSourceLabel = foundSrt
-    } else {
-      const capCandidates = [
-        join(projectDir, `${id}-captions.json`),
-        join(root, "public", `${id}-captions.json`),
-      ]
-      const foundCap = capCandidates.find((p) => existsSync(p))
-      if (foundCap) {
-        try {
-          const track = JSON.parse(readFileSync(foundCap, "utf8")) as CaptionTrack
-          if (Array.isArray(track?.words) && track.words.length > 0) {
-            srtContent = trackToSrt(track)
-            srtSourceLabel = `${foundCap} (converted to SRT)`
-          }
-        } catch {
-          // Ignore malformed captions json
-        }
-      }
-    }
+  // Resolve YouTube Video Sections / Chapters and inject cleanly into description
+  const sectionsResult = flags["no-sections"]
+    ? { sections: [], formattedBlock: "", warnings: [], validForYouTube: false, source: undefined }
+    : resolveYouTubeSections({
+        id: id!,
+        root,
+        projectDir,
+        sectionsFileFlag: typeof flags.sections === "string" ? flags.sections : undefined,
+        configSections: config.youtube?.sections,
+        configChapters: config.youtube?.chapters,
+      })
+
+  let sectionsInjected = false
+  if (sectionsResult.sections.length > 0) {
+    const merged = injectSectionsIntoDescription(description, sectionsResult.formattedBlock, {
+      heading: config.youtube?.sectionsHeading,
+    })
+    description = merged.description
+    sectionsInjected = merged.injected
+    if (merged.warning) sectionsResult.warnings.push(merged.warning)
   }
+
+  // Resolve Multi-Language Closed Captions (CC) tracks
+  const skipCaptions = Boolean(flags["no-srt"] || flags["no-cc"])
+  const cliCaptionSpecs = skipCaptions ? [] : parseCliCaptionSpecs(process.argv.slice(2))
+  const filterLangs =
+    typeof flags["cc-langs"] === "string"
+      ? flags["cc-langs"].split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined
+  const captionTracks = skipCaptions
+    ? []
+    : resolveYouTubeCaptionTracks({
+        id: id!,
+        root,
+        projectDir,
+        defaultLanguage,
+        cliSpecs: cliCaptionSpecs,
+        configCaptions: config.youtube?.captions,
+        configFilesCaptions: config.files?.captions,
+        configDefaultSrt: config.files?.srt,
+        filterLangs,
+      })
 
   let privacyStatus =
     (flags.privacy as "public" | "private" | "unlisted") ||
@@ -372,9 +417,19 @@ async function run() {
   console.log(`\n======================================================`)
   console.log(`🎬 YouTube Studio Submission & Scheduling: ${id}`)
   console.log(`======================================================`)
+  console.log(
+    `📺 Channel: ${channelProfile.handle} (profile: ${channelProfile.id}${channelProfile.alignedTikTok ? `, aligned with TikTok ${channelProfile.alignedTikTok}` : ""})`
+  )
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
   console.log(`📐 Aspect: ${isSquare ? "1:1 Square" : isVertical ? "9:16 Vertical (Shorts)" : "16:9 Landscape"}`)
   console.log(`🏷️ Title: "${title}"`)
+  console.log(`🔔 Notify Subscribers: ${notifySubscribers ? "yes" : "no (--no-notify / notifySubscribers=false)"}`)
+  console.log(
+    `🖼️ Thumbnail: ${resolvedThumb.path ? `${resolvedThumb.path} [${resolvedThumb.source}]` : "— (none; run `bun run thumbnail " + id + "`)"}`
+  )
+  if (resolvedThumb.warning) {
+    console.warn(`   ⚠️ ${resolvedThumb.warning}`)
+  }
   console.log(`🔒 Privacy: ${privacyStatus}`)
   if (status.publishAt) {
     console.log(`⏰ Scheduled Publish Time: ${status.publishAt}`)
@@ -386,22 +441,47 @@ async function run() {
     console.log(`\n🔍 [DRY RUN] Request Payload:`)
     console.log(JSON.stringify(payload, null, 2))
     console.log(`- Detected Language: ${defaultLanguage}`)
-    console.log(`- Native Captions (.srt): ${srtContent ? `✅ Ready (${srtSourceLabel})` : "⚠️ None found"}`)
+    if (sectionsResult.sections.length > 0) {
+      const statusTag = sectionsResult.validForYouTube ? "✅ Valid for YouTube Chapters" : "⚠️ Warning (check YouTube rules)"
+      console.log(
+        `- Video Sections (${sectionsResult.sections.length}): ${statusTag} [${sectionsInjected ? "injected" : "already in description"}] (source: ${sectionsResult.source})`
+      )
+      for (const sec of sectionsResult.sections) {
+        console.log(`    ${sec.timestamp}  ${sec.title}`)
+      }
+      for (const w of sectionsResult.warnings) {
+        console.warn(`    ⚠️ ${w}`)
+      }
+    } else {
+      console.log(`- Video Sections: — (none configured)`)
+    }
+    if (captionTracks.length > 0) {
+      console.log(`- Closed Captions / CC (${captionTracks.length} language${captionTracks.length > 1 ? "s" : ""}):`)
+      for (const track of captionTracks) {
+        console.log(`    ✅ [${track.lang}] ${track.name} (${track.format.toUpperCase()}) <- ${track.sourceLabel}`)
+      }
+    } else {
+      console.log(`- Closed Captions / CC: ⚠️ None found`)
+    }
+    console.log(`- Upload Endpoint: ${uploadEndpoint}`)
     console.log(`- Auto First Comment: ${firstComment ? `✅ "${firstComment}"` : "— (none configured)"}`)
     console.log(`\nOAuth Credentials check:`)
+    console.log(`- Channel Profile: ${channelProfile.id} (${channelProfile.handle})`)
     console.log(`- Client ID: ${clientId ? "✅ Present (" + clientId.slice(0, 12) + "...)" : "❌ Missing"}`)
     console.log(`- Client Secret: ${clientSecret ? "✅ Present" : "❌ Missing"}`)
-    console.log(`- Stored Token: ${existsSync(tokenPath) ? "✅ Present (.youtube-token.json)" : "⚠️ Not yet generated"}`)
+    console.log(
+      `- Stored Token: ${existsSync(tokenPath) ? `✅ Present (${channelProfile.tokenFileName})` : `⚠️ Not yet generated (run \`bun run upload:yt --auth-only --channel ${channelProfile.id}\`)`}`
+    )
     console.log(`\n✅ Dry-run complete. Everything is configured and ready for live upload.`)
     return
   }
 
   // 3. Authenticate
-  const accessToken = await getValidAccessToken()
+  const accessToken = await getValidAccessToken(channelProfile.id)
 
   // 4. Initiate Resumable Upload
-  console.log(`\n[YouTube] 1/3 Initializing resumable upload session...`)
-  const initRes = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+  console.log(`\n[YouTube:${channelProfile.id}] 1/3 Initializing resumable upload session...`)
+  const initRes = await fetch(uploadEndpoint, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -442,15 +522,13 @@ async function run() {
   const videoId = videoData.id
   console.log(`[YouTube] ✅ Video uploaded successfully! Video ID: ${videoId}`)
 
-  // 6. Upload Custom Thumbnail (prefer dedicated `bun run thumbnail` output, fallback to config / frame 4)
-  const thumbCandidates = [
-    config.files?.thumbnail ? join(projectDir, config.files.thumbnail) : "",
-    join(projectDir, "out", `${id}-thumb.png`),
-    join(projectDir, "out", `${id}-4.png`),
-  ].filter(Boolean)
-  const thumbPath = thumbCandidates.find((p) => existsSync(p))
+  // 6. Upload Custom Thumbnail (prefers dedicated `bun run thumbnail` cover over raw frame stills)
+  const thumbPath = resolvedThumb.path
   if (thumbPath) {
-    console.log(`[YouTube] 3/5 Uploading custom thumbnail from ${thumbPath}...`)
+    console.log(`[YouTube:${channelProfile.id}] 3/5 Uploading custom thumbnail from ${thumbPath} [${resolvedThumb.source}]...`)
+    if (resolvedThumb.warning) {
+      console.warn(`[YouTube:${channelProfile.id}] ⚠️ ${resolvedThumb.warning}`)
+    }
     try {
       const thumbBuffer = readFileSync(thumbPath)
       const thumbRes = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, {
@@ -474,46 +552,32 @@ async function run() {
     console.log(`[YouTube] 3/5 No custom thumbnail found (run \`bun run thumbnail ${id}\` to create one).`)
   }
 
-  // 7. Upload Native SRT Captions for YouTube SEO (if available)
-  if (srtContent) {
-    console.log(`[YouTube] 4/5 Uploading native ${defaultLanguage} SRT captions...`)
-    try {
-      const boundary = `code_motion_${randomBytes(8).toString("hex")}`
-      const metaPart = JSON.stringify({
-        snippet: {
-          videoId,
-          language: defaultLanguage,
-          name: defaultLanguage === "th" ? "Thai" : "English",
-          isDraft: false,
-        },
-      })
-      const multipartBody =
-        `--${boundary}\r\n` +
-        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-        `${metaPart}\r\n` +
-        `--${boundary}\r\n` +
-        `Content-Type: application/octet-stream\r\n\r\n` +
-        `${srtContent}\r\n` +
-        `--${boundary}--\r\n`
-      const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": `multipart/related; boundary=${boundary}`,
-        },
-        body: multipartBody,
-      })
-      if (capRes.ok) {
-        console.log(`[YouTube] ✅ Native SRT captions uploaded.`)
-      } else {
-        const capErr = await capRes.text()
-        console.warn(`[YouTube] ⚠️ Caption upload returned ${capRes.status}: ${capErr}`)
+  // 7. Upload Multi-Language Native Closed Captions (SRT / VTT) for YouTube SEO & Accessibility
+  if (captionTracks.length > 0) {
+    console.log(`[YouTube] 4/5 Uploading ${captionTracks.length} Closed Caption (CC) track${captionTracks.length > 1 ? "s" : ""}...`)
+    for (const [idx, track] of captionTracks.entries()) {
+      try {
+        const { contentType, body } = buildYouTubeCaptionMultipart(videoId, track)
+        const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": contentType,
+          },
+          body,
+        })
+        if (capRes.ok) {
+          console.log(`[YouTube]   ✅ (${idx + 1}/${captionTracks.length}) [${track.lang}] ${track.name} (${track.format.toUpperCase()}) uploaded.`)
+        } else {
+          const capErr = await capRes.text()
+          console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] returned ${capRes.status}: ${capErr}`)
+        }
+      } catch (cErr) {
+        console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] upload error:`, cErr)
       }
-    } catch (cErr) {
-      console.warn(`[YouTube] ⚠️ Caption upload error:`, cErr)
     }
   } else {
-    console.log(`[YouTube] 4/5 No SRT caption track found, skipping native captions.`)
+    console.log(`[YouTube] 4/5 No CC caption tracks found, skipping native captions.`)
   }
 
   // 8. Post Automatic First Engagement Comment (if configured)

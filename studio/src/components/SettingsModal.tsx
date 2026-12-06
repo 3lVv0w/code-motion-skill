@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useEffect, useState } from "react"
 import type { StyleMeta } from "../../lib/scanner"
 import type {
   CloudStorageProvider,
@@ -37,6 +37,7 @@ interface Props {
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+    googleDriveCredentials?: { clientId?: string; clientSecret?: string; clear?: boolean }
     reset?: boolean
   }) => Promise<void>
   onPushCloudSync: (opts?: { projectId?: string; dryRun?: boolean }) => Promise<{
@@ -95,6 +96,12 @@ const PROVIDER_META: Record<
     hint: string
   }
 > = {
+  gdrive: {
+    label: "Google Drive (OAuth 2.0 · Direct Folder Sync)",
+    endpointPlaceholder: "",
+    regionPlaceholder: "",
+    hint: "Syncs Studio state, source code, and rendered MP4s straight to a browsable folder in your Google Drive using OAuth 2.0 (drive.file scope).",
+  },
   r2: {
     label: "Cloudflare R2 (S3 API · Zero Egress)",
     endpointPlaceholder: "https://<account-id>.r2.cloudflarestorage.com",
@@ -171,6 +178,22 @@ export function SettingsModal({
   const [goalForm, setGoalForm] = useState({ ...goals })
   const [accessKeyInput, setAccessKeyInput] = useState("")
   const [secretKeyInput, setSecretKeyInput] = useState("")
+  const [gdriveClientIdInput, setGdriveClientIdInput] = useState("")
+  const [gdriveClientSecretInput, setGdriveClientSecretInput] = useState("")
+  const [gdriveBusy, setGdriveBusy] = useState(false)
+  const [copiedRedirect, setCopiedRedirect] = useState(false)
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return
+      if (ev.data && typeof ev.data === "object" && (ev.data as { type?: string }).type === "gdrive-oauth-connected") {
+        void onRefreshState()
+        setSyncFeedback({ ok: true, text: "Google Drive connected — ready to test or push workspace." })
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [onRefreshState])
 
   const [saving, setSaving] = useState(false)
   const [testingCloud, setTestingCloud] = useState(false)
@@ -187,12 +210,16 @@ export function SettingsModal({
 
   const persistCurrentSettings = async (extra?: {
     clearCredentials?: boolean
+    clearGoogleDriveCredentials?: boolean
     reset?: boolean
   }) => {
     setSaving(true)
     setErr(null)
     try {
       const hasNewCreds = Boolean(accessKeyInput.trim() || secretKeyInput.trim())
+      const hasNewGdriveCreds = Boolean(
+        gdriveClientIdInput.trim() || gdriveClientSecretInput.trim()
+      )
       await onSaveSettings({
         general,
         remotion,
@@ -208,16 +235,68 @@ export function SettingsModal({
                 },
               }
             : {}),
+        ...(extra?.clearGoogleDriveCredentials
+          ? { googleDriveCredentials: { clear: true } }
+          : hasNewGdriveCreds
+            ? {
+                googleDriveCredentials: {
+                  clientId: gdriveClientIdInput.trim() || undefined,
+                  clientSecret: gdriveClientSecretInput.trim() || undefined,
+                },
+              }
+            : {}),
         ...(extra?.reset ? { reset: true } : {}),
       })
       setAccessKeyInput("")
       setSecretKeyInput("")
+      setGdriveClientIdInput("")
+      setGdriveClientSecretInput("")
       return true
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       return false
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleConnectGoogleDrive = async () => {
+    setErr(null)
+    if (gdriveClientIdInput.trim() || gdriveClientSecretInput.trim()) {
+      const ok = await persistCurrentSettings()
+      if (!ok) return
+    }
+    const popup = window.open(
+      "/api/gdrive/auth/start",
+      "studio-gdrive-oauth",
+      "width=560,height=720,menubar=no,toolbar=no"
+    )
+    if (!popup) {
+      window.location.href = "/api/gdrive/auth/start"
+    }
+  }
+
+  const handleDisconnectGoogleDrive = async () => {
+    setGdriveBusy(true)
+    setErr(null)
+    try {
+      await api.disconnectGoogleDrive()
+      await onRefreshState()
+      setSyncFeedback({ ok: true, text: "Disconnected Google Drive OAuth token." })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setGdriveBusy(false)
+    }
+  }
+
+  const handleCopyRedirectUri = async () => {
+    try {
+      await navigator.clipboard.writeText(cloudSync.googleDrive.redirectUri)
+      setCopiedRedirect(true)
+      window.setTimeout(() => setCopiedRedirect(false), 1800)
+    } catch {
+      // ignore clipboard errors
     }
   }
 
@@ -310,7 +389,7 @@ export function SettingsModal({
       endpoint:
         nextProvider === "gcs" && !prev.endpoint
           ? "https://storage.googleapis.com"
-          : nextProvider === "local-mirror"
+          : nextProvider === "local-mirror" || nextProvider === "gdrive"
             ? ""
             : prev.endpoint,
     }))
@@ -721,7 +800,46 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  {cloud.provider === "local-mirror" ? (
+                  {cloud.provider === "gdrive" ? (
+                    <>
+                      <div className="field">
+                        <label>Google Drive Folder Name / Prefix</label>
+                        <input
+                          className="input"
+                          value={cloud.prefix}
+                          onChange={(e) => setCloud((p) => ({ ...p, prefix: e.target.value }))}
+                          placeholder="code-motion-studio"
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Max File Size (MB)</label>
+                        <input
+                          className="input"
+                          type="number"
+                          min="1"
+                          max="4096"
+                          value={cloud.maxFileSizeMB}
+                          onChange={(e) =>
+                            setCloud((p) => ({
+                              ...p,
+                              maxFileSizeMB: Math.max(1, Number(e.target.value) || 250),
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="field full">
+                        <label>Target Drive Folder ID or URL (optional)</label>
+                        <input
+                          className="input"
+                          value={cloud.googleDriveFolderId ?? ""}
+                          onChange={(e) =>
+                            setCloud((p) => ({ ...p, googleDriveFolderId: e.target.value }))
+                          }
+                          placeholder="Leave blank to auto-create My Drive/<prefix>, or paste a Drive folder URL/ID"
+                        />
+                      </div>
+                    </>
+                  ) : cloud.provider === "local-mirror" ? (
                     <>
                       <div className="field full">
                         <label>Local Synced Folder Path</label>
@@ -832,7 +950,149 @@ export function SettingsModal({
                   )}
                 </div>
 
-                {cloud.provider !== "local-mirror" && (
+                {cloud.provider === "gdrive" && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      paddingTop: 12,
+                      borderTop: "1px solid var(--border-hairline)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 600 }}>
+                          Google Drive OAuth 2.0 Connection (<code>projects/.gdrive-token.json</code>)
+                        </div>
+                        <div style={{ fontSize: 10, color: "var(--ink-muted)", marginTop: 2 }}>
+                          OAuth client:{" "}
+                          <strong>{cloudSync.googleDrive.clientSource.toUpperCase()}</strong>
+                          {cloudSync.googleDrive.clientIdPreview
+                            ? ` (${cloudSync.googleDrive.clientIdPreview})`
+                            : " — add Client ID & Secret below or in client_secrets.json"}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <span
+                          className={`pill ${cloudSync.googleDrive.connected ? "lime" : "amber"}`}
+                        >
+                          {cloudSync.googleDrive.connected
+                            ? `CONNECTED${cloudSync.googleDrive.email ? ` · ${cloudSync.googleDrive.email}` : ""}`
+                            : "NOT CONNECTED"}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-lime btn-sm"
+                          disabled={gdriveBusy || saving}
+                          onClick={() => void handleConnectGoogleDrive()}
+                        >
+                          {cloudSync.googleDrive.connected
+                            ? "Reconnect Google Drive"
+                            : "Connect Google Drive"}
+                        </button>
+                        {cloudSync.googleDrive.connected && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={gdriveBusy}
+                            onClick={() => void handleDisconnectGoogleDrive()}
+                          >
+                            {gdriveBusy ? "Disconnecting..." : "Disconnect"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        padding: "7px 10px",
+                        background: "var(--bg-inset)",
+                        border: "1px solid var(--border-hairline)",
+                        borderRadius: 4,
+                        fontSize: 11,
+                      }}
+                    >
+                      <span style={{ color: "var(--ink-secondary)" }}>
+                        Authorized Redirect URI:{" "}
+                        <code style={{ color: "var(--accent-cyan)" }}>
+                          {cloudSync.googleDrive.redirectUri}
+                        </code>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => void handleCopyRedirectUri()}
+                      >
+                        {copiedRedirect ? "Copied!" : "Copy URI"}
+                      </button>
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label>Google OAuth Client ID (optional override)</label>
+                        <input
+                          className="input"
+                          type="text"
+                          autoComplete="off"
+                          value={gdriveClientIdInput}
+                          onChange={(e) => setGdriveClientIdInput(e.target.value)}
+                          placeholder={
+                            cloudSync.googleDrive.clientIdPreview
+                              ? `Using ${cloudSync.googleDrive.clientSource} (${cloudSync.googleDrive.clientIdPreview})`
+                              : "xxxx.apps.googleusercontent.com"
+                          }
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Google OAuth Client Secret (optional override)</label>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <input
+                            className="input"
+                            style={{ flex: 1 }}
+                            type="password"
+                            autoComplete="new-password"
+                            value={gdriveClientSecretInput}
+                            onChange={(e) => setGdriveClientSecretInput(e.target.value)}
+                            placeholder={
+                              cloudSync.googleDrive.hasClientCredentials
+                                ? "•••••••••••• — leave blank to keep"
+                                : "GOCSPX-..."
+                            }
+                          />
+                          {cloudSync.googleDrive.clientSource === "secrets-file" && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={saving}
+                              onClick={() =>
+                                void persistCurrentSettings({ clearGoogleDriveCredentials: true })
+                              }
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {cloud.provider !== "local-mirror" && cloud.provider !== "gdrive" && (
                   <div
                     style={{
                       marginTop: 12,

@@ -25,15 +25,17 @@ import type {
   VoiceCostEngine,
 } from "./types"
 
+export { COST_RATE_PRESETS } from "./types"
+
 export const DEFAULT_COST_RATES: CostRates = {
   currency: "USD",
   thbPerUsd: 34.5,
   mode: "full",
-  // TTS rates (USD per 1,000 characters)
+  // TTS rates (USD per 1,000 characters — aligned to Paid Starter plans)
   edgePer1kChars: 0,
-  elevenlabsPer1kChars: 0.22,
-  paxaPer1kChars: 0.08,
-  geminiPer1kChars: 0, // Free tier default (~$0.015/1K chars on Gemini 3.8 Flash TTS paid tier)
+  elevenlabsPer1kChars: 0.2, // ElevenLabs Starter ($6/mo for 30K credits; Flash/Turbo auto-weighted 0.5× = $0.10/1K)
+  paxaPer1kChars: 0.01, // Paxa Labs Starter ($6/mo) / Refill ($10 for 10K credits @ 10 credits/1K chars)
+  geminiPer1kChars: 0.015, // Google Gemini 3.8 Flash TTS paid tier (~$0.015/1K chars)
   sayPer1kChars: 0,
   // Music generation rates (USD)
   proceduralPerTrack: 0,
@@ -63,6 +65,7 @@ const VALID_MUSIC_PROVIDERS = new Set<MusicCostProvider>([
 ])
 const VALID_AI_PROVIDERS = new Set<AiCostProvider>([
   "auto",
+  "aipass",
   "gemini",
   "anthropic",
   "openai",
@@ -593,6 +596,9 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
   } else if (aiProvider === "local-free") {
     aiUsd = 0
     aiDetail = "Marked as subscription / local free ($0)"
+  } else if (aiProvider === "aipass" && !hasTrackedTokens) {
+    aiUsd = 0
+    aiDetail = "TH-AI Passport (AiPASS) credit pool ($0)"
   } else if (hasTrackedTokens) {
     aiUsd = trackedTokenCostUsd
     aiIsEstimated = false

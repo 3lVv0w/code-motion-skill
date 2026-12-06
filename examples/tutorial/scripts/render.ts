@@ -174,6 +174,10 @@ try {
     totalFrames,
     label: `Rendering 0/${totalFrames} frames`,
   })
+  const crfVal = flags.crf !== undefined ? Number(flags.crf) : undefined
+  const crf = crfVal !== undefined && Number.isFinite(crfVal) && crfVal >= 0 && crfVal <= 51 ? crfVal : undefined
+  const concVal = flags.concurrency !== undefined ? Number(flags.concurrency) : undefined
+  const concurrency = concVal !== undefined && Number.isFinite(concVal) && concVal >= 1 ? Math.round(concVal) : undefined
   await renderMedia({
     serveUrl,
     composition,
@@ -182,6 +186,9 @@ try {
     inputProps,
     puppeteerInstance,
     timeoutInMilliseconds,
+    ...(crf !== undefined ? { crf } : {}),
+    ...(concurrency !== undefined ? { concurrency } : {}),
+    ...(flags["video-bitrate"] ? { videoBitrate: String(flags["video-bitrate"]) } : {}),
     onProgress: ({ renderedFrames, encodedFrames, progress, stitchStage, renderedDoneIn }) => {
       const stagePct = Math.round(progress * 100)
       const now = Date.now()

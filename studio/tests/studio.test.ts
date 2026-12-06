@@ -5,6 +5,15 @@ import { join, resolve } from "node:path"
 import { buildGrowthReport } from "../lib/advisor"
 import { buildStudioClientBundle } from "../lib/bundler"
 import {
+  buildMonthGrid,
+  buildWeekGrid,
+  combineLocalDateAndTime,
+  computeWeeklyCadence,
+  formatShortSlotLabel,
+  getProjectCalendarSlot,
+  splitIsoToLocalDateTime,
+} from "../lib/calendar"
+import {
   buildIntegrationChecks,
   getCloudCredentialsStatus,
   getCloudSecretsPath,
@@ -12,9 +21,19 @@ import {
   pullCloudSync,
   pushCloudSync,
   saveCloudSecrets,
+  saveGoogleDriveClientCredentials,
   testCloudStorageConnection,
   validateLocalMirrorDir,
 } from "../lib/cloud-sync"
+import {
+  buildGoogleDriveAuthorizeUrl,
+  deleteGoogleDriveToken,
+  extractGoogleDriveFolderId,
+  generateGoogleCodeChallenge,
+  generateGoogleCodeVerifier,
+  getGoogleDriveAuthStatus,
+  writeGoogleDriveToken,
+} from "../lib/google-drive"
 import { buildCommandArgs, parseJobProgressLine, startEngineJob } from "../lib/jobs"
 import { buildRemotionStudioUrl, getRemotionStudioStatusSync } from "../lib/remotion-studio"
 import {
@@ -34,6 +53,7 @@ import {
   buildCostSummary,
   buildVideoCostArtifact,
   calculateProjectCost,
+  COST_RATE_PRESETS,
   DEFAULT_COST_RATES,
   formatCurrency,
 } from "../lib/cost"
@@ -61,17 +81,26 @@ import {
   parseYouTubeRssXml,
 } from "../lib/youtube"
 import {
+  buildServiceBudgetSummary,
+  DEFAULT_SERVICE_BUDGET_SETTINGS,
+  sanitizeServiceBudgetSettings,
+  syncLiveServiceCredits,
+} from "../lib/services-budget"
+import {
   DEFAULT_CLOUD_SYNC_CONFIG,
   DEFAULT_STUDIO_DATA,
+  deleteCustomServiceBudget,
   deleteDraftProject,
   loadStudioData,
   recordCloudSyncRun,
   saveStudioData,
   updateCostRates,
+  updateServiceBudgetSettings,
   updateStudioSettings,
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
+  upsertServiceBudgetItem,
   withStudioDataLock,
 } from "../lib/store"
 
@@ -101,11 +130,28 @@ describe("code-motion Studio scanner & analytics", () => {
       expect(knightV2.capabilities.lintStatus).toBe("pass")
     }
 
-    // Storyboard-only projects should infer as in-progress
+    // Local project status should match whether rendered MP4s exist
     const pqc = projects.find((p) => p.id === "pqc-readiness")
     if (pqc) {
-      expect(pqc.status).toBe("in-progress")
+      expect(pqc.status).toBe(pqc.media.mp4s.length > 0 ? "ready-to-review" : "in-progress")
       expect(pqc.capabilities.hasStoryboard).toBe(true)
+    }
+
+    // Storyboard-only projects should deterministically infer as in-progress
+    const tmpRepo = mkdtempSync(join(tmpdir(), "cm-scan-sb-"))
+    try {
+      const sbProj = join(tmpRepo, "projects", "storyboard-only-demo")
+      mkdirSync(sbProj, { recursive: true })
+      writeFileSync(join(sbProj, "storyboard.html"), "<html><body>Storyboard</body></html>")
+      writeFileSync(join(sbProj, "visuals.js"), "window.VIDEOS = {}")
+      const scanned = scanAllProjects(tmpRepo, structuredClone(DEFAULT_STUDIO_DATA))
+      const sb = scanned.find((p) => p.id === "storyboard-only-demo")
+      expect(sb).toBeDefined()
+      expect(sb?.status).toBe("in-progress")
+      expect(sb?.capabilities.hasStoryboard).toBe(true)
+      expect(sb?.media.mp4s.length).toBe(0)
+    } finally {
+      rmSync(tmpRepo, { recursive: true, force: true })
     }
   })
 
@@ -248,10 +294,43 @@ describe("code-motion Studio scanner & analytics", () => {
     const data = structuredClone(DEFAULT_STUDIO_DATA)
     const channels = getAllChannelSyncStates(REPO_ROOT, data)
 
-    expect(channels.yt.handle).toBe("@KMVSD")
-    expect(channels.tt.handle).toBe("@kmvsd.motion")
-    expect(channels.ig.handle).toBe("@krseisenh")
-    expect(channels.fb.handle).toBe("krseisenh.m.vivek")
+    const expectedYt = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
+    const expectedTt = process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion"
+    const expectedIg = process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || "@krseisenh"
+    const expectedFb = process.env.REMOTION_FACEBOOK_HANDLE?.trim() || "krseisenh.m.vivek"
+
+    expect(channels.yt.handle).toBe(expectedYt)
+    expect(channels.tt.handle).toBe(expectedTt)
+    expect(channels.ig.handle).toBe(expectedIg)
+    expect(channels.fb.handle).toBe(expectedFb)
+
+    // Verify clean fallback defaults when no workspace .env overrides are set
+    const savedEnv = {
+      REMOTION_YOUTUBE_URL: process.env.REMOTION_YOUTUBE_URL,
+      REMOTION_YOUTUBE_HANDLE: process.env.REMOTION_YOUTUBE_HANDLE,
+      REMOTION_TIKTOK_HANDLE: process.env.REMOTION_TIKTOK_HANDLE,
+      REMOTION_INSTAGRAM_HANDLE: process.env.REMOTION_INSTAGRAM_HANDLE,
+      REMOTION_FACEBOOK_HANDLE: process.env.REMOTION_FACEBOOK_HANDLE,
+    }
+    const cleanRepo = mkdtempSync(join(tmpdir(), "cm-chan-defaults-"))
+    try {
+      delete process.env.REMOTION_YOUTUBE_URL
+      delete process.env.REMOTION_YOUTUBE_HANDLE
+      delete process.env.REMOTION_TIKTOK_HANDLE
+      delete process.env.REMOTION_INSTAGRAM_HANDLE
+      delete process.env.REMOTION_FACEBOOK_HANDLE
+      const defaultChannels = getAllChannelSyncStates(cleanRepo, structuredClone(DEFAULT_STUDIO_DATA))
+      expect(defaultChannels.yt.handle).toBe("@KMVSD")
+      expect(defaultChannels.tt.handle).toBe("@kmvsd.motion")
+      expect(defaultChannels.ig.handle).toBe("@krseisenh")
+      expect(defaultChannels.fb.handle).toBe("krseisenh.m.vivek")
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      rmSync(cleanRepo, { recursive: true, force: true })
+    }
 
     expect(normalizeChannelHandle("tt", "kmvsd.motion", REPO_ROOT).profileUrl).toBe(
       "https://www.tiktok.com/@kmvsd.motion"
@@ -325,8 +404,8 @@ describe("code-motion Studio scanner & analytics", () => {
               free: { engine: "edge" },
             },
             beats: [
-              { text: "a".repeat(1000) }, // 1000 chars @ $0.22 = $0.22
-              { speaker: "fast", text: "b".repeat(1000) }, // 1000 chars @ $0.11 = $0.11
+              { text: "a".repeat(1000) }, // 1000 chars @ $0.20 = $0.20
+              { speaker: "fast", text: "b".repeat(1000) }, // 1000 chars @ $0.10 = $0.10
               { speaker: "free", text: "c".repeat(500) }, // 500 chars @ $0.00 = $0.00
             ],
           },
@@ -353,7 +432,7 @@ describe("code-motion Studio scanner & analytics", () => {
     })
 
     expect(full.voiceChars).toBe(2500)
-    expect(full.voiceoverUsd).toBeCloseTo(0.66, 4) // ($0.22 + $0.11) * 2 runs
+    expect(full.voiceoverUsd).toBeCloseTo(0.6, 4) // ($0.20 + $0.10) * 2 runs
     expect(full.musicProvider).toBe("suno")
     expect(full.musicUsd).toBeCloseTo(0.05, 4)
     expect(full.renderedFrames).toBe(7200)
@@ -361,9 +440,42 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(full.aiUsd).toBeGreaterThan(0)
     expect(full.customUsd).toBe(5)
     expect(full.totalUsd).toBeCloseTo(full.fullTotalUsd, 4)
-    expect(full.apiOnlyUsd).toBeCloseTo(0.66 + 0.05 + 5.0, 4)
+    expect(full.apiOnlyUsd).toBeCloseTo(0.6 + 0.05 + 5.0, 4)
     expect(full.costPer1kViewsUsd).toBeCloseTo((full.totalUsd / 10000) * 1000, 4)
     expect(full.costPerFollowerUsd).toBeCloseTo(full.totalUsd / 100, 4)
+
+    // Paid Starter defaults cover Paxa Labs ($0.01/1K) & Gemini Paid TTS ($0.015/1K)
+    const paidTts = calculateProjectCost({
+      signals: {
+        narrationSpecs: [
+          {
+            engine: "paxa",
+            cast: { gem: { engine: "gemini" } },
+            beats: [
+              { text: "ก".repeat(1000) }, // 1000 chars @ $0.01 = $0.01
+              { speaker: "gem", text: "a".repeat(1000) }, // 1000 chars @ $0.015 = $0.015
+            ],
+          },
+        ],
+        hasVoice: true,
+        hasScore: true,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 0,
+      },
+      durationSec: 60,
+      fps: 60,
+      mp4s: [],
+      totals: emptyTotals,
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+    expect(paidTts.voiceoverUsd).toBeCloseTo(0.025, 4)
+    expect(paidTts.apiOnlyUsd).toBeCloseTo(0.025, 4)
+    expect(COST_RATE_PRESETS.map((p) => p.id)).toEqual([
+      "paid-starter-lean",
+      "paid-starter-pro",
+      "free-local",
+    ])
 
     // Switching to api-only mode excludes estimated AI tokens & local render
     const apiOnly = calculateProjectCost({
@@ -384,10 +496,10 @@ describe("code-motion Studio scanner & analytics", () => {
       rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
     })
 
-    expect(apiOnly.voiceoverUsd).toBeCloseTo(0.22, 4)
+    expect(apiOnly.voiceoverUsd).toBeCloseTo(0.2, 4)
     expect(apiOnly.aiUsd).toBe(0)
     expect(apiOnly.renderUsd).toBe(0)
-    expect(apiOnly.totalUsd).toBeCloseTo(0.22, 4)
+    expect(apiOnly.totalUsd).toBeCloseTo(0.2, 4)
     expect(apiOnly.fullTotalUsd).toBeGreaterThan(apiOnly.totalUsd)
 
     // Currency formatting
@@ -1053,6 +1165,455 @@ describe("code-motion Studio scanner & analytics", () => {
       const checks = buildIntegrationChecks(fakeRepo, data)
       expect(checks.some((c) => c.id === "cloud")).toBe(true)
       expect(checks.some((c) => c.id === "gemini")).toBe(true)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("supports Scheduled workflow stage, schedule PATCH validation, and calendar grid/cadence helpers", () => {
+    // 1. sanitizeProjectPatch validates scheduled status + schedule metadata
+    const schedPatch = sanitizeProjectPatch({
+      status: "scheduled",
+      scheduledAt: "2026-12-10T19:30:00+07:00",
+      targetDate: "2026-12-10",
+      scheduledPlatforms: ["yt", "tt", "yt", "invalid" as any],
+      scheduleNotes: "Pin A/B poll 5m after drop",
+    })
+    expect(schedPatch.ok).toBe(true)
+    if (schedPatch.ok) {
+      expect(schedPatch.patch.status).toBe("scheduled")
+      expect(schedPatch.patch.scheduledAt).toBe("2026-12-10T19:30:00+07:00")
+      expect(schedPatch.patch.targetDate).toBe("2026-12-10")
+      expect(schedPatch.patch.scheduledPlatforms).toEqual(["yt", "tt"])
+      expect(schedPatch.patch.scheduleNotes).toBe("Pin A/B poll 5m after drop")
+    }
+
+    const clearPatch = sanitizeProjectPatch({
+      scheduledAt: null,
+      targetDate: "",
+      scheduledPlatforms: null,
+      scheduleNotes: null,
+    })
+    expect(clearPatch.ok).toBe(true)
+    if (clearPatch.ok) {
+      expect(clearPatch.patch.scheduledAt).toBeUndefined()
+      expect(clearPatch.patch.targetDate).toBeUndefined()
+      expect(clearPatch.patch.scheduledPlatforms).toBeUndefined()
+      expect(clearPatch.patch.scheduleNotes).toBeUndefined()
+    }
+
+    expect(sanitizeProjectPatch({ scheduledAt: "not-a-date" }).ok).toBe(false)
+    expect(sanitizeProjectPatch({ targetDate: "not-a-date" }).ok).toBe(false)
+
+    // 2. Date/time roundtrip and month/week grids
+    const iso = combineLocalDateAndTime("2026-12-10", "19:30")
+    const split = splitIsoToLocalDateTime(iso)
+    expect(split).toEqual({ dateKey: "2026-12-10", timeHHmm: "19:30" })
+    expect(formatShortSlotLabel(iso)).toBe("DEC 10 · 19:30")
+
+    const now = new Date(2026, 11, 6, 12, 0, 0) // Sun Dec 6, 2026
+    const monthGrid = buildMonthGrid(2026, 11, now, 1)
+    expect(monthGrid.length === 35 || monthGrid.length === 42).toBe(true)
+    expect(monthGrid[0].dayOfWeek).toBe(1) // Monday first
+    expect(monthGrid.some((c) => c.dateKey === "2026-12-06" && c.isToday)).toBe(true)
+
+    const weekGrid = buildWeekGrid(now, now, 1)
+    expect(weekGrid.length).toBe(7)
+    expect(weekGrid[0].dateKey).toBe("2026-11-30")
+    expect(weekGrid[6].dateKey).toBe("2026-12-06")
+
+    // 3. Scanner + growth report + calendar slots + weekly cadence
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    upsertProjectOverride(data, "sched-upcoming", {
+      title: "Upcoming Scheduled Ep",
+      status: "scheduled",
+      scheduledAt: combineLocalDateAndTime("2026-12-06", "19:30"),
+      targetDate: "2026-12-06",
+      scheduledPlatforms: ["yt", "tt"],
+      scheduleNotes: "Evening drop",
+      isDraftOnly: true,
+    })
+    upsertProjectOverride(data, "sched-overdue", {
+      title: "Overdue Scheduled Ep",
+      status: "scheduled",
+      scheduledAt: combineLocalDateAndTime("2026-12-02", "18:00"),
+      targetDate: "2026-12-02",
+      isDraftOnly: true,
+    })
+
+    const projects = scanAllProjects(REPO_ROOT, data)
+    const report = buildGrowthReport(REPO_ROOT, projects, data)
+    expect(report.summary.countsByStatus.scheduled).toBe(2)
+
+    const upcomingProj = projects.find((p) => p.id === "sched-upcoming")!
+    const overdueProj = projects.find((p) => p.id === "sched-overdue")!
+    const upSlot = getProjectCalendarSlot(upcomingProj, now)
+    const ovSlot = getProjectCalendarSlot(overdueProj, now)
+
+    expect(upSlot?.kind).toBe("scheduled")
+    expect(upSlot?.isOverdue).toBe(false)
+    expect(upSlot?.dateKey).toBe("2026-12-06")
+    expect(upSlot?.platforms).toEqual(["yt", "tt"])
+    expect(ovSlot?.kind).toBe("scheduled")
+    expect(ovSlot?.isOverdue).toBe(true)
+
+    const cadence = computeWeeklyCadence([upcomingProj, overdueProj], 4, now)
+    expect(cadence.scheduledCount).toBe(2)
+    expect(cadence.totalPlannedOrLive).toBe(2)
+    expect(cadence.pct).toBe(50)
+  })
+
+  test("tracks per-service usage, total budget, remaining credits, custom services, and live ElevenLabs sync", async () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    updateServiceBudgetSettings(data, {
+      totalBudgetUsd: 40,
+      budgetPeriod: "monthly",
+      alertThresholdPct: 75,
+    })
+
+    // Add a custom service and verify CRUD (built-ins protected from delete)
+    const custom = upsertServiceBudgetItem(data, "Kling AI", {
+      name: "Kling AI",
+      category: "other",
+      planName: "Pro Video Credits",
+      monthlyBudgetUsd: 12,
+      creditUnit: "credits",
+      totalCredits: 660,
+      usedCreditsManualOffset: 220,
+      usedUsdManualOffset: 4,
+    })
+    expect(custom.id).toBe("kling-ai")
+    expect(deleteCustomServiceBudget(data, "elevenlabs")).toBe(false)
+
+    // Mock a project with ElevenLabs TTS, Suno music, and tracked Anthropic tokens
+    const mockCost = calculateProjectCost({
+      signals: {
+        narrationSpecs: [
+          {
+            engine: "elevenlabs",
+            elevenlabs: { model: "eleven_v3" },
+            beats: [{ text: "x".repeat(5000) }], // 5,000 chars -> 5,000 credits, $1.00
+          },
+        ],
+        hasVoice: true,
+        hasScore: false,
+        hasMusicMp3: true,
+        hasLyrics: true,
+        authoredChars: 10_000,
+        tokenEvents: [
+          {
+            id: "ev-1",
+            at: new Date().toISOString(),
+            source: "api",
+            stage: "visuals",
+            provider: "anthropic",
+            model: "claude-sonnet-4-20250514",
+            inputTokens: 100_000,
+            outputTokens: 20_000,
+            cachedInputTokens: 0,
+            costUsd: 0.6,
+          },
+        ],
+      },
+      durationSec: 45,
+      fps: 60,
+      mp4s: [],
+      totals: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        saves: 0,
+        followersGained: 0,
+        engagementRate: 0,
+        followersPer1k: 0,
+        avgWatchPercent: null,
+        avgCtrPercent: null,
+        platformsPublished: [],
+      },
+      rates: DEFAULT_COST_RATES,
+    })
+
+    const mockProject = {
+      ...scanAllProjects(REPO_ROOT, structuredClone(DEFAULT_STUDIO_DATA))[0],
+      id: "budget-demo",
+      cost: mockCost,
+      updatedAt: new Date().toISOString(),
+    }
+
+    const summary = buildServiceBudgetSummary(
+      REPO_ROOT,
+      [mockProject],
+      buildCostSummary([mockProject]),
+      DEFAULT_COST_RATES,
+      data.serviceBudget,
+      { ELEVENLABS_API_KEY: "el-test", ANTHROPIC_API_KEY: "ant-test" }
+    )
+
+    expect(summary.totalBudgetUsd).toBe(40)
+    const el = summary.services.find((s) => s.id === "elevenlabs")!
+    expect(el.trackedVideosCount).toBe(1)
+    expect(el.usedCredits).toBe(5000)
+    expect(el.remainingCredits).toBe(25_000)
+    expect(el.totalSpendUsd).toBe(1)
+
+    const suno = summary.services.find((s) => s.id === "suno")!
+    expect(suno.usedCredits).toBe(10)
+    expect(suno.remainingCredits).toBe(2490)
+
+    const ant = summary.services.find((s) => s.id === "anthropic")!
+    expect(ant.totalSpendUsd).toBe(0.6)
+    expect(ant.remainingCredits).toBe(19.4)
+
+    const kling = summary.services.find((s) => s.id === "kling-ai")!
+    expect(kling.remainingCredits).toBe(440)
+    expect(kling.remainingBudgetUsd).toBe(8)
+
+    // Total spent includes ElevenLabs ($1) + Suno ($0.05) + Anthropic ($0.60) + Kling manual ($4) = $5.65
+    expect(summary.totalSpentUsd).toBeCloseTo(5.65, 2)
+    expect(summary.remainingBudgetUsd).toBeCloseTo(34.35, 2)
+    expect(summary.overBudget).toBe(false)
+
+    // Live sync mock for ElevenLabs subscription API
+    const mockFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          character_count: 12_345,
+          character_limit: 30_000,
+          tier: "starter",
+          next_character_count_reset_unix: 1_800_000_000,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as unknown as typeof fetch
+
+    const syncRes = await syncLiveServiceCredits(
+      REPO_ROOT,
+      { ELEVENLABS_API_KEY: "el-test" },
+      mockFetch
+    )
+    const elSync = syncRes.find((r) => r.serviceId === "elevenlabs")!
+    expect(elSync.ok).toBe(true)
+    expect(elSync.patch?.liveUsedCredits).toBe(12_345)
+    expect(elSync.patch?.liveRemainingCredits).toBe(17_655)
+    expect(elSync.patch?.liveTier).toBe("starter")
+
+    // Delete custom service works cleanly
+    expect(deleteCustomServiceBudget(data, "kling-ai")).toBe(true)
+    expect(sanitizeServiceBudgetSettings(data.serviceBudget).services["kling-ai"]).toBeUndefined()
+    expect(DEFAULT_SERVICE_BUDGET_SETTINGS.totalBudgetUsd).toBe(50)
+  })
+
+  test("Google Drive sync supports OAuth PKCE helpers, folder URL parsing, and incremental Drive v3 push/pull", async () => {
+    expect(
+      extractGoogleDriveFolderId("https://drive.google.com/drive/folders/1AbC_dEfGhIjK12345?usp=sharing")
+    ).toBe("1AbC_dEfGhIjK12345")
+    expect(extractGoogleDriveFolderId("1AbC_dEfGhIjK12345")).toBe("1AbC_dEfGhIjK12345")
+    expect(extractGoogleDriveFolderId("not valid / !!")).toBe("")
+
+    const verifier = generateGoogleCodeVerifier()
+    const challenge = generateGoogleCodeChallenge(verifier)
+    const authUrl = buildGoogleDriveAuthorizeUrl({
+      clientId: "cid-123.apps.googleusercontent.com",
+      redirectUri: "http://127.0.0.1:4310/api/gdrive/callback",
+      state: "st-abc",
+      codeChallenge: challenge,
+    })
+    expect(authUrl).toContain("https://accounts.google.com/o/oauth2/v2/auth")
+    expect(authUrl).toContain("drive.file")
+    expect(authUrl).toContain("code_challenge_method=S256")
+
+    const tmp = mkdtempSync(join(tmpdir(), "cm-gdrive-sync-"))
+    try {
+      const fakeRepo = join(tmp, "repo")
+      const projDir = join(fakeRepo, "projects", "drive-vid")
+      mkdirSync(join(projDir, "out"), { recursive: true })
+      writeFileSync(join(projDir, "visuals.js"), "// drive test visuals", "utf8")
+      writeFileSync(join(projDir, "out", "drive-vid-vertical.mp4"), "FAKE_GDRIVE_MP4", "utf8")
+
+      const data = structuredClone(DEFAULT_STUDIO_DATA)
+      saveStudioData(join(fakeRepo, "projects", ".studio-data.json"), data)
+      saveGoogleDriveClientCredentials(fakeRepo, {
+        clientId: "cid-123.apps.googleusercontent.com",
+        clientSecret: "csec-456",
+      })
+      writeGoogleDriveToken(fakeRepo, {
+        access_token: "ya29.mock-access-token",
+        refresh_token: "1//mock-refresh-token",
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        email: "creator@example.com",
+        updated_at: new Date().toISOString(),
+      })
+
+      const authStatus = getGoogleDriveAuthStatus(
+        fakeRepo,
+        "http://127.0.0.1:4310/api/gdrive/callback",
+        { googleDriveClientId: "cid-123.apps.googleusercontent.com", googleDriveClientSecret: "csec-456" }
+      )
+      expect(authStatus.connected).toBe(true)
+      expect(authStatus.email).toBe("creator@example.com")
+      expect(authStatus.clientSource).toBe("secrets-file")
+
+      // In-memory mock Google Drive v3 API
+      let nextId = 1
+      const driveNodes = new Map<
+        string,
+        { id: string; name: string; parentId: string; mimeType: string; bytes?: Uint8Array }
+      >()
+
+      const mockDriveFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const parsedUrl = new URL(urlStr)
+        const method = (init?.method || "GET").toUpperCase()
+
+        // GET /drive/v3/files?q=... (search / list)
+        if (method === "GET" && parsedUrl.pathname === "/drive/v3/files") {
+          const q = parsedUrl.searchParams.get("q") || ""
+          const parentMatch = q.match(/'([^']+)' in parents/)
+          const nameMatch = q.match(/name = '([^']+)'/)
+          const wantFolder = q.includes("mimeType = 'application/vnd.google-apps.folder'")
+          const wantFile = q.includes("mimeType != 'application/vnd.google-apps.folder'")
+          const matched = Array.from(driveNodes.values()).filter((n) => {
+            if (parentMatch && n.parentId !== parentMatch[1]) return false
+            if (nameMatch && n.name !== nameMatch[1]) return false
+            if (wantFolder && n.mimeType !== "application/vnd.google-apps.folder") return false
+            if (wantFile && n.mimeType === "application/vnd.google-apps.folder") return false
+            return true
+          })
+          return new Response(
+            JSON.stringify({
+              files: matched.map((m) => ({ id: m.id, name: m.name, mimeType: m.mimeType })),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        }
+
+        // GET /drive/v3/files/:id?alt=media (download)
+        if (method === "GET" && parsedUrl.pathname.startsWith("/drive/v3/files/")) {
+          const id = decodeURIComponent(parsedUrl.pathname.split("/").pop() || "")
+          const node = driveNodes.get(id)
+          if (!node || !node.bytes) return new Response("Not found", { status: 404 })
+          return new Response(new Uint8Array(node.bytes), { status: 200 })
+        }
+
+        // POST /drive/v3/files (create folder)
+        if (method === "POST" && parsedUrl.pathname === "/drive/v3/files") {
+          const body = JSON.parse(String(init?.body || "{}")) as {
+            name: string
+            mimeType: string
+            parents?: string[]
+          }
+          const id = `gd_${nextId++}`
+          driveNodes.set(id, {
+            id,
+            name: body.name,
+            parentId: body.parents?.[0] ?? "root",
+            mimeType: body.mimeType,
+          })
+          return new Response(JSON.stringify({ id, name: body.name }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        }
+
+        // POST /upload/drive/v3/files?uploadType=multipart
+        if (method === "POST" && parsedUrl.pathname === "/upload/drive/v3/files") {
+          const ct = String((init?.headers as Record<string, string>)?.["Content-Type"] || "")
+          const bMatch = ct.match(/boundary=([^\s;]+)/)
+          const rawBytes: Uint8Array =
+            init?.body instanceof Uint8Array ? new Uint8Array(init.body) : new Uint8Array()
+          const text = new TextDecoder().decode(rawBytes)
+          const boundary = `--${bMatch?.[1] || ""}`
+          const parts = text.split(boundary)
+          const metaPart = parts[1] || ""
+          const metaJsonStr = metaPart.slice(metaPart.indexOf("\r\n\r\n") + 4).trim()
+          const meta = JSON.parse(metaJsonStr) as { name: string; parents?: string[] }
+
+          // Extract exact payload bytes from the second multipart section
+          const marker = new TextEncoder().encode("\r\n\r\n")
+          const findSub = (buf: Uint8Array, needle: Uint8Array, from = 0) => {
+            for (let i = from; i <= buf.length - needle.length; i++) {
+              let ok = true
+              for (let j = 0; j < needle.length; j++) {
+                if (buf[i + j] !== needle[j]) {
+                  ok = false
+                  break
+                }
+              }
+              if (ok) return i
+            }
+            return -1
+          }
+          const firstEnd = findSub(rawBytes, marker, 0)
+          const secondHeaderStart = findSub(rawBytes, new TextEncoder().encode(boundary), firstEnd + 4)
+          const payloadStart = findSub(rawBytes, marker, secondHeaderStart) + 4
+          const closingStart = findSub(rawBytes, new TextEncoder().encode(`\r\n${boundary}--`), payloadStart)
+          const payload = rawBytes.slice(payloadStart, closingStart)
+
+          const id = `gd_${nextId++}`
+          driveNodes.set(id, {
+            id,
+            name: meta.name,
+            parentId: meta.parents?.[0] ?? "root",
+            mimeType: "application/octet-stream",
+            bytes: payload,
+          })
+          return new Response(JSON.stringify({ id }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        }
+
+        // PATCH /upload/drive/v3/files/:id?uploadType=media (update existing)
+        if (method === "PATCH" && parsedUrl.pathname.startsWith("/upload/drive/v3/files/")) {
+          const id = decodeURIComponent(parsedUrl.pathname.split("/").pop() || "")
+          const node = driveNodes.get(id)
+          if (!node) return new Response("Not found", { status: 404 })
+          node.bytes = init?.body instanceof Uint8Array ? new Uint8Array(init.body) : new Uint8Array()
+          return new Response(JSON.stringify({ id }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        }
+
+        return new Response("Unhandled mock Drive route", { status: 404 })
+      }) as unknown as typeof fetch
+
+      const gdriveCfg = {
+        ...DEFAULT_CLOUD_SYNC_CONFIG,
+        enabled: true,
+        provider: "gdrive" as const,
+        prefix: "code-motion-studio",
+      }
+
+      // Test connection succeeds before any files uploaded
+      const testRes = await testCloudStorageConnection(fakeRepo, gdriveCfg, mockDriveFetch)
+      expect(testRes.ok).toBe(true)
+      expect(testRes.objectCount).toBe(0)
+
+      // Push uploads studio-data.json + visuals.js + mp4
+      const push1 = await pushCloudSync(fakeRepo, gdriveCfg, { fetchImpl: mockDriveFetch })
+      expect(push1.entry.ok).toBe(true)
+      expect(push1.entry.uploaded).toBe(3)
+
+      // Second push skips all unchanged files via SHA-256 manifest
+      const push2 = await pushCloudSync(fakeRepo, gdriveCfg, { fetchImpl: mockDriveFetch })
+      expect(push2.entry.uploaded).toBe(0)
+      expect(push2.entry.skipped).toBe(3)
+
+      // Delete local mp4, then pull from Google Drive to restore exact bytes
+      rmSync(join(projDir, "out", "drive-vid-vertical.mp4"))
+      const pull1 = await pullCloudSync(fakeRepo, gdriveCfg, {
+        projectId: "drive-vid",
+        fetchImpl: mockDriveFetch,
+      })
+      expect(pull1.entry.ok).toBe(true)
+      expect(pull1.entry.downloaded).toBe(1)
+      expect(readFileSync(join(projDir, "out", "drive-vid-vertical.mp4"), "utf8")).toBe(
+        "FAKE_GDRIVE_MP4"
+      )
+
+      // Disconnect cleans token file
+      expect(deleteGoogleDriveToken(fakeRepo)).toBe(true)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

@@ -1,10 +1,12 @@
 import React, { useState } from "react"
+import { combineLocalDateAndTime } from "../../lib/calendar"
 import type { PlatformCode, WorkflowStatus } from "../../lib/types"
 import { ALL_PLATFORMS, PLATFORM_META } from "../../lib/types"
 import type { StyleMeta } from "../../lib/scanner"
 
 interface Props {
   styles: StyleMeta[]
+  initialDate?: string
   onClose: () => void
   onSubmit: (payload: {
     id?: string
@@ -17,13 +19,15 @@ interface Props {
     hookText?: string
     notes?: string
     priority: "high" | "medium" | "low"
+    targetDate?: string
+    scheduledAt?: string
     targetPlatforms: PlatformCode[]
     status: WorkflowStatus
     scaffold: boolean
   }) => Promise<void>
 }
 
-export function NewProjectModal({ styles, onClose, onSubmit }: Props) {
+export function NewProjectModal({ styles, initialDate, onClose, onSubmit }: Props) {
   const [title, setTitle] = useState("")
   const [id, setId] = useState("")
   const [style, setStyle] = useState("wireframe")
@@ -33,7 +37,9 @@ export function NewProjectModal({ styles, onClose, onSubmit }: Props) {
   const [hookText, setHookText] = useState("")
   const [notes, setNotes] = useState("")
   const [priority, setPriority] = useState<"high" | "medium" | "low">("high")
-  const [status, setStatus] = useState<WorkflowStatus>("draft")
+  const [status, setStatus] = useState<WorkflowStatus>(initialDate ? "scheduled" : "draft")
+  const [targetDate, setTargetDate] = useState(initialDate ?? "")
+  const [scheduleTime, setScheduleTime] = useState("19:00")
   const [platforms, setPlatforms] = useState<PlatformCode[]>(["yt", "tt", "ig"])
   const [scaffold, setScaffold] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -54,6 +60,7 @@ export function NewProjectModal({ styles, onClose, onSubmit }: Props) {
     setBusy(true)
     setError(null)
     try {
+      const cleanDate = targetDate.trim() || undefined
       await onSubmit({
         id: id.trim() || undefined,
         title: title.trim(),
@@ -65,6 +72,11 @@ export function NewProjectModal({ styles, onClose, onSubmit }: Props) {
         hookText: hookText.trim() || undefined,
         notes: notes.trim() || undefined,
         priority,
+        targetDate: cleanDate,
+        scheduledAt:
+          cleanDate && status === "scheduled"
+            ? combineLocalDateAndTime(cleanDate, scheduleTime || "19:00")
+            : undefined,
         targetPlatforms: platforms.length ? platforms : ["yt", "tt"],
         status,
         scaffold,
@@ -157,7 +169,29 @@ export function NewProjectModal({ styles, onClose, onSubmit }: Props) {
                 <option value="draft">01 · Draft</option>
                 <option value="in-progress">02 · In Progress</option>
                 <option value="ready-to-review">03 · Ready to Review</option>
+                <option value="scheduled">04 · Scheduled</option>
               </select>
+            </div>
+
+            <div className="field">
+              <label>{status === "scheduled" ? "Scheduled Release Date" : "Target Date (optional)"}</label>
+              <input
+                type="date"
+                className="input"
+                value={targetDate}
+                onChange={(e) => setTargetDate(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label>Release Time (Local)</label>
+              <input
+                type="time"
+                className="input"
+                value={scheduleTime}
+                onChange={(e) => setScheduleTime(e.target.value)}
+                disabled={!targetDate}
+              />
             </div>
 
             <div className="field">

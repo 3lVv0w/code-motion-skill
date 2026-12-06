@@ -5,6 +5,7 @@ import type {
   CostRates,
   EngineActionId,
   EngineJob,
+  GoogleDriveAuthStatus,
   GrowthReport,
   IdeaSuggestion,
   IntegrationCheckItem,
@@ -13,6 +14,9 @@ import type {
   ProjectCostOverride,
   ProjectRecord,
   RemotionStudioStatus,
+  ServiceBudgetConfig,
+  ServiceBudgetSettings,
+  ServiceBudgetSummary,
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
@@ -34,6 +38,7 @@ export interface StudioStateResponse {
   cloudSync: CloudSyncStatusPayload
   integrations: IntegrationCheckItem[]
   costRates: CostRates
+  serviceBudget: ServiceBudgetSummary
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
   youtubeSync: YouTubeChannelSyncState
   aiAdviceHistory: StudioDataFile["aiAdviceHistory"]
@@ -87,6 +92,10 @@ export const api = {
     hookText?: string
     notes?: string
     priority?: "high" | "medium" | "low"
+    targetDate?: string
+    scheduledAt?: string
+    scheduledPlatforms?: PlatformCode[]
+    scheduleNotes?: string
     targetPlatforms?: PlatformCode[]
     tags?: string[]
     status?: WorkflowStatus
@@ -188,6 +197,7 @@ export const api = {
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+    googleDriveCredentials?: { clientId?: string; clientSecret?: string; clear?: boolean }
     reset?: boolean
   }) =>
     requestJson<{
@@ -249,6 +259,40 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  updateServiceBudget: (patch: Partial<ServiceBudgetSettings> & { reset?: boolean }) =>
+    requestJson<{ serviceBudget: ServiceBudgetSummary; state: StudioStateResponse }>(
+      "/api/services/budget",
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }
+    ),
+  upsertServiceBudgetItem: (
+    payload: Partial<ServiceBudgetConfig> & {
+      topUpCredits?: number
+      topUpBudgetUsd?: number
+      clearLiveSnapshot?: boolean
+    }
+  ) =>
+    requestJson<{
+      service: ServiceBudgetConfig
+      serviceBudget: ServiceBudgetSummary
+      state: StudioStateResponse
+    }>("/api/services/budget/service", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteCustomService: (id: string) =>
+    requestJson<{ serviceBudget: ServiceBudgetSummary; state: StudioStateResponse }>(
+      `/api/services/budget/service/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
+  syncLiveServiceCredits: () =>
+    requestJson<{
+      results: Array<{ serviceId: string; ok: boolean; detail: string }>
+      serviceBudget: ServiceBudgetSummary
+      state: StudioStateResponse
+    }>("/api/services/budget/sync", { method: "POST" }),
   updateProjectCost: (
     id: string,
     patch: Partial<ProjectCostOverride> & { reset?: boolean }
@@ -391,6 +435,13 @@ export const api = {
       }
       state: StudioStateResponse
     }>("/api/tiktok/auth/disconnect", { method: "POST" }),
+  getGoogleDriveAuthStatus: () =>
+    requestJson<GoogleDriveAuthStatus>("/api/gdrive/auth/status"),
+  disconnectGoogleDrive: () =>
+    requestJson<{
+      status: GoogleDriveAuthStatus
+      state: StudioStateResponse
+    }>("/api/gdrive/auth/disconnect", { method: "POST" }),
 }
 
 export function mediaUrl(relPath: string | undefined): string | undefined {

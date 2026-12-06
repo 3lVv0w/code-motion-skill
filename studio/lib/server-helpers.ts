@@ -47,6 +47,7 @@ export const VALID_WORKFLOW_STATUSES: WorkflowStatus[] = [
   "draft",
   "in-progress",
   "ready-to-review",
+  "scheduled",
   "published",
 ]
 
@@ -306,7 +307,53 @@ export function sanitizeProjectPatch(
     if (raw.targetDate === undefined || raw.targetDate === null || raw.targetDate === "") {
       patch.targetDate = undefined
     } else if (typeof raw.targetDate === "string") {
-      patch.targetDate = raw.targetDate.trim() || undefined
+      const trimmed = raw.targetDate.trim()
+      if (!trimmed) {
+        patch.targetDate = undefined
+      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) && Number.isNaN(Date.parse(trimmed))) {
+        return { ok: false, error: "Invalid targetDate (expected YYYY-MM-DD or ISO timestamp)." }
+      } else {
+        patch.targetDate = trimmed.slice(0, 10)
+      }
+    } else {
+      return { ok: false, error: "targetDate must be a string or null." }
+    }
+  }
+  if ("scheduledAt" in raw) {
+    if (raw.scheduledAt === undefined || raw.scheduledAt === null || raw.scheduledAt === "") {
+      patch.scheduledAt = undefined
+    } else if (typeof raw.scheduledAt === "string") {
+      const trimmed = raw.scheduledAt.trim()
+      if (!trimmed) {
+        patch.scheduledAt = undefined
+      } else if (Number.isNaN(Date.parse(trimmed))) {
+        return { ok: false, error: "Invalid scheduledAt timestamp." }
+      } else {
+        patch.scheduledAt = trimmed
+      }
+    } else {
+      return { ok: false, error: "scheduledAt must be an ISO timestamp string or null." }
+    }
+  }
+  if ("scheduledPlatforms" in raw) {
+    if (raw.scheduledPlatforms === undefined || raw.scheduledPlatforms === null) {
+      patch.scheduledPlatforms = undefined
+    } else if (Array.isArray(raw.scheduledPlatforms)) {
+      const filtered = raw.scheduledPlatforms.filter(
+        (p): p is PlatformCode => typeof p === "string" && ALL_PLATFORMS.includes(p as PlatformCode)
+      )
+      patch.scheduledPlatforms = filtered.length > 0 ? Array.from(new Set(filtered)) : undefined
+    } else {
+      return { ok: false, error: "scheduledPlatforms must be an array of platform codes." }
+    }
+  }
+  if ("scheduleNotes" in raw) {
+    if (raw.scheduleNotes === undefined || raw.scheduleNotes === null || raw.scheduleNotes === "") {
+      patch.scheduleNotes = undefined
+    } else if (typeof raw.scheduleNotes === "string") {
+      patch.scheduleNotes = raw.scheduleNotes.trim().slice(0, 500) || undefined
+    } else {
+      return { ok: false, error: "scheduleNotes must be a string or null." }
     }
   }
   if ("tags" in raw && Array.isArray(raw.tags)) {

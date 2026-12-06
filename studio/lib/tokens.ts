@@ -24,6 +24,8 @@ export interface ModelTokenRate {
 
 // Reference API pricing (USD per 1M tokens). Unknown models fall back to CostRates.
 export const MODEL_TOKEN_PRICING: ModelTokenRate[] = [
+  // TH-AI Passport / AiPASS Developer Route (free sovereign Thailand GPU quota)
+  { pattern: /aipass|deepseek-flash|nemotron/i, provider: "aipass", label: "TH-AI Passport (AiPASS)", inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: 0 },
   // Google Gemini
   { pattern: /gemini-2\.5-flash-lite/i, provider: "gemini", label: "Gemini 2.5 Flash-Lite", inputPer1M: 0.1, outputPer1M: 0.4, cachedInputPer1M: 0.025 },
   { pattern: /gemini-2\.5-flash/i, provider: "gemini", label: "Gemini 2.5 Flash", inputPer1M: 0.3, outputPer1M: 2.5, cachedInputPer1M: 0.075 },
@@ -57,7 +59,7 @@ const VALID_STAGES = new Set<TokenUsageStage>([
   "advisor",
   "other",
 ])
-const VALID_PROVIDERS = new Set<TokenUsageProvider>(["gemini", "anthropic", "openai", "other"])
+const VALID_PROVIDERS = new Set<TokenUsageProvider>(["aipass", "gemini", "anthropic", "openai", "other"])
 
 function round6(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 1_000_000) / 1_000_000
@@ -71,6 +73,7 @@ function clampInt(v: unknown, max = 500_000_000): number {
 
 export function inferProviderFromModel(model: string): TokenUsageProvider {
   const m = model.toLowerCase()
+  if (m.includes("aipass") || m.includes("deepseek-flash") || m.includes("nemotron")) return "aipass"
   if (m.includes("gemini")) return "gemini"
   if (m.includes("claude")) return "anthropic"
   if (m.includes("gpt") || /^o[134]/.test(m) || m.includes("codex")) return "openai"
@@ -102,11 +105,14 @@ export function computeTokenEventCostUsd(
   event: Pick<
     TokenUsageEvent,
     "model" | "inputTokens" | "outputTokens" | "cachedInputTokens" | "cacheCreationTokens" | "costUsd"
-  >,
+  > & { provider?: TokenUsageProvider },
   fallbackRates: Pick<CostRates, "aiInputPer1MTokens" | "aiOutputPer1MTokens">
 ): number {
   if (typeof event.costUsd === "number" && Number.isFinite(event.costUsd) && event.costUsd >= 0) {
     return round6(event.costUsd)
+  }
+  if (event.provider === "aipass") {
+    return 0
   }
   const pricing = resolveModelPricing(event.model || "", fallbackRates)
   const inputCost = (Math.max(0, event.inputTokens) / 1_000_000) * pricing.inputPer1M

@@ -10,7 +10,9 @@ node_modules/
 .env.*
 *.token.json
 .youtube-token.json
+.youtube-token.*.json
 .tiktok-token.json
+.tiktok-token.*.json
 .x-token.json
 .linkedin-token.json
 .pipeline-state.json

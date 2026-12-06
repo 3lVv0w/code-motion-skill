@@ -2,10 +2,31 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
 import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
+import {
+  resolveYouTubeChannelProfile,
+  type YouTubeCaptionInput,
+  type YouTubeSectionInput,
+} from "./youtube-meta"
 
 export interface SocialConfig {
   youtube?: {
+    /** Optional YouTube channel profile (e.g. "kmvsd-motion" aligned with TikTok @kmvsd.motion, or "kmvsd") */
+    channel?: string
+    /** Set false to suppress subscriber feed notifications on off-niche tests (YouTube API notifySubscribers=false) */
+    notifySubscribers?: boolean
+    /** Override AI platform badge/hashtag ("none" / false hides #buildwith<platform> on non-tech entertainment) */
+    aiPlatform?: AiPlatformOverride
     title: string
+    /** Dedicated 2-4 word high-CTR cover headline for `bun run thumbnail` (separate from full video title) */
+    thumbnailTitle?: string
+    /** Optional thumbnail sub-kicker */
+    thumbnailSubtitle?: string
+    /** Optional thumbnail episode/topic pill (e.g. "เงาอีสาน EP.01") */
+    thumbnailBadge?: string
+    /** Optional thumbnail theme ("neon-cyan" | "bold-yellow" | "horror-red" | "editorial-gold" | "clean-light") */
+    thumbnailTheme?: string
+    /** Optional timestamp in seconds for the thumbnail background frame */
+    thumbnailAt?: number
     description: string
     tags?: string[]
     categoryId?: string
@@ -15,6 +36,14 @@ export interface SocialConfig {
     selfDeclaredMadeForKids?: boolean
     /** Optional automatic first/pinned engagement comment posted right after YouTube upload */
     pinnedComment?: string
+    /** Optional YouTube video sections / chapters (auto-formatted and injected into description) */
+    sections?: YouTubeSectionInput[]
+    /** Alias for `sections` */
+    chapters?: YouTubeSectionInput[]
+    /** Optional heading placed above the sections timestamp block (e.g. "Chapters:") */
+    sectionsHeading?: string
+    /** Multi-language Closed Captions (CC) tracks to upload (.srt, .vtt, or -captions.json) */
+    captions?: YouTubeCaptionInput[]
   }
   instagram?: {
     caption: string
@@ -49,6 +78,8 @@ export interface SocialConfig {
     thumbnailAlt?: string
     coverVertical?: string
     srt?: string
+    /** Map of BCP-47 language code -> subtitle file path (.srt / .vtt / -captions.json) */
+    captions?: Record<string, string>
   }
 }
 
@@ -114,18 +145,24 @@ export interface SocialBrandOptions {
   socialAccounts?: SocialAccountInfo[]
   lang?: "en" | "th" | "auto"
   aiPlatform?: AiPlatformOverride
+  youtubeChannel?: string
 }
 
 const THAI_SCRIPT_RE = /[\u0E00-\u0E7F]/
 const HAS_COPYRIGHT_RE = /(?:©|copyright|สงวนลิขสิทธิ์)/i
 const HAS_CTA_RE = /(?:subscribe|follow\s+(?:us|me|for|on)|กดติดตาม|ติดตามช่อง)/i
 
-export function resolveSocialBrandFromEnv(): Required<Omit<SocialBrandOptions, "aiPlatform">> & {
+export function resolveSocialBrandFromEnv(opts?: {
+  youtubeChannel?: string
+}): Required<Omit<SocialBrandOptions, "aiPlatform" | "youtubeChannel">> & {
   aiPlatform?: AiPlatformOverride
 } {
+  const ytProfile = resolveYouTubeChannelProfile(opts?.youtubeChannel, process.env)
   const owner = process.env.REMOTION_COPYRIGHT_OWNER?.trim() || "KMVSD"
   const year = process.env.REMOTION_COPYRIGHT_YEAR?.trim() || "2026"
-  const handle = process.env.REMOTION_SOCIAL_HANDLE?.trim() || "@KMVSD"
+  const handle =
+    process.env.REMOTION_SOCIAL_HANDLE?.trim() ||
+    (ytProfile.id !== "kmvsd" ? ytProfile.handle : "@KMVSD")
   const rawPlatforms = process.env.REMOTION_SOCIAL_PLATFORMS?.trim() || "YouTube,TikTok,Instagram,Facebook"
   const platforms = rawPlatforms
     .split(",")
@@ -135,8 +172,8 @@ export function resolveSocialBrandFromEnv(): Required<Omit<SocialBrandOptions, "
     {
       short: "YT",
       platform: "YouTube",
-      handle: process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD",
-      url: process.env.REMOTION_YOUTUBE_URL?.trim() || "https://www.youtube.com/@KMVSD",
+      handle: ytProfile.handle,
+      url: ytProfile.url,
     },
     {
       short: "TT",
@@ -194,7 +231,7 @@ export function detectContentLanguage(text: string, explicit?: string): "en" | "
 
 export function formatSocialFooter(
   lang: "en" | "th",
-  opts: Omit<Required<Omit<SocialBrandOptions, "aiPlatform">>, "lang">,
+  opts: Omit<Required<Omit<SocialBrandOptions, "aiPlatform" | "youtubeChannel">>, "lang">,
   platform: SocialPlatformTarget
 ): { ctaLine: string; copyrightLine: string } {
   const useStructured = opts.socialAccounts.length > 0
@@ -244,7 +281,7 @@ export function appendBrandFooter(
   platform: SocialPlatformTarget,
   opts?: SocialBrandOptions
 ): string {
-  const envBrand = resolveSocialBrandFromEnv()
+  const envBrand = resolveSocialBrandFromEnv({ youtubeChannel: opts?.youtubeChannel })
   const useCustomHandleOnly = Boolean(opts?.socialHandle && !opts?.socialAccounts)
   const merged = {
     copyrightOwner: opts?.copyrightOwner?.trim() || envBrand.copyrightOwner,
@@ -399,19 +436,26 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
   }
 
   // Ensure every published description and caption includes a Subscribe/Follow invite, copyright line, and AI platform hashtag
-  const detectedAi = detectAiPlatform({ cwd: process.cwd() })
+  const brandOpts: SocialBrandOptions = {
+    youtubeChannel: config.youtube.channel,
+    ...(config.youtube.aiPlatform !== undefined ? { aiPlatform: config.youtube.aiPlatform } : {}),
+  }
+  const detectedAi = detectAiPlatform({
+    override: config.youtube.aiPlatform !== undefined ? config.youtube.aiPlatform : undefined,
+    cwd: process.cwd(),
+  })
   if (detectedAi && config.youtube) {
     const existingTags = config.youtube.tags ?? []
     if (!existingTags.some((t) => t.toLowerCase() === detectedAi.tag)) {
       config.youtube.tags = [...existingTags, detectedAi.tag]
     }
   }
-  config.youtube.description = appendBrandFooter(config.youtube.description || "", "youtube")
-  config.instagram.caption = appendBrandFooter(config.instagram.caption || "", "instagram")
-  config.facebook.description = appendBrandFooter(config.facebook.description || "", "facebook")
-  config.tiktok.caption = appendBrandFooter(config.tiktok.caption || "", "tiktok")
-  config.x.text = appendBrandFooter(config.x.text || "", "x")
-  config.linkedin.commentary = appendBrandFooter(config.linkedin.commentary || "", "linkedin")
+  config.youtube.description = appendBrandFooter(config.youtube.description || "", "youtube", brandOpts)
+  config.instagram.caption = appendBrandFooter(config.instagram.caption || "", "instagram", brandOpts)
+  config.facebook.description = appendBrandFooter(config.facebook.description || "", "facebook", brandOpts)
+  config.tiktok.caption = appendBrandFooter(config.tiktok.caption || "", "tiktok", brandOpts)
+  config.x.text = appendBrandFooter(config.x.text || "", "x", brandOpts)
+  config.linkedin.commentary = appendBrandFooter(config.linkedin.commentary || "", "linkedin", brandOpts)
 
   return { config, projectDir }
 }
@@ -431,7 +475,10 @@ const DEFAULT_BOOLEAN_FLAGS = new Set([
   "inbox",
   "non-interactive",
   "no-srt",
+  "no-cc",
+  "no-sections",
   "no-comment",
+  "no-notify",
   "skip-generate",
   "skip-voice",
   "skip-lint",

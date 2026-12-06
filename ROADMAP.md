@@ -35,6 +35,8 @@ Because commits through `v0.7.0` are released under [LICENSE](LICENSE) (MIT), ex
 **Theme:** *Get first paying customers fast while preparing the codebase and legal foundations for `v1.0`.*
 
 #### Engineering & Architecture
+- [x] **TH-AI Passport (AiPASS 3.0) OpenAI-Compatible Wrapper:** Shipped native `aipass` LLM provider (`studio/lib/llm.ts`), `OPENAI_BASE_URL` support, JSON-mode retry, `$0` token accounting, and Asia/Bangkok 02:00 ICT daily quota guard across `generate-project.ts` and `studio/lib/advisor.ts`.
+- [ ] **TH-AI Passport Developer Route Activation (Jan 4 – Apr 30, 2027):** Complete `aipass.go.th` Developer Route course and claim free API key (**Jan 4–31, 2027**, 50,000-key cap); activate live **10M tokens/day** Thailand GPU inference (`deepseek-flash` / `nvidia-nemotron`) on **Feb 1 – Apr 30, 2027** for ฿0 Thai/EN script generation & Growth Lab coaching (keep active within the 14-day inactivity window).
 - [ ] **Monorepo / Package Extraction:** Decouple the core engine out of `examples/tutorial/` into clean, versioned packages (`packages/core`, `packages/cli`, `packages/styles-community`, `packages/studio`).
 - [ ] **Renderer License & Cloud Architecture Decision:** Finalize commercial rendering path before launching hosted SaaS:
   - *Option A:* Obtain a **Remotion Company / SaaS License** (fastest time-to-cloud).
@@ -69,6 +71,7 @@ Because commits through `v0.7.0` are released under [LICENSE](LICENSE) (MIT), ex
 
 #### Go-To-Market & Monetization
 - [ ] **Public `v1.0` Launch Campaign:** Coordinated launch across GitHub, Product Hunt, Hacker News, X, YouTube (demo video rendered by Code Motion itself), and Thai developer/AI communities.
+- [ ] **TH-AI Passport Hackathon & Max Key Upgrade (May 2027):** Submit a `code-motion` Thai video/ad automation showcase built on the AiPASS Developer Route API to compete for **Max Key** (**30M tokens/day**) and drive Thai creator/developer adoption for `v1.0`.
 - [ ] **Self-Serve Pro & Agency Plans Live:** Automated checkout, license provisioning, and onboarding docs (EN + TH).
 
 **Q2 Exit Gate:** `v1.0.0` launched publicly, Studio Pro usable by semi-technical creators, and repeatable self-serve Pro subscription revenue.
@@ -84,6 +87,7 @@ Because commits through `v0.7.0` are released under [LICENSE](LICENSE) (MIT), ex
 - [ ] **Unified Credit Ledger & Billing:** Productionize the itemized cost engine already built in `studio/lib/cost.ts` and `studio/lib/tokens.ts` into a metered credit wallet:
   - Single subscription + top-up credits covering **Compute + LLM + TTS + AI Music**.
   - Target **60%–70% gross margin** (2.5×–3× markup over raw API/compute costs).
+  - Support encrypted **BYOK (Bring Your Own Key)** for official **TH-AI Passport (AiPASS)** and custom OpenAI-compatible gateways on developer plans without relying on unofficial web-session scraping.
 - [ ] **Managed 1-Click Social Syndication:** Hosted OAuth token vault & scheduled publishing queue for YouTube, Instagram, Facebook, TikTok, X, and LinkedIn using `optimal-schedule.ts` (`global` / `th` / `us` / `eu` audience peaks).
 - [ ] **Closed-Loop Growth Lab:** Auto-sync post-publish views, retention, and CTR across connected channels into `studio/lib/advisor.ts` to score styles, hooks, and posting windows.
 
@@ -149,6 +153,7 @@ Because commits through `v0.7.0` are released under [LICENSE](LICENSE) (MIT), ex
 | **Social Platform OAuth Review Delays** | TikTok and Meta Graph API reviews can take 4–12 weeks and reject apps without live demo videos. | Submit app reviews in Q1 using live `studio/` demos; offer local BYO-key + TikTok Creator Kit export as a fallback until approved. |
 | **Cloud Render Cost Spikes** | Long 60 fps multi-variant renders can erode SaaS margins if billed flat-rate. | Meter all cloud renders by rendered frames + TTS/LLM/music usage using `studio/lib/cost.ts`; enforce `lint-stills` + storyboard approval gates before full MP4 renders. |
 | **Unofficial Edge TTS Breakage** | `msedge-tts` can throttle or break without notice on commercial workloads. | Restrict Edge TTS to the Free local tier; route paid Cloud plans through official ElevenLabs, Paxa Labs, and Google/OpenAI TTS APIs. |
+| **TH-AI Passport Key Expiry / Program Window** | AiPASS 3.0 Developer Route keys revoke after **14 days of inactivity**, and the free 10M tokens/day window runs Feb 1 – Apr 30, 2027 (plus consumer web credits have no official billing API). | Track `daysSinceLastUse` and daily ICT quota in `studio/lib/llm.ts`, auto-fall back to Gemini/Anthropic/OpenAI when capped or post-window, and never rely on unofficial cookie-scraping proxies in Cloud. |
 
 ---
 
@@ -158,3 +163,4 @@ Because commits through `v0.7.0` are released under [LICENSE](LICENSE) (MIT), ex
 2. **Package 2 flagship paid offers** using existing code (`product-launch-keynote` SaaS Launch Video + `adKit.js` / `variants.ts` 18-variant Performance Ad Pack) and close 3 pilot customers.
 3. **Audit renderer options** (benchmark Playwright + `ffmpeg` vs. Remotion Cloud licensing cost per 60-second 60 fps video).
 4. **Submit Meta, TikTok, and YouTube OAuth app verifications** so 1-click publishing is unblocked well ahead of Q3 Cloud Beta.
+5. **Prepare TH-AI Passport (`aipass.go.th`) for Jan 4, 2027:** Finish ThaID / ทางรัฐ e-KYC now, then enroll in **AiPASS 3.0 Developer Route** on Jan 4 (before the Jan 31 / 50,000-key cutoff) to claim the 10M tokens/day key going live Feb 1, 2027.

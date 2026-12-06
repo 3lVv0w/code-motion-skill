@@ -1,4 +1,9 @@
-export type WorkflowStatus = "draft" | "in-progress" | "ready-to-review" | "published"
+export type WorkflowStatus =
+  | "draft"
+  | "in-progress"
+  | "ready-to-review"
+  | "scheduled"
+  | "published"
 
 export type PlatformCode = "yt" | "tt" | "ig" | "fb" | "x" | "li"
 export type SocialChannelPlatform = "yt" | "tt" | "ig" | "fb"
@@ -48,9 +53,16 @@ export const WORKFLOW_COLUMNS: Array<{
     description: "Rendered MP4s awaiting final QA & upload",
   },
   {
+    id: "scheduled",
+    label: "Scheduled",
+    code: "04 / QUEUE",
+    accent: "#A78BFA",
+    description: "Locked release slots & channel publish queue",
+  },
+  {
     id: "published",
     label: "Published",
-    code: "04 / LIVE",
+    code: "05 / LIVE",
     accent: "#B8FF3B",
     description: "Live across channels & tracking growth",
   },
@@ -256,7 +268,7 @@ export type MusicCostProvider =
   | "suno"
   | "lyria"
   | "elevenlabs"
-export type AiCostProvider = "auto" | "gemini" | "anthropic" | "openai" | "local-free"
+export type AiCostProvider = "auto" | "aipass" | "gemini" | "anthropic" | "openai" | "local-free"
 export type CustomCostCategory = "ads" | "assets" | "labor" | "tools" | "other"
 
 export interface CostRates {
@@ -285,6 +297,72 @@ export interface CostRates {
   renderPer1kFrames: number
 }
 
+export type CostRatePresetId = "paid-starter-lean" | "paid-starter-pro" | "free-local"
+
+export interface CostRatePreset {
+  id: CostRatePresetId
+  label: string
+  description: string
+  rates: Partial<CostRates>
+}
+
+export const COST_RATE_PRESETS: CostRatePreset[] = [
+  {
+    id: "paid-starter-lean",
+    label: "Paid Starter (Lean)",
+    description: "Paxa $0.01 + Gemini TTS $0.015 + ElevenLabs Starter $0.20 + Gemini 2.5 Flash LLM",
+    rates: {
+      elevenlabsPer1kChars: 0.2,
+      paxaPer1kChars: 0.01,
+      geminiPer1kChars: 0.015,
+      edgePer1kChars: 0,
+      sayPer1kChars: 0,
+      sunoPerTrack: 0.05,
+      lyriaPerMin: 0.12,
+      elevenlabsMusicPerMin: 0.4,
+      aiInputPer1MTokens: 0.3,
+      aiOutputPer1MTokens: 2.5,
+      renderPer1kFrames: 0.005,
+    },
+  },
+  {
+    id: "paid-starter-pro",
+    label: "Paid Starter (Pro)",
+    description: "ElevenLabs Starter $0.20 + Paxa $0.01 + Gemini Paid $0.015 + Sonnet/Pro LLM",
+    rates: {
+      elevenlabsPer1kChars: 0.2,
+      paxaPer1kChars: 0.01,
+      geminiPer1kChars: 0.015,
+      edgePer1kChars: 0,
+      sayPer1kChars: 0,
+      sunoPerTrack: 0.05,
+      lyriaPerMin: 0.12,
+      elevenlabsMusicPerMin: 0.4,
+      aiInputPer1MTokens: 3.0,
+      aiOutputPer1MTokens: 15.0,
+      renderPer1kFrames: 0.005,
+    },
+  },
+  {
+    id: "free-local",
+    label: "Free / Local Tier",
+    description: "Edge/Gemini Free TTS ($0) + Local Procedural Music + Zero Local Render",
+    rates: {
+      elevenlabsPer1kChars: 0.2,
+      paxaPer1kChars: 0,
+      geminiPer1kChars: 0,
+      edgePer1kChars: 0,
+      sayPer1kChars: 0,
+      sunoPerTrack: 0,
+      lyriaPerMin: 0,
+      elevenlabsMusicPerMin: 0,
+      aiInputPer1MTokens: 0,
+      aiOutputPer1MTokens: 0,
+      renderPer1kFrames: 0,
+    },
+  },
+]
+
 export interface CustomCostItem {
   id: string
   label: string
@@ -303,7 +381,7 @@ export type TokenUsageStage =
   | "fix"
   | "advisor"
   | "other"
-export type TokenUsageProvider = "gemini" | "anthropic" | "openai" | "other"
+export type TokenUsageProvider = "aipass" | "gemini" | "anthropic" | "openai" | "other"
 
 export interface TokenUsageEvent {
   id: string
@@ -430,6 +508,9 @@ export interface ProjectOverride {
   notes?: string
   priority?: "high" | "medium" | "low"
   targetDate?: string
+  scheduledAt?: string
+  scheduledPlatforms?: PlatformCode[]
+  scheduleNotes?: string
   targetPlatforms?: PlatformCode[]
   checklist?: Partial<ReviewChecklist>
   performance?: Partial<Record<PlatformCode, PlatformPerformance>>
@@ -553,9 +634,21 @@ export interface GrowthReport {
   optimalWindows: OptimalWindowInfo[]
   aiStatus: {
     available: boolean
-    provider: "gemini" | "anthropic" | "openai" | null
+    provider: "aipass" | "gemini" | "anthropic" | "openai" | null
     youtubeApiConfigured: boolean
     youtubeTokenPresent: boolean
+    aipassQuota?: {
+      configured: boolean
+      cycleKey: string
+      resetAtIso: string
+      usedTokens: number
+      dailyTokenLimit: number
+      remainingTokens: number | null
+      requests: number
+      exceeded: boolean
+      daysSinceLastUse: number | null
+      model: string
+    }
   }
 }
 
@@ -582,6 +675,9 @@ export interface ProjectRecord {
   notes: string
   priority: "high" | "medium" | "low"
   targetDate?: string
+  scheduledAt?: string
+  scheduledPlatforms?: PlatformCode[]
+  scheduleNotes?: string
   targetPlatforms: PlatformCode[]
   checklist: ReviewChecklist
   capabilities: ProjectCapabilities
@@ -597,7 +693,13 @@ export interface ProjectRecord {
   updatedAt: string
 }
 
-export type CloudStorageProvider = "r2" | "s3" | "gcs" | "s3-custom" | "local-mirror"
+export type CloudStorageProvider =
+  | "gdrive"
+  | "r2"
+  | "s3"
+  | "gcs"
+  | "s3-custom"
+  | "local-mirror"
 
 export interface CloudSyncConfig {
   enabled: boolean
@@ -608,6 +710,7 @@ export interface CloudSyncConfig {
   prefix: string
   publicBaseUrl: string
   localMirrorDir: string
+  googleDriveFolderId?: string
   syncStudioState: boolean
   syncSourceCode: boolean
   syncRenderedMedia: boolean
@@ -655,10 +758,23 @@ export interface CloudSyncCredentialsStatus {
   source: "secrets-file" | "env" | "none"
 }
 
+export interface GoogleDriveAuthStatus {
+  connected: boolean
+  hasClientCredentials: boolean
+  clientSource: "secrets-file" | "env" | "client-secrets-json" | "none"
+  clientIdPreview?: string
+  email?: string
+  displayName?: string
+  expiresAt?: string
+  scopes: string[]
+  redirectUri: string
+}
+
 export interface CloudSyncStatusPayload {
   configured: boolean
   provider: CloudStorageProvider
   credentials: CloudSyncCredentialsStatus
+  googleDrive: GoogleDriveAuthStatus
   lastSync?: CloudSyncHistoryEntry
   history: CloudSyncHistoryEntry[]
   syncedProjects: Record<
@@ -679,6 +795,92 @@ export interface IntegrationCheckItem {
   configured: boolean
   source: string
   detail: string
+}
+
+export type ServiceCategory = "ai" | "tts" | "music" | "cloud" | "other"
+export type ServiceCreditUnit = "usd" | "credits" | "chars" | "tokens" | "tracks" | "minutes"
+export type ServiceBillingCycle = "monthly" | "total" | "daily"
+
+export interface ServiceBudgetConfig {
+  id: string
+  name: string
+  category: ServiceCategory
+  enabled: boolean
+  isBuiltIn?: boolean
+  planName: string
+  billingCycle: ServiceBillingCycle
+  monthlyBudgetUsd: number
+  creditUnit: ServiceCreditUnit
+  totalCredits: number
+  creditsPer1kUnits?: number
+  usedCreditsManualOffset: number
+  usedUsdManualOffset: number
+  liveRemainingCredits?: number | null
+  liveUsedCredits?: number | null
+  liveTotalCredits?: number | null
+  liveSyncedAt?: string
+  liveTier?: string
+  liveNextResetAt?: string
+  notes?: string
+  updatedAt?: string
+}
+
+export interface ServiceBudgetSettings {
+  totalBudgetUsd: number
+  budgetPeriod: "monthly" | "total"
+  alertThresholdPct: number
+  cycleStartDate?: string
+  services: Record<string, ServiceBudgetConfig>
+}
+
+export interface ServiceUsageRow {
+  id: string
+  name: string
+  category: ServiceCategory
+  enabled: boolean
+  isBuiltIn: boolean
+  configured: boolean
+  planName: string
+  billingCycle: ServiceBillingCycle
+  creditUnit: ServiceCreditUnit
+  monthlyBudgetUsd: number
+  trackedVideosCount: number
+  trackedSpendUsd: number
+  trackedUnits: number
+  trackedUnitsLabel: string
+  trackedCredits: number
+  usedCreditsManualOffset: number
+  usedUsdManualOffset: number
+  totalCredits: number
+  usedCredits: number
+  remainingCredits: number | null
+  creditUsedPct: number | null
+  totalSpendUsd: number
+  remainingBudgetUsd: number | null
+  budgetUsedPct: number | null
+  status: "healthy" | "warning" | "critical" | "free" | "unconfigured"
+  source: "live-api" | "quota-ledger" | "workspace-tracked" | "manual"
+  supportsLiveSync: boolean
+  liveSyncedAt?: string
+  liveTier?: string
+  liveNextResetAt?: string
+  notes?: string
+}
+
+export interface ServiceBudgetSummary {
+  config: ServiceBudgetSettings
+  totalBudgetUsd: number
+  allocatedServicesBudgetUsd: number
+  totalSpentUsd: number
+  totalTrackedApiUsd: number
+  totalTrackedFullUsd: number
+  remainingBudgetUsd: number
+  budgetUsedPct: number
+  overBudget: boolean
+  estRemainingVideos: number | null
+  warningServicesCount: number
+  criticalServicesCount: number
+  services: ServiceUsageRow[]
 }
 
 export interface StudioDataFile {
@@ -702,6 +904,7 @@ export interface StudioDataFile {
     }
   >
   costRates: CostRates
+  serviceBudget?: ServiceBudgetSettings
   overrides: Record<string, ProjectOverride>
   savedIdeas: IdeaSuggestion[]
   youtubeSync?: YouTubeChannelSyncState

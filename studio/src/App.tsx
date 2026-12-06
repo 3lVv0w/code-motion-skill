@@ -7,14 +7,18 @@ import type {
   PlatformCode,
   ProjectCostOverride,
   ProjectRecord,
+  ServiceBudgetConfig,
+  ServiceBudgetSettings,
   SocialChannelPlatform,
   StudioDataFile,
   StudioSettings,
   TokenUsageEvent,
   WorkflowStatus,
 } from "../lib/types"
+import { getProjectCalendarSlot } from "../lib/calendar"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../lib/types"
 import { api, formatCost, formatNumber, type StudioStateResponse } from "./api"
+import { CalendarView } from "./components/CalendarView"
 import { CostRatesModal } from "./components/CostRatesModal"
 import { GrowthLabView } from "./components/GrowthLabView"
 import { MetricModal } from "./components/MetricModal"
@@ -22,9 +26,11 @@ import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
 import { ProjectDrawer } from "./components/ProjectDrawer"
+import { ScheduleModal } from "./components/ScheduleModal"
+import { ServicesBudgetView } from "./components/ServicesBudgetView"
 import { SettingsModal, type SettingsTabId } from "./components/SettingsModal"
 
-type ActiveView = "pipeline" | "performance" | "growth"
+type ActiveView = "pipeline" | "calendar" | "performance" | "growth" | "budget"
 
 export function App() {
   const [state, setState] = useState<StudioStateResponse | null>(null)
@@ -33,6 +39,12 @@ export function App() {
   const [view, setView] = useState<ActiveView>("pipeline")
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const [showNewModal, setShowNewModal] = useState(false)
+  const [newModalInitialDate, setNewModalInitialDate] = useState<string | undefined>(undefined)
+  const [scheduleModal, setScheduleModal] = useState<{
+    project?: ProjectRecord
+    dateKey?: string
+    timeHHmm?: string
+  } | null>(null)
   const [showCostRatesModal, setShowCostRatesModal] = useState(false)
   const [settingsModal, setSettingsModal] = useState<{
     tab: SettingsTabId
@@ -165,6 +177,25 @@ export function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true)
     }
+  }
+
+  const handleSaveSchedule = async (
+    id: string,
+    patch: {
+      status?: WorkflowStatus
+      scheduledAt: string | null
+      targetDate: string | null
+      scheduledPlatforms?: PlatformCode[] | null
+      scheduleNotes?: string | null
+    }
+  ) => {
+    const { state: next } = await api.updateProject(id, patch)
+    setState(next)
+    notify(
+      patch.scheduledAt
+        ? `Scheduled "${id}" for ${patch.targetDate ?? patch.scheduledAt.slice(0, 10)}`
+        : `Cleared schedule for "${id}"`
+    )
   }
 
   const handleDeleteDraft = async (id: string) => {
@@ -344,12 +375,59 @@ export function App() {
     notify(patch.reset ? "Reset cost rates to defaults" : "Updated video cost rate card")
   }
 
+  const handleUpdateServiceBudget = async (
+    patch: Partial<ServiceBudgetSettings> & { reset?: boolean }
+  ) => {
+    const { state: next } = await api.updateServiceBudget(patch)
+    setState(next)
+    notify(patch.reset ? "Reset service budgets to defaults" : "Updated master production budget")
+  }
+
+  const handleSaveServiceBudgetItem = async (
+    payload: Partial<ServiceBudgetConfig> & {
+      topUpCredits?: number
+      topUpBudgetUsd?: number
+      clearLiveSnapshot?: boolean
+    }
+  ) => {
+    const { service, state: next } = await api.upsertServiceBudgetItem(payload)
+    setState(next)
+    notify(
+      payload.topUpCredits || payload.topUpBudgetUsd
+        ? `Applied top-up to ${service.name}`
+        : `Saved ${service.name} budget & credit limits`
+    )
+  }
+
+  const handleDeleteCustomService = async (id: string) => {
+    const { state: next } = await api.deleteCustomService(id)
+    setState(next)
+    notify(`Removed custom service "${id}"`)
+  }
+
+  const handleSyncLiveServiceCredits = async () => {
+    try {
+      const { results, state: next } = await api.syncLiveServiceCredits()
+      setState(next)
+      const ok = results.filter((r) => r.ok)
+      notify(
+        ok.length > 0
+          ? `Synced live credits: ${ok.map((r) => `${r.serviceId.toUpperCase()} (${r.detail})`).join(" · ")}`
+          : results.map((r) => `${r.serviceId}: ${r.detail}`).join(" · "),
+        ok.length === 0
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+
   const handleSaveSettings = async (payload: {
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+    googleDriveCredentials?: { clientId?: string; clientSecret?: string; clear?: boolean }
     reset?: boolean
   }) => {
     const { state: next } = await api.updateSettings(payload)
@@ -476,6 +554,11 @@ export function App() {
     const c = state.channels[p]?.followerCount
     return `${p.toUpperCase()} ${c !== undefined ? formatNumber(c) : "—"}`
   }).join(" · ")
+  const overdueScheduledCount = state.projects.filter((p) => {
+    if (p.status !== "scheduled") return false
+    return Boolean(getProjectCalendarSlot(p)?.isOverdue)
+  }).length
+  const sb = state.serviceBudget
 
   return (
     <>
@@ -500,10 +583,30 @@ export function App() {
 
           <button
             type="button"
+            className={`nav-tab ${view === "calendar" ? "active" : ""}`}
+            onClick={() => setView("calendar")}
+          >
+            <span className="tab-num">02</span>
+            <span>Calendar</span>
+            <span
+              className={`tab-badge ${
+                overdueScheduledCount > 0
+                  ? "alert"
+                  : s.countsByStatus.scheduled > 0
+                    ? "violet"
+                    : ""
+              }`}
+            >
+              {s.countsByStatus.scheduled}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className={`nav-tab ${view === "performance" ? "active" : ""}`}
             onClick={() => setView("performance")}
           >
-            <span className="tab-num">02</span>
+            <span className="tab-num">03</span>
             <span>Performance</span>
             <span className="tab-badge">{formatNumber(s.totalViews)}</span>
           </button>
@@ -513,10 +616,33 @@ export function App() {
             className={`nav-tab ${view === "growth" ? "active" : ""}`}
             onClick={() => setView("growth")}
           >
-            <span className="tab-num">03</span>
+            <span className="tab-num">04</span>
             <span>Growth &amp; Ideas</span>
             <span className={`tab-badge ${s.readyToShipCount > 0 ? "alert" : ""}`}>
               {state.growth.ideas.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-tab ${view === "budget" ? "active" : ""}`}
+            onClick={() => setView("budget")}
+          >
+            <span className="tab-num">05</span>
+            <span>Budget &amp; Credits</span>
+            <span
+              className={`tab-badge ${
+                sb.overBudget || sb.criticalServicesCount > 0
+                  ? "alert"
+                  : sb.warningServicesCount > 0
+                    ? "alert"
+                    : "live"
+              }`}
+              title={`Spent ${formatCost(sb.totalSpentUsd, state.costRates)} of ${formatCost(sb.totalBudgetUsd, state.costRates)} budget`}
+            >
+              {sb.remainingBudgetUsd < 0
+                ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates, { compact: true })}`
+                : `${formatCost(sb.remainingBudgetUsd, state.costRates, { compact: true })} left`}
             </span>
           </button>
         </nav>
@@ -621,7 +747,10 @@ export function App() {
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => setShowNewModal(true)}
+            onClick={() => {
+              setNewModalInitialDate(undefined)
+              setShowNewModal(true)
+            }}
           >
             + New Idea
           </button>
@@ -641,7 +770,24 @@ export function App() {
         <div className="telemetry-cell">
           <span className="telemetry-label">Ready to Review</span>
           <span className="telemetry-value amber">{s.countsByStatus["ready-to-review"]}</span>
-          <span className="telemetry-sub">Rendered MP4s awaiting publish</span>
+          <span className="telemetry-sub">Rendered MP4s awaiting QA</span>
+        </div>
+
+        <div
+          className="telemetry-cell"
+          style={{ cursor: "pointer" }}
+          onClick={() => setView("calendar")}
+          title="Click to open Content Calendar & Release Schedule"
+        >
+          <span className="telemetry-label">Scheduled</span>
+          <span className={`telemetry-value ${overdueScheduledCount > 0 ? "signal" : "violet"}`}>
+            {s.countsByStatus.scheduled}
+          </span>
+          <span className="telemetry-sub">
+            {overdueScheduledCount > 0
+              ? `${overdueScheduledCount} overdue · open calendar`
+              : "Locked slots · open calendar"}
+          </span>
         </div>
 
         <div className="telemetry-cell">
@@ -676,18 +822,29 @@ export function App() {
         <div
           className="telemetry-cell"
           style={{ cursor: "pointer" }}
-          onClick={() => setShowCostRatesModal(true)}
-          title="Click to configure video cost calculation rates & currency"
+          onClick={() => setView("budget")}
+          title="Click to open Services Usage, Total Budget & Remaining Credits"
         >
           <span className="telemetry-label">
-            Total Cost ({state.costRates.mode === "api-only" ? "API" : "Full"})
+            Budget Left ({sb.budgetUsedPct}% used)
           </span>
-          <span className="telemetry-value amber">
-            {formatCost(state.growth.costSummary.totalCostUsd, state.costRates)}
+          <span
+            className={`telemetry-value ${
+              sb.overBudget
+                ? "signal"
+                : sb.budgetUsedPct >= sb.config.alertThresholdPct
+                  ? "amber"
+                  : "lime"
+            }`}
+          >
+            {sb.remainingBudgetUsd < 0
+              ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates, { compact: true })}`
+              : formatCost(sb.remainingBudgetUsd, state.costRates, { compact: true })}
           </span>
           <span className="telemetry-sub">
-            {formatCost(state.growth.costSummary.avgCostPerVideoUsd, state.costRates)}/vid · API{" "}
-            {formatCost(state.growth.costSummary.totalApiOnlyUsd, state.costRates)}
+            {formatCost(sb.totalSpentUsd, state.costRates, { compact: true })} /{" "}
+            {formatCost(sb.totalBudgetUsd, state.costRates, { compact: true })} ·{" "}
+            {sb.services.filter((svc) => svc.enabled).length} services
           </span>
         </div>
 
@@ -707,8 +864,31 @@ export function App() {
           selectedId={selectedProjectId}
           onSelect={setSelectedProjectId}
           onMoveStatus={handleMoveStatus}
+          onOpenScheduleModal={(project) => setScheduleModal({ project })}
           onOpenMetricModal={(project) => setMetricTarget({ project })}
-          onOpenNewModal={() => setShowNewModal(true)}
+          onOpenNewModal={() => {
+            setNewModalInitialDate(undefined)
+            setShowNewModal(true)
+          }}
+        />
+      )}
+
+      {view === "calendar" && (
+        <CalendarView
+          projects={state.projects}
+          styles={state.styles}
+          optimalWindows={state.growth.optimalWindows}
+          goals={state.goals}
+          costRates={state.costRates}
+          selectedId={selectedProjectId}
+          onSelectProject={setSelectedProjectId}
+          onRescheduleProject={handleUpdateProject}
+          onOpenScheduleModal={(opts) => setScheduleModal(opts)}
+          onOpenNewModalForDate={(dateKey) => {
+            setNewModalInitialDate(dateKey)
+            setShowNewModal(true)
+          }}
+          onMoveStatus={handleMoveStatus}
         />
       )}
 
@@ -717,9 +897,11 @@ export function App() {
           projects={state.projects}
           growth={state.growth}
           costRates={state.costRates}
+          serviceBudget={state.serviceBudget}
           onSelectProject={setSelectedProjectId}
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
           onOpenCostRates={() => setShowCostRatesModal(true)}
+          onJumpToBudget={() => setView("budget")}
           onImportLocalTokens={handleImportLocalTokens}
           onImportMetrics={handleImportMetrics}
         />
@@ -735,6 +917,20 @@ export function App() {
           onPromoteIdea={handlePromoteIdea}
           onRunAiAdvisor={handleRunAiAdvisor}
           onJumpToPerformance={() => setView("performance")}
+        />
+      )}
+
+      {view === "budget" && (
+        <ServicesBudgetView
+          serviceBudget={state.serviceBudget}
+          costRates={state.costRates}
+          costSummary={state.growth.costSummary}
+          onUpdateBudget={handleUpdateServiceBudget}
+          onSaveService={handleSaveServiceBudgetItem}
+          onDeleteService={handleDeleteCustomService}
+          onSyncLiveCredits={handleSyncLiveServiceCredits}
+          onOpenCostRates={() => setShowCostRatesModal(true)}
+          onImportLocalTokens={handleImportLocalTokens}
         />
       )}
 
@@ -761,6 +957,7 @@ export function App() {
           onDeleteDraft={handleDeleteDraft}
           onRunAction={handleRunAction}
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
+          onOpenScheduleModal={(project) => setScheduleModal({ project })}
           onSyncYouTube={handleSyncYouTube}
         />
       )}
@@ -769,7 +966,11 @@ export function App() {
       {showNewModal && (
         <NewProjectModal
           styles={state.styles}
-          onClose={() => setShowNewModal(false)}
+          initialDate={newModalInitialDate}
+          onClose={() => {
+            setShowNewModal(false)
+            setNewModalInitialDate(undefined)
+          }}
           onSubmit={async (payload) => {
             const { id, state: next } = await api.createProject(payload)
             setState(next)
@@ -777,8 +978,27 @@ export function App() {
             notify(
               payload.scaffold
                 ? `Created "${id}" and started bun run generate`
-                : `Created draft "${id}"`
+                : payload.status === "scheduled"
+                  ? `Scheduled "${id}" for ${payload.targetDate ?? "calendar"}`
+                  : `Created draft "${id}"`
             )
+          }}
+        />
+      )}
+
+      {/* Schedule Content Slot Modal */}
+      {scheduleModal && (
+        <ScheduleModal
+          projects={state.projects}
+          initialProject={scheduleModal.project}
+          initialDate={scheduleModal.dateKey}
+          initialTime={scheduleModal.timeHHmm}
+          optimalWindows={state.growth.optimalWindows}
+          onClose={() => setScheduleModal(null)}
+          onSave={handleSaveSchedule}
+          onCreateNewForDate={(dateKey) => {
+            setNewModalInitialDate(dateKey)
+            setShowNewModal(true)
           }}
         />
       )}

@@ -86,11 +86,14 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    work through the checklist below.
 7. **Render & Package.** Render with `bun run render <id>` (applies `-14 LUFS` loudness normalization
    automatically via `audio-polish.ts`; add `--loop` for seamless looping shorts, or use
-   `bun run variants <id>` for hook × language × aspect batches). Generate covers with
-   `bun run thumbnail <id> --variants` and export social metadata with `bun run social <id>`. Output is
-   in `out/<id>.mp4` (or `projects/<id>/out/`).
+   `bun run variants <id>` for hook × language × aspect batches). Generate dedicated high-CTR covers with
+   `bun run thumbnail <id> --title "<2-4 punchy words>" --variants` (never ship raw frame 0 `-0.png` as a
+   YouTube thumbnail) and export social metadata with `bun run social <id>`. Output is in `out/<id>.mp4`
+   (or `projects/<id>/out/`).
 8. **Ship.** Commit on a branch. Push, open a PR, or run `bun run schedule` / `bun run pipeline`
-   (Safe Mode by default; `--publish` only when asked).
+   (Safe Mode by default; `--publish` only when asked). Route animated stories to the TikTok-aligned
+   YouTube channel with `--channel kmvsd-motion` (authorize once via `bun run upload:yt --auth-only --channel kmvsd-motion`),
+   and pass `--no-notify` when testing an off-niche topic on an existing channel.
 
 ## Edit a video
 
@@ -124,7 +127,15 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
 
 - [ ] No text overflows its box, violates platform safe zones (`LAYOUT.ZONES` / `LAYOUT.AD_ZONES`), or
       overlaps captions/another label: run `bun run lint-stills <id>` and verify 0 errors.
-- [ ] Frame 0 is a clean cover, not half-drawn objects.
+- [ ] **0-second visual hook (Shorts & long-form):** Frame 0 (`t = 0`) opens immediately on high-contrast
+      motion, conflict, or the finished payoff — never a static title card, blank dark screen, or light
+      B2B slide deck — with `KineticCaptions` visible within `0.2s`.
+- [ ] **High-CTR thumbnail & clean title:** Dedicated cover rendered via `bun run thumbnail <id>` with a
+      2–4 word curiosity-gap `--title` (not echoing the full video title, and not raw `-0.png`); YouTube
+      title is 50–65 characters, hook first, single primary language (use `--cc` for translated subtitles),
+      and free of raw Markdown (`**...**`).
+- [ ] **No duplicate Video + Short uploads:** Ship individual episodes as 9:16 Shorts; reserve 16:9
+      landscape for multi-episode compilations or Search-focused tutorials.
 - [ ] Every font the video uses is in `public/fonts/fonts.css` and `FONT_SPECS`; otherwise it
       silently renders in a fallback font.
 - [ ] Non-Latin scripts render in the intended font: no tofu boxes, no clipped marks above or below.
@@ -155,12 +166,18 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
 ## Rules
 
 - Every rendered video must include a visible copyright notice (subtle watermark throughout), a
-  Subscribe & Follow social media invitation (animated pill in the final ~4 seconds), and — when an
-  AI coding platform is detected (Gemini / Antigravity, Claude Code, Codex, Cursor, Windsurf,
-  Copilot, etc.) — its matching vector logo and `#buildwith<platform>` hashtag badge (enforced
-  automatically by `VideoCanvas.tsx` via `drawBrandOverlay` and `src/lib/aiPlatform.ts`, configurable
-  via `src/config.ts`, `.env` `REMOTION_AI_PLATFORM`, `--ai-platform <id|none>`, or per-video `brand`
-  overrides).
+  Subscribe & Follow social media invitation (animated pill in the final ~4 seconds), and — on
+  tech/dev/product videos when an AI coding platform is detected (Gemini / Antigravity, Claude Code,
+  Codex, Cursor, Windsurf, Copilot, etc.) — its matching vector logo and `#buildwith<platform>` hashtag
+  badge (enforced automatically by `VideoCanvas.tsx` via `drawBrandOverlay` and `src/lib/aiPlatform.ts`,
+  configurable via `src/config.ts`, `.env` `REMOTION_AI_PLATFORM`, `--ai-platform <id|none>`, or
+  per-video `brand` / `social.json` `youtube.aiPlatform` overrides). For non-tech entertainment series
+  (horror, folklore, horoscopes, drama), pass `--ai-platform none` (and set `youtube.aiPlatform: "none"`
+  in `social.json`) so AI coding badges don't break viewer immersion.
+- **YouTube Shorts retention & mixed-audience hygiene:** Target >65% Stayed to Watch and >80% Average
+  Percentage Viewed by cutting slow intros, opening mid-action at `t = 0`, keeping standalone explainers
+  tight (25–45s) with `--loop`, and routing Code Motion stories to `--channel kmvsd-motion` (aligned with
+  TikTok `@kmvsd.motion`) instead of mixing entertainment into a legacy dev channel.
 - Deterministic frames: seeded RNG only, never `Math.random()` or `Date.now()`.
 - Self-host fonts in `public/fonts/` so renders work offline and stay the same. If the style's
   fonts lack the video's script (Thai, Japanese…), add a matching font for that script only; see

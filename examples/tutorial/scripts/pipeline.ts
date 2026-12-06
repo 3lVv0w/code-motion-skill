@@ -71,7 +71,7 @@ Pipeline Controls:
   --aspect <mode>              9:16 | 16:9 | both (default: both)
   --style <name>               Visual style for --topic (tech-glow, wireframe, flat-science, etc.)
   --lang <en|th>               Narration & social copy language
-  --provider <name>            auto | gemini | anthropic | openai | template (default: auto)
+  --provider <name>            auto | aipass | gemini | anthropic | openai | template (default: auto)
   --schedule <ISO|auto>        Base ISO schedule time (e.g. "2026-12-10T15:00:00Z") OR "auto" to pick
                                each platform's optimal global/regional peak UTC slot automatically
   --audience <region>          Target audience for --schedule auto: auto | global | th | us | eu

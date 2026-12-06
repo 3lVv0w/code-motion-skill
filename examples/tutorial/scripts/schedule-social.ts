@@ -66,10 +66,17 @@ export function buildPlatformArgs(
     dryRun?: boolean
     publish?: boolean
     schedule?: string
+    channel?: string
+    noNotify?: boolean
     square?: boolean
     landscape?: boolean
     exportKit?: boolean
     inbox?: boolean
+    sections?: string
+    noSections?: boolean
+    ccSpecs?: string[]
+    ccLangs?: string
+    noCc?: boolean
   }
 ): string[] {
   const args: string[] = []
@@ -77,9 +84,18 @@ export function buildPlatformArgs(
   if (opts.publish) args.push("--publish")
 
   if (platform === "yt") {
+    if (opts.channel) args.push("--channel", opts.channel)
+    if (opts.noNotify) args.push("--no-notify")
     if (opts.schedule) args.push("--schedule", opts.schedule)
     if (opts.square) args.push("--square")
     else if (opts.landscape) args.push("--landscape")
+    if (opts.sections) args.push("--sections", opts.sections)
+    if (opts.noSections) args.push("--no-sections")
+    if (opts.ccSpecs?.length) {
+      for (const spec of opts.ccSpecs) args.push("--cc", spec)
+    }
+    if (opts.ccLangs) args.push("--cc-langs", opts.ccLangs)
+    if (opts.noCc) args.push("--no-cc")
   } else if (platform === "ig") {
     if (opts.schedule) args.push("--schedule", opts.schedule)
     if (opts.square) args.push("--square")
@@ -156,6 +172,8 @@ Options:
                            (default: auto -> Thai slots for Thai content, Global slots for English)
   --day-offset <N>         Shift --schedule auto forward by N days (default: 0)
   --publish                Publish live immediately on all targets (default is safe mode: private/scheduled/draft)
+  --channel <profile>      YouTube channel profile (e.g. kmvsd-motion aligned with TikTok @kmvsd.motion, or kmvsd)
+  --no-notify              Disable YouTube subscriber notifications (notifySubscribers=false)
   --landscape              Prefer 16:9 landscape video where supported (YT / X / LinkedIn)
   --square                 Prefer 1:1 square video where supported (YT / IG / X / LinkedIn)
   --export-kit             For TikTok, export ready-to-post Creator Kit instead of calling TikTok API
@@ -205,6 +223,18 @@ Examples:
 
   const results: Record<string, boolean> = {}
 
+  const rawCcSpecs: string[] = []
+  const rawArgv = process.argv.slice(2)
+  for (let i = 0; i < rawArgv.length; i++) {
+    const a = rawArgv[i]!
+    if (a === "--cc" && i + 1 < rawArgv.length) {
+      rawCcSpecs.push(rawArgv[i + 1]!)
+      i++
+    } else if (a.startsWith("--cc=")) {
+      rawCcSpecs.push(a.slice(5))
+    }
+  }
+
   for (const platform of targets) {
     const meta = PLATFORM_META[platform]
     const platformSchedule = autoPlan ? autoPlan[platform]?.iso : rawSchedule
@@ -213,10 +243,17 @@ Examples:
       dryRun: isDryRun,
       publish: isPublish,
       schedule: platformSchedule,
+      channel: typeof flags.channel === "string" ? flags.channel : undefined,
+      noNotify: Boolean(flags["no-notify"]),
       square: Boolean(flags.square),
       landscape: Boolean(flags.landscape),
       exportKit: Boolean(flags["export-kit"]),
       inbox: Boolean(flags.inbox),
+      sections: typeof flags.sections === "string" ? flags.sections : undefined,
+      noSections: Boolean(flags["no-sections"]),
+      ccSpecs: rawCcSpecs,
+      ccLangs: typeof flags["cc-langs"] === "string" ? flags["cc-langs"] : undefined,
+      noCc: Boolean(flags["no-cc"] || flags["no-srt"]),
     })
     results[meta.label] = await runChildUploader(root, id, platform, args)
   }

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react"
+import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
 import type { CostRates, ProjectRecord, WorkflowStatus } from "../../lib/types"
 import { PLATFORM_META, WORKFLOW_COLUMNS } from "../../lib/types"
 import type { StyleMeta } from "../../lib/scanner"
@@ -11,6 +12,7 @@ interface Props {
   selectedId: string | null
   onSelect: (id: string) => void
   onMoveStatus: (id: string, nextStatus: WorkflowStatus) => Promise<void>
+  onOpenScheduleModal: (project: ProjectRecord) => void
   onOpenMetricModal: (project: ProjectRecord) => void
   onOpenNewModal: () => void
 }
@@ -18,7 +20,8 @@ interface Props {
 const NEXT_STAGE: Record<WorkflowStatus, { status: WorkflowStatus; label: string } | null> = {
   draft: { status: "in-progress", label: "Start Build →" },
   "in-progress": { status: "ready-to-review", label: "To Review →" },
-  "ready-to-review": { status: "published", label: "Mark Live →" },
+  "ready-to-review": { status: "scheduled", label: "Schedule →" },
+  scheduled: { status: "published", label: "Mark Live →" },
   published: null,
 }
 
@@ -33,6 +36,7 @@ export function PipelineBoard({
   selectedId,
   onSelect,
   onMoveStatus,
+  onOpenScheduleModal,
   onOpenMetricModal,
   onOpenNewModal,
 }: Props) {
@@ -72,11 +76,18 @@ export function PipelineBoard({
       draft: [],
       "in-progress": [],
       "ready-to-review": [],
+      scheduled: [],
       published: [],
     }
     for (const p of filtered) {
       map[p.status].push(p)
     }
+    // Sort Scheduled column chronologically (soonest/overdue release slots at the top)
+    map.scheduled.sort((a, b) => {
+      const sa = a.scheduledAt ?? a.targetDate ?? "9999-12-31"
+      const sb = b.scheduledAt ?? b.targetDate ?? "9999-12-31"
+      return sa.localeCompare(sb) || a.title.localeCompare(b.title)
+    })
     return map
   }, [filtered])
 
@@ -244,6 +255,7 @@ export function PipelineBoard({
                       const qaDone = qaValues.filter(Boolean).length
                       const nextStage = NEXT_STAGE[p.status]
                       const aspects = Array.from(new Set(p.media.mp4s.map((m) => m.aspect)))
+                      const calSlot = getProjectCalendarSlot(p)
 
                       return (
                         <article
@@ -350,6 +362,38 @@ export function PipelineBoard({
                               {p.capabilities.hasTiktokKit && (
                                 <span className="pill amber">TT KIT</span>
                               )}
+                              {p.status !== "published" && calSlot && (
+                                <span
+                                  className={`pill ${
+                                    calSlot.isOverdue
+                                      ? "signal"
+                                      : p.status === "scheduled"
+                                        ? "violet"
+                                        : ""
+                                  }`}
+                                  title={
+                                    p.scheduleNotes
+                                      ? `${calSlot.iso}\n${p.scheduleNotes}`
+                                      : calSlot.iso
+                                  }
+                                >
+                                  {calSlot.isOverdue ? "OVERDUE · " : p.status === "scheduled" ? "SCHED · " : "DUE · "}
+                                  {formatShortSlotLabel(calSlot.iso)}
+                                </span>
+                              )}
+                              {p.status === "scheduled" && !calSlot && (
+                                <button
+                                  type="button"
+                                  className="pill violet"
+                                  style={{ cursor: "pointer" }}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onOpenScheduleModal(p)
+                                  }}
+                                >
+                                  + Set Release Date
+                                </button>
+                              )}
                             </div>
 
                             {(p.totals.views > 0 || p.totals.followersGained > 0 || p.status === "published") && (
@@ -405,19 +449,45 @@ export function PipelineBoard({
                                   >
                                     + Metrics
                                   </button>
+                                ) : p.status === "ready-to-review" ? (
+                                  <button
+                                    type="button"
+                                    className="stage-move-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onOpenScheduleModal(p)
+                                    }}
+                                  >
+                                    Schedule →
+                                  </button>
                                 ) : (
-                                  nextStage && (
-                                    <button
-                                      type="button"
-                                      className="stage-move-btn"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        void onMoveStatus(p.id, nextStage.status)
-                                      }}
-                                    >
-                                      {nextStage.label}
-                                    </button>
-                                  )
+                                  <>
+                                    {p.status === "scheduled" && (
+                                      <button
+                                        type="button"
+                                        className="stage-move-btn"
+                                        title="Edit scheduled date & time"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          onOpenScheduleModal(p)
+                                        }}
+                                      >
+                                        Slot
+                                      </button>
+                                    )}
+                                    {nextStage && (
+                                      <button
+                                        type="button"
+                                        className="stage-move-btn"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          void onMoveStatus(p.id, nextStage.status)
+                                        }}
+                                      >
+                                        {nextStage.label}
+                                      </button>
+                                    )}
+                                  </>
                                 )}
                               </div>
                             </div>

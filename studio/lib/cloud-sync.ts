@@ -13,6 +13,12 @@ import { homedir } from "node:os"
 import { dirname, extname, join, relative, resolve, sep } from "node:path"
 import { isSafeProjectId } from "./scanner"
 import { isSafeHttpUrl } from "./server-helpers"
+import { getAiPassQuotaStatus } from "./llm"
+import {
+  createGoogleDriveTransport,
+  getGoogleDriveAuthStatus,
+  readGoogleDriveToken,
+} from "./google-drive"
 import type {
   CloudSyncConfig,
   CloudSyncCredentialsStatus,
@@ -54,6 +60,8 @@ const MEDIA_EXTENSIONS = new Set([
 interface StoredCloudSecrets {
   accessKeyId?: string
   secretAccessKey?: string
+  googleDriveClientId?: string
+  googleDriveClientSecret?: string
   updatedAt?: string
 }
 
@@ -135,6 +143,12 @@ export function readStoredCloudSecrets(repoRoot: string): StoredCloudSecrets | n
       accessKeyId: typeof raw.accessKeyId === "string" ? raw.accessKeyId.trim() : undefined,
       secretAccessKey:
         typeof raw.secretAccessKey === "string" ? raw.secretAccessKey.trim() : undefined,
+      googleDriveClientId:
+        typeof raw.googleDriveClientId === "string" ? raw.googleDriveClientId.trim() : undefined,
+      googleDriveClientSecret:
+        typeof raw.googleDriveClientSecret === "string"
+          ? raw.googleDriveClientSecret.trim()
+          : undefined,
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     }
   } catch {
@@ -148,16 +162,31 @@ export function saveCloudSecrets(
 ): CloudSyncCredentialsStatus {
   const path = getCloudSecretsPath(repoRoot)
   if (patch.clear) {
-    try {
-      if (existsSync(path)) unlinkSync(path)
-    } catch {
-      // ignore
+    const existing = readStoredCloudSecrets(repoRoot)
+    if (existing?.googleDriveClientId || existing?.googleDriveClientSecret) {
+      const preserved: StoredCloudSecrets = {
+        googleDriveClientId: existing.googleDriveClientId,
+        googleDriveClientSecret: existing.googleDriveClientSecret,
+        updatedAt: new Date().toISOString(),
+      }
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(preserved, null, 2) + "\n", { encoding: "utf8", mode: 0o600 })
+      try {
+        chmodSync(path, 0o600)
+      } catch {}
+    } else {
+      try {
+        if (existsSync(path)) unlinkSync(path)
+      } catch {
+        // ignore
+      }
     }
     return getCloudCredentialsStatus(repoRoot)
   }
 
   const existing = readStoredCloudSecrets(repoRoot) ?? {}
   const next: StoredCloudSecrets = {
+    ...existing,
     accessKeyId:
       typeof patch.accessKeyId === "string" && patch.accessKeyId.trim()
         ? patch.accessKeyId.trim()
@@ -176,6 +205,51 @@ export function saveCloudSecrets(
     // ignore on platforms without POSIX chmod
   }
   return getCloudCredentialsStatus(repoRoot)
+}
+
+export function saveGoogleDriveClientCredentials(
+  repoRoot: string,
+  patch: { clientId?: string; clientSecret?: string; clear?: boolean }
+): void {
+  const path = getCloudSecretsPath(repoRoot)
+  const existing = readStoredCloudSecrets(repoRoot) ?? {}
+  if (patch.clear) {
+    if (existing.accessKeyId || existing.secretAccessKey) {
+      const preserved: StoredCloudSecrets = {
+        accessKeyId: existing.accessKeyId,
+        secretAccessKey: existing.secretAccessKey,
+        updatedAt: new Date().toISOString(),
+      }
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(preserved, null, 2) + "\n", { encoding: "utf8", mode: 0o600 })
+      try {
+        chmodSync(path, 0o600)
+      } catch {}
+    } else {
+      try {
+        if (existsSync(path)) unlinkSync(path)
+      } catch {}
+    }
+    return
+  }
+
+  const next: StoredCloudSecrets = {
+    ...existing,
+    googleDriveClientId:
+      typeof patch.clientId === "string" && patch.clientId.trim()
+        ? patch.clientId.trim()
+        : existing.googleDriveClientId,
+    googleDriveClientSecret:
+      typeof patch.clientSecret === "string" && patch.clientSecret.trim()
+        ? patch.clientSecret.trim()
+        : existing.googleDriveClientSecret,
+    updatedAt: new Date().toISOString(),
+  }
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 })
+  try {
+    chmodSync(path, 0o600)
+  } catch {}
 }
 
 export function resolveCloudCredentials(repoRoot: string): ResolvedCloudCredentials {
@@ -254,6 +328,10 @@ export function isCloudSyncConfigured(repoRoot: string, rawConfig: CloudSyncConf
   if (!config.enabled) return false
   if (config.provider === "local-mirror") {
     return Boolean(config.localMirrorDir.trim())
+  }
+  if (config.provider === "gdrive") {
+    const token = readGoogleDriveToken(repoRoot)
+    return Boolean(token && (token.refresh_token || token.access_token))
   }
   const creds = resolveCloudCredentials(repoRoot)
   if (!config.bucket || !creds.accessKeyId || !creds.secretAccessKey) return false
@@ -380,8 +458,22 @@ interface CloudSyncTransport {
   writeBytes(key: string, data: Uint8Array, contentType: string): Promise<void>
 }
 
-function createTransport(repoRoot: string, rawConfig: CloudSyncConfig): CloudSyncTransport {
+function createTransport(
+  repoRoot: string,
+  rawConfig: CloudSyncConfig,
+  fetchImpl?: typeof fetch
+): CloudSyncTransport {
   const config = resolveEffectiveCloudConfig(rawConfig)
+
+  if (config.provider === "gdrive") {
+    return createGoogleDriveTransport({
+      repoRoot,
+      prefix: config.prefix,
+      folderId: config.googleDriveFolderId,
+      storedSecrets: readStoredCloudSecrets(repoRoot),
+      fetchImpl,
+    })
+  }
 
   if (config.provider === "local-mirror") {
     const mirrorRoot = validateLocalMirrorDir(repoRoot, config.localMirrorDir)
@@ -617,12 +709,13 @@ async function loadRemoteManifest(
 
 export async function testCloudStorageConnection(
   repoRoot: string,
-  rawConfig: CloudSyncConfig
+  rawConfig: CloudSyncConfig,
+  fetchImpl?: typeof fetch
 ): Promise<CloudSyncTestResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
   try {
-    const transport = createTransport(repoRoot, config)
+    const transport = createTransport(repoRoot, config, fetchImpl)
     const keys = await transport.listKeys(config.prefix)
     const manifestKey = buildRemoteKey(config.prefix, MANIFEST_FILENAME)
     const hasManifest = keys.includes(manifestKey)
@@ -642,7 +735,11 @@ export async function testCloudStorageConnection(
       target:
         config.provider === "local-mirror"
           ? config.localMirrorDir || "(unset)"
-          : `${config.provider.toUpperCase()}://${config.bucket || "(unset)"}`,
+          : config.provider === "gdrive"
+            ? config.googleDriveFolderId
+              ? `Google Drive (folder:${config.googleDriveFolderId})`
+              : `Google Drive (My Drive/${config.prefix || "code-motion-studio"})`
+            : `${config.provider.toUpperCase()}://${config.bucket || "(unset)"}`,
       latencyMs: Date.now() - started,
       objectCount: 0,
       hasManifest: false,
@@ -654,11 +751,11 @@ export async function testCloudStorageConnection(
 export async function pushCloudSync(
   repoRoot: string,
   rawConfig: CloudSyncConfig,
-  opts?: { projectId?: string; dryRun?: boolean }
+  opts?: { projectId?: string; dryRun?: boolean; fetchImpl?: typeof fetch }
 ): Promise<CloudSyncRunResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
-  const transport = createTransport(repoRoot, config)
+  const transport = createTransport(repoRoot, config, opts?.fetchImpl)
   const localFiles = collectLocalSyncFiles(repoRoot, config, { projectId: opts?.projectId })
   const existingManifest = await loadRemoteManifest(transport, config.prefix)
   const nextFiles: Record<string, CloudManifestEntry> = {
@@ -787,11 +884,11 @@ export async function pushCloudSync(
 export async function pullCloudSync(
   repoRoot: string,
   rawConfig: CloudSyncConfig,
-  opts?: { projectId?: string; dryRun?: boolean }
+  opts?: { projectId?: string; dryRun?: boolean; fetchImpl?: typeof fetch }
 ): Promise<CloudSyncRunResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
-  const transport = createTransport(repoRoot, config)
+  const transport = createTransport(repoRoot, config, opts?.fetchImpl)
   const manifest = await loadRemoteManifest(transport, config.prefix)
   if (!manifest) {
     throw new Error(`No cloud sync manifest (${MANIFEST_FILENAME}) found at ${transport.targetLabel}.`)
@@ -888,15 +985,24 @@ export async function pullCloudSync(
 
 export function buildCloudSyncStatusPayload(
   repoRoot: string,
-  studioData: StudioDataFile
+  studioData: StudioDataFile,
+  googleDriveRedirectUri?: string
 ): CloudSyncStatusPayload {
   const cfg = resolveEffectiveCloudConfig(studioData.settings.cloudSync)
   const credentials = getCloudCredentialsStatus(repoRoot)
+  const port = Number(process.env.STUDIO_PORT || process.env.PORT || 4310)
+  const redirectUri = googleDriveRedirectUri || `http://127.0.0.1:${port}/api/gdrive/callback`
+  const googleDrive = getGoogleDriveAuthStatus(
+    repoRoot,
+    redirectUri,
+    readStoredCloudSecrets(repoRoot)
+  )
   const history = studioData.cloudSyncHistory ?? []
   return {
     configured: isCloudSyncConfigured(repoRoot, cfg),
     provider: cfg.provider,
     credentials,
+    googleDrive,
     lastSync: history[0],
     history: history.slice(0, 12),
     syncedProjects: studioData.cloudSyncedProjects ?? {},
@@ -914,6 +1020,8 @@ export function buildIntegrationChecks(
   const hasYtToken = existsSync(join(tutorialDir, ".youtube-token.json"))
   const hasTtToken = existsSync(join(tutorialDir, ".tiktok-token.json"))
 
+  const aipassKey = hasEnv("AIPASS_API_KEY", "TH_AI_PASSPORT_API_KEY")
+  const aipassQuota = getAiPassQuotaStatus(repoRoot, process.env)
   const geminiKey = hasEnv("GEMINI_API_KEY", "GOOGLE_API_KEY")
   const anthropicKey = hasEnv("ANTHROPIC_API_KEY")
   const openaiKey = hasEnv("OPENAI_API_KEY")
@@ -923,7 +1031,21 @@ export function buildIntegrationChecks(
   const ttClient = hasEnv("TIKTOK_CLIENT_KEY")
   const metaToken = hasEnv("META_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN", "FACEBOOK_ACCESS_TOKEN")
 
+  const aipassDetail = aipassKey
+    ? aipassQuota.dailyTokenLimit > 0
+      ? `${aipassQuota.model} · ${aipassQuota.usedTokens.toLocaleString()} / ${aipassQuota.dailyTokenLimit.toLocaleString()} tok today${aipassQuota.exceeded ? " (daily cap reached)" : ""}`
+      : `${aipassQuota.model} · ${aipassQuota.usedTokens.toLocaleString()} tok today`
+    : "Set AIPASS_API_KEY (and AIPASS_BASE_URL) in .env for TH-AI Passport credits"
+
   return [
+    {
+      id: "aipass",
+      group: "ai",
+      label: "TH-AI Passport (AiPASS)",
+      configured: Boolean(aipassKey),
+      source: aipassKey ?? "unset",
+      detail: aipassDetail,
+    },
     {
       id: "gemini",
       group: "ai",
@@ -996,10 +1118,24 @@ export function buildIntegrationChecks(
       source:
         studioData.settings.cloudSync.provider === "local-mirror"
           ? studioData.settings.cloudSync.localMirrorDir || "unset"
-          : cloudCreds.source,
+          : studioData.settings.cloudSync.provider === "gdrive"
+            ? readGoogleDriveToken(repoRoot)?.email || ".gdrive-token.json"
+            : cloudCreds.source,
       detail: cloudConfigured
         ? "Enabled and ready to push/pull studio data & rendered media"
-        : "Configure bucket & credentials in Cloud Storage Sync tab",
+        : studioData.settings.cloudSync.provider === "gdrive"
+          ? "Connect Google Drive in Cloud Storage Sync tab"
+          : "Configure bucket & credentials in Cloud Storage Sync tab",
+    },
+    {
+      id: "gdrive",
+      group: "cloud",
+      label: "Google Drive OAuth Sync",
+      configured: Boolean(readGoogleDriveToken(repoRoot)),
+      source: readGoogleDriveToken(repoRoot)?.email || ".gdrive-token.json",
+      detail: readGoogleDriveToken(repoRoot)
+        ? `Connected (${readGoogleDriveToken(repoRoot)?.email ?? "OAuth active"}) for Drive folder sync`
+        : "Connect Google Drive in Settings → Cloud Storage Sync",
     },
     {
       id: "brand",

@@ -497,12 +497,18 @@ function buildChecklist(
 function inferStatus(
   mp4Count: number,
   caps: ProjectCapabilities,
-  pipelineUploads: Record<string, { status: string }>,
+  pipelineUploads: Record<string, { status: string; scheduleAt?: string }>,
   totals: ProjectTotals
 ): WorkflowStatus {
   const hasLiveUpload = Object.values(pipelineUploads).some((u) => u.status === "published")
   if (hasLiveUpload || totals.views > 0 || totals.platformsPublished.length > 0) {
     return "published"
+  }
+  const hasScheduledUpload = Object.values(pipelineUploads).some(
+    (u) => u.status === "scheduled" || Boolean(u.scheduleAt)
+  )
+  if (hasScheduledUpload) {
+    return "scheduled"
   }
   if (mp4Count > 0) {
     return "ready-to-review"
@@ -597,6 +603,10 @@ function scanSingleProjectDir(
 
   const pipelineProj = pipelineState?.projects?.[id]
   const pipelineUploads = pipelineProj?.uploads ?? {}
+  const pipelineScheduledAt = Object.values(pipelineUploads)
+    .map((u) => u.scheduleAt)
+    .filter((v): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0]
   const performance = override?.performance ?? {}
   const totals = computeTotals(performance)
   const inferred = inferStatus(media.mp4s.length, capabilities, pipelineUploads, totals)
@@ -660,6 +670,9 @@ function scanSingleProjectDir(
     notes: override?.notes ?? "",
     priority: override?.priority ?? "medium",
     targetDate: override?.targetDate,
+    scheduledAt: override?.scheduledAt ?? pipelineScheduledAt,
+    scheduledPlatforms: override?.scheduledPlatforms,
+    scheduleNotes: override?.scheduleNotes,
     targetPlatforms: override?.targetPlatforms ?? ["yt", "tt", "ig", "fb"],
     checklist: buildChecklist(capabilities, hookText, override?.checklist),
     capabilities,
@@ -783,6 +796,9 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
       notes: ov.notes ?? "",
       priority: ov.priority ?? "medium",
       targetDate: ov.targetDate,
+      scheduledAt: ov.scheduledAt,
+      scheduledPlatforms: ov.scheduledPlatforms,
+      scheduleNotes: ov.scheduleNotes,
       targetPlatforms: ov.targetPlatforms ?? ["yt", "tt", "ig"],
       checklist: buildChecklist(emptyCaps, ov.hookText, ov.checklist),
       capabilities: emptyCaps,

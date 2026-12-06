@@ -1,4 +1,5 @@
 import React, { useState } from "react"
+import { COST_RATE_PRESETS } from "../../lib/types"
 import type { CostCurrency, CostMode, CostRates, CostSummary } from "../../lib/types"
 import { formatCost } from "../api"
 
@@ -130,6 +131,29 @@ export function CostRatesModal({ rates, costSummary, onClose, onSave, onBackfill
                   placeholder="34.5"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* One-click Rate Card Presets */}
+          <div className="section-card" style={{ padding: 12 }}>
+            <div className="section-heading">
+              <span>Quick Rate Card Presets</span>
+              <span style={{ fontSize: 10, color: "var(--ink-muted)" }}>
+                Apply preset values then click Save Rate Card
+              </span>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {COST_RATE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  title={preset.description}
+                  onClick={() => setForm((prev) => ({ ...prev, ...preset.rates }))}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </div>
 

@@ -1,4 +1,10 @@
 import React, { useEffect, useState } from "react"
+import {
+  combineLocalDateAndTime,
+  formatShortSlotLabel,
+  getProjectCalendarSlot,
+  splitIsoToLocalDateTime,
+} from "../../lib/calendar"
 import type {
   AiCostProvider,
   CloudSyncStatusPayload,
@@ -60,6 +66,7 @@ interface Props {
     extra?: { topic?: string; style?: string; lang?: string; series?: string; episode?: number }
   ) => Promise<void>
   onOpenMetricModal: (project: ProjectRecord, platform?: PlatformCode) => void
+  onOpenScheduleModal: (project: ProjectRecord) => void
   onSyncYouTube: (id: string, urlOrId?: string) => Promise<void>
 }
 
@@ -93,6 +100,7 @@ export function ProjectDrawer({
   onDeleteDraft,
   onRunAction,
   onOpenMetricModal,
+  onOpenScheduleModal,
   onSyncYouTube,
 }: Props) {
   const resolveInitialMonitorMode = (): "live" | "mp4" | "studio" => {
@@ -110,6 +118,14 @@ export function ProjectDrawer({
   const [series, setSeries] = useState(project.series ?? "")
   const [priority, setPriority] = useState(project.priority)
   const [savingNotes, setSavingNotes] = useState(false)
+  const initialSlotSplit = splitIsoToLocalDateTime(project.scheduledAt ?? project.targetDate)
+  const [schedDate, setSchedDate] = useState(initialSlotSplit?.dateKey ?? "")
+  const [schedTime, setSchedTime] = useState(initialSlotSplit?.timeHHmm ?? "19:00")
+  const [schedPlatforms, setSchedPlatforms] = useState<PlatformCode[]>(
+    project.scheduledPlatforms?.length ? project.scheduledPlatforms : project.targetPlatforms
+  )
+  const [schedNotes, setSchedNotes] = useState(project.scheduleNotes ?? "")
+  const [savingSchedule, setSavingSchedule] = useState(false)
   const [ytSyncUrl, setYtSyncUrl] = useState(project.performance.yt?.url ?? "")
   const [syncingYt, setSyncingYt] = useState(false)
 
@@ -164,6 +180,13 @@ export function ProjectDrawer({
     setHookText(project.hookText ?? "")
     setSeries(project.series ?? "")
     setPriority(project.priority)
+    const nextSlot = splitIsoToLocalDateTime(project.scheduledAt ?? project.targetDate)
+    setSchedDate(nextSlot?.dateKey ?? "")
+    setSchedTime(nextSlot?.timeHHmm ?? "19:00")
+    setSchedPlatforms(
+      project.scheduledPlatforms?.length ? project.scheduledPlatforms : project.targetPlatforms
+    )
+    setSchedNotes(project.scheduleNotes ?? "")
     setYtSyncUrl(project.performance.yt?.url ?? "")
     setVoiceEngineOv(project.cost.override?.voiceEngine ?? "auto")
     setVoiceRunsOv(String(project.cost.override?.voiceRuns ?? 1))
@@ -187,7 +210,7 @@ export function ProjectDrawer({
         ? String(project.cost.override.renderCostOverrideUsd)
         : ""
     )
-  }, [project.id, project.cost.override])
+  }, [project.id, project.cost.override, project.scheduledAt, project.targetDate, project.scheduleNotes])
 
   const handleSaveCostOverrides = async () => {
     setSavingCost(true)
@@ -314,6 +337,39 @@ export function ProjectDrawer({
     }
   }
 
+  const toggleSchedPlatform = (code: PlatformCode) => {
+    setSchedPlatforms((prev) =>
+      prev.includes(code) ? prev.filter((p) => p !== code) : [...prev, code]
+    )
+  }
+
+  const saveScheduleSlot = async (promoteToScheduled = true) => {
+    setSavingSchedule(true)
+    try {
+      if (!schedDate.trim()) {
+        await onUpdate(project.id, {
+          scheduledAt: null,
+          targetDate: null,
+          scheduledPlatforms: null,
+          scheduleNotes: null,
+        })
+      } else {
+        const iso = combineLocalDateAndTime(schedDate.trim(), schedTime || "19:00")
+        await onUpdate(project.id, {
+          ...(promoteToScheduled && project.status !== "published" ? { status: "scheduled" } : {}),
+          scheduledAt: iso,
+          targetDate: schedDate.trim(),
+          scheduledPlatforms: schedPlatforms.length > 0 ? schedPlatforms : project.targetPlatforms,
+          scheduleNotes: schedNotes.trim() || null,
+        })
+      }
+    } finally {
+      setSavingSchedule(false)
+    }
+  }
+
+  const calSlot = getProjectCalendarSlot(project)
+
   const handleYtSync = async () => {
     setSyncingYt(true)
     try {
@@ -341,11 +397,34 @@ export function ProjectDrawer({
               <span className={`pill ${project.cost.totalUsd > 0 ? "amber" : "lime"}`}>
                 {formatCost(project.cost.totalUsd, costRates, { zeroLabel: "FREE", compact: true })}
               </span>
+              {calSlot && (
+                <span
+                  className={`pill ${
+                    calSlot.isOverdue
+                      ? "signal"
+                      : project.status === "scheduled"
+                        ? "violet"
+                        : project.status === "published"
+                          ? "lime"
+                          : ""
+                  }`}
+                >
+                  {calSlot.isOverdue ? "OVERDUE · " : project.status === "scheduled" ? "SCHED · " : ""}
+                  {formatShortSlotLabel(calSlot.iso)}
+                </span>
+              )}
             </div>
             <h2 className="drawer-title">{project.title}</h2>
           </div>
 
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-violet btn-sm"
+              onClick={() => onOpenScheduleModal(project)}
+            >
+              {project.scheduledAt ? "Reschedule" : "Schedule"}
+            </button>
             <button
               type="button"
               className="btn btn-lime btn-sm"
@@ -363,7 +442,7 @@ export function ProjectDrawer({
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(4, 1fr)",
+            gridTemplateColumns: `repeat(${WORKFLOW_COLUMNS.length}, 1fr)`,
             borderBottom: "1px solid var(--border-hairline)",
             background: "var(--bg-inset)",
           }}
@@ -1087,6 +1166,80 @@ export function ProjectDrawer({
                 )}
               </div>
 
+              {/* Content Schedule & Release Slot */}
+              <div className="section-card" style={{ borderColor: "rgba(167,139,250,0.35)" }}>
+                <div className="section-heading">
+                  <span style={{ color: "var(--accent-violet)" }}>
+                    Content Schedule &amp; Release Slot
+                  </span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onOpenScheduleModal(project)}
+                    >
+                      Optimal Windows
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-violet btn-sm"
+                      disabled={savingSchedule}
+                      onClick={() => void saveScheduleSlot(true)}
+                    >
+                      {savingSchedule ? "Saving..." : schedDate ? "Lock Schedule" : "Clear Slot"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Release Date</label>
+                    <input
+                      type="date"
+                      className="input"
+                      value={schedDate}
+                      onChange={(e) => setSchedDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Publish Time (Local)</label>
+                    <input
+                      type="time"
+                      className="input"
+                      value={schedTime}
+                      onChange={(e) => setSchedTime(e.target.value)}
+                    />
+                  </div>
+                  <div className="field full">
+                    <label>Scheduled Channels</label>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {ALL_PLATFORMS.map((code) => {
+                        const on = schedPlatforms.includes(code)
+                        return (
+                          <button
+                            key={code}
+                            type="button"
+                            className={`btn btn-sm ${on ? "btn-lime" : "btn-ghost"}`}
+                            onClick={() => toggleSchedPlatform(code)}
+                          >
+                            {PLATFORM_META[code].short}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="field full">
+                    <label>Distribution / Release Notes</label>
+                    <input
+                      className="input"
+                      value={schedNotes}
+                      onChange={(e) => setSchedNotes(e.target.value)}
+                      placeholder="e.g. Pin A/B poll comment · Stagger TikTok +2h after YouTube Shorts"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Brief & Metadata Notes */}
               <div className="section-card">
                 <div className="section-heading">
@@ -1562,11 +1715,13 @@ export function ProjectDrawer({
                       onChange={(e) => {
                         const next = e.target.value as TokenUsageProvider
                         setTokProvider(next)
-                        if (next === "gemini") setTokModel("gemini-2.5-pro")
+                        if (next === "aipass") setTokModel("deepseek-flash")
+                        else if (next === "gemini") setTokModel("gemini-2.5-pro")
                         else if (next === "anthropic") setTokModel("claude-sonnet-4-20250514")
                         else if (next === "openai") setTokModel("gpt-5")
                       }}
                     >
+                      <option value="aipass">TH-AI Passport (AiPASS)</option>
                       <option value="anthropic">Anthropic</option>
                       <option value="gemini">Gemini</option>
                       <option value="openai">OpenAI</option>
@@ -1709,6 +1864,7 @@ export function ProjectDrawer({
                       onChange={(e) => setAiProviderOv(e.target.value as AiCostProvider)}
                     >
                       <option value="auto">Auto-detect ({project.cost.aiProvider})</option>
+                      <option value="aipass">TH-AI Passport (AiPASS · $0)</option>
                       <option value="gemini">Google Gemini</option>
                       <option value="anthropic">Anthropic Claude</option>
                       <option value="openai">OpenAI</option>

@@ -6,6 +6,13 @@ import {
   sanitizeCostRates,
   sanitizeProjectCostOverride,
 } from "./cost"
+import { extractGoogleDriveFolderId } from "./google-drive"
+import {
+  DEFAULT_SERVICE_BUDGET_SETTINGS,
+  sanitizeServiceBudgetConfig,
+  sanitizeServiceBudgetSettings,
+  slugifyServiceId,
+} from "./services-budget"
 import type {
   CloudStorageProvider,
   CloudSyncConfig,
@@ -17,11 +24,14 @@ import type {
   PlatformPerformance,
   ProjectCostOverride,
   ProjectOverride,
+  ServiceBudgetConfig,
+  ServiceBudgetSettings,
   StudioDataFile,
   StudioSettings,
 } from "./types"
 
 const VALID_CLOUD_PROVIDERS = new Set<CloudStorageProvider>([
+  "gdrive",
   "r2",
   "s3",
   "gcs",
@@ -41,6 +51,7 @@ export const DEFAULT_CLOUD_SYNC_CONFIG: CloudSyncConfig = {
   prefix: "code-motion-studio",
   publicBaseUrl: "",
   localMirrorDir: "",
+  googleDriveFolderId: "",
   syncStudioState: true,
   syncSourceCode: true,
   syncRenderedMedia: true,
@@ -94,6 +105,10 @@ export function sanitizeCloudSyncConfig(raw?: Partial<CloudSyncConfig> | null): 
         : "",
     localMirrorDir:
       typeof src.localMirrorDir === "string" ? src.localMirrorDir.trim().slice(0, 500) : "",
+    googleDriveFolderId:
+      typeof src.googleDriveFolderId === "string"
+        ? extractGoogleDriveFolderId(src.googleDriveFolderId)
+        : "",
     syncStudioState:
       typeof src.syncStudioState === "boolean"
         ? src.syncStudioState
@@ -189,6 +204,7 @@ export const DEFAULT_STUDIO_DATA: StudioDataFile = {
   cloudSyncHistory: [],
   cloudSyncedProjects: {},
   costRates: { ...DEFAULT_COST_RATES },
+  serviceBudget: structuredClone(DEFAULT_SERVICE_BUDGET_SETTINGS),
   overrides: {},
   savedIdeas: [],
   aiAdviceHistory: [],
@@ -218,6 +234,7 @@ export function loadStudioData(dataPath: string): StudioDataFile {
           ? raw.cloudSyncedProjects
           : {},
       costRates: sanitizeCostRates(raw.costRates),
+      serviceBudget: sanitizeServiceBudgetSettings(raw.serviceBudget),
       overrides: raw.overrides && typeof raw.overrides === "object" ? raw.overrides : {},
       savedIdeas: Array.isArray(raw.savedIdeas) ? raw.savedIdeas : [],
       youtubeSync: raw.youtubeSync,
@@ -307,6 +324,73 @@ export function updateCostRates(
   const next = sanitizeCostRates({ ...base, ...patch })
   data.costRates = next
   return next
+}
+
+export function updateServiceBudgetSettings(
+  data: StudioDataFile,
+  patch: Partial<ServiceBudgetSettings>,
+  reset = false
+): ServiceBudgetSettings {
+  const base = reset
+    ? structuredClone(DEFAULT_SERVICE_BUDGET_SETTINGS)
+    : sanitizeServiceBudgetSettings(data.serviceBudget)
+  const mergedServices = reset
+    ? structuredClone(DEFAULT_SERVICE_BUDGET_SETTINGS.services)
+    : { ...base.services }
+
+  if (!reset && patch.services && typeof patch.services === "object") {
+    for (const [rawId, svcPatch] of Object.entries(patch.services)) {
+      const id = slugifyServiceId(rawId)
+      if (!id) continue
+      const existing = mergedServices[id]
+      mergedServices[id] = sanitizeServiceBudgetConfig(id, {
+        ...(existing ?? {}),
+        ...svcPatch,
+        id,
+        updatedAt: new Date().toISOString(),
+      })
+    }
+  }
+
+  const next = sanitizeServiceBudgetSettings({
+    ...base,
+    ...patch,
+    services: mergedServices,
+  })
+  if (patch.cycleStartDate === "" || patch.cycleStartDate === undefined) {
+    if ("cycleStartDate" in patch) delete next.cycleStartDate
+  }
+  data.serviceBudget = next
+  return next
+}
+
+export function upsertServiceBudgetItem(
+  data: StudioDataFile,
+  idOrName: string,
+  patch: Partial<ServiceBudgetConfig>
+): ServiceBudgetConfig {
+  const settings = sanitizeServiceBudgetSettings(data.serviceBudget)
+  const id = slugifyServiceId(patch.id || idOrName)
+  if (!id) throw new Error("Service ID or name is required.")
+  const existing = settings.services[id]
+  const next = sanitizeServiceBudgetConfig(id, {
+    ...(existing ?? {}),
+    ...patch,
+    id,
+    updatedAt: new Date().toISOString(),
+  })
+  settings.services[id] = next
+  data.serviceBudget = settings
+  return next
+}
+
+export function deleteCustomServiceBudget(data: StudioDataFile, id: string): boolean {
+  const settings = sanitizeServiceBudgetSettings(data.serviceBudget)
+  const existing = settings.services[id]
+  if (!existing || existing.isBuiltIn) return false
+  delete settings.services[id]
+  data.serviceBudget = settings
+  return true
 }
 
 export function updateStudioSettings(

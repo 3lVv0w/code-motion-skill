@@ -1,21 +1,25 @@
 // bun run generate --topic "<topic>" [--id <slug>] [--style <style>] [--lang en|th]
-//   [--provider auto|gemini|anthropic|openai|template] [--series "<name>"] [--episode <n>]
+//   [--provider auto|aipass|gemini|anthropic|openai|template] [--series "<name>"] [--episode <n>]
 //   [--next-title "<title>"] [--facts "<f1|f2|f3>"] [--tags "a,b,c"] [--force]
 // Generates a complete, deterministic, lint-clean code-motion project in projects/<id>/
 // (timing.js, narration.json, visuals.js, score.js, social.json) and registers it in projects/index.ts.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
+  callOpenAiCompatibleChat,
+  type LlmProvider,
+  resolveActiveLlmProvider,
+} from "../../../studio/lib/llm"
+import {
   appendProjectTokenEvent,
   extractAnthropicUsage,
   extractGeminiUsage,
-  extractOpenAiUsage,
 } from "../../../studio/lib/tokens"
 import type { TokenUsageEvent } from "../../../studio/lib/types"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
 import { loadSocialEnv, parseArgs, truncateForX } from "./social-utils"
 
-export type GeneratorProvider = "auto" | "gemini" | "anthropic" | "openai" | "template"
+export type GeneratorProvider = "auto" | LlmProvider | "template"
 export type VideoFormat = "explainer" | "ad"
 export type DiagramKind =
   | "hero"
@@ -843,17 +847,18 @@ function extractJsonObject(raw: string): unknown {
   return JSON.parse(candidate.slice(start, end + 1))
 }
 
-export function detectAvailableLlmProvider(env: NodeJS.ProcessEnv = process.env): Exclude<GeneratorProvider, "auto"> {
-  if (env.GEMINI_API_KEY?.trim()) return "gemini"
-  if (env.ANTHROPIC_API_KEY?.trim()) return "anthropic"
-  if (env.OPENAI_API_KEY?.trim()) return "openai"
-  return "template"
+export function detectAvailableLlmProvider(
+  env: NodeJS.ProcessEnv = process.env,
+  repoRoot?: string
+): Exclude<GeneratorProvider, "auto"> {
+  return resolveActiveLlmProvider(env, { repoRoot }) ?? "template"
 }
 
 async function generateBlueprintWithLlm(
   input: GenerateTopicInput,
-  provider: "gemini" | "anthropic" | "openai",
-  onTokenUsage?: (usage: Partial<TokenUsageEvent>) => void
+  provider: LlmProvider,
+  onTokenUsage?: (usage: Partial<TokenUsageEvent>) => void,
+  repoRoot?: string
 ): Promise<VideoBlueprint> {
   const base = buildTemplateBlueprint(input)
   const isAd = base.format === "ad"
@@ -1005,36 +1010,26 @@ Return ONLY valid JSON matching this exact shape (no prose outside JSON):
       }
     }
   } else {
-    const apiKey = process.env.OPENAI_API_KEY?.trim()
-    if (!apiKey) throw new Error("OPENAI_API_KEY is not set.")
-    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini"
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: prompt }],
-      }),
+    const result = await callOpenAiCompatibleChat({
+      provider,
+      messages: [{ role: "user", content: prompt }],
+      jsonMode: true,
+      repoRoot,
+      stage: "generate",
     })
-    if (!res.ok) throw new Error(`OpenAI API error (${res.status}): ${await res.text()}`)
-    const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[]
-      usage?: Record<string, unknown>
-    }
-    rawText = data.choices?.[0]?.message?.content || ""
-    const usage = extractOpenAiUsage(data)
-    if (usage) {
+    rawText = result.text
+    if (result.usage) {
       capturedUsage = {
         source: "api",
         stage: "generate",
-        provider: "openai",
-        model,
-        ...usage,
-        notes: `bun run generate (${input.format ?? "explainer"})`,
+        provider: result.provider,
+        model: result.model,
+        ...result.usage,
+        ...(result.provider === "aipass" ? { costUsd: 0 } : {}),
+        notes:
+          result.provider === "aipass"
+            ? `bun run generate (${input.format ?? "explainer"}) via TH-AI Passport`
+            : `bun run generate (${input.format ?? "explainer"})`,
       }
     }
   }
@@ -1067,7 +1062,7 @@ export function mergeLlmBlueprint(
   base: VideoBlueprint,
   parsed: RawLlmBlueprint,
   input: GenerateTopicInput,
-  provider: "gemini" | "anthropic" | "openai"
+  provider: LlmProvider
 ): VideoBlueprint {
   const isAd = base.format === "ad"
   const allowedDiagrams = new Set<DiagramKind>(
@@ -1767,15 +1762,20 @@ export async function generateProject(
 }> {
   const requested = input.provider ?? "auto"
   const providerUsed: Exclude<GeneratorProvider, "auto"> =
-    requested === "auto" ? detectAvailableLlmProvider() : requested
+    requested === "auto" ? detectAvailableLlmProvider(process.env, repoRoot) : requested
 
   let capturedTokenUsage: Partial<TokenUsageEvent> | undefined
   const blueprint =
     providerUsed === "template"
       ? buildTemplateBlueprint(input)
-      : await generateBlueprintWithLlm(input, providerUsed, (u) => {
-          capturedTokenUsage = u
-        })
+      : await generateBlueprintWithLlm(
+          input,
+          providerUsed,
+          (u) => {
+            capturedTokenUsage = u
+          },
+          repoRoot
+        )
 
   const projectDir = join(repoRoot, "projects", blueprint.id)
   if (existsSync(join(projectDir, "visuals.js")) && !opts.force) {
@@ -1835,7 +1835,7 @@ Options:
   --format <explainer|ad>  Video structure: explainer (default) or ad (AIDA/PAS commercial)
   --style <style>          Visual style (${Object.keys(STYLE_PALETTES).join(" | ")})
   --lang <en|th>           Narration & copy language (auto-detected if omitted)
-  --provider <name>        auto | gemini | anthropic | openai | template (default: auto)
+  --provider <name>        auto | aipass | gemini | anthropic | openai | template (default: auto)
   --ai-platform <id>       Override AI platform badge/hashtag (gemini|claude|codex|cursor|...|auto|none)
   --facts "<f1|f2|f3>"     Pipe-separated facts or product selling points
   --tags "<a,b,c>"         Comma-separated SEO tags
@@ -1864,7 +1864,8 @@ Examples:
   const rawTags = typeof flags.tags === "string" ? flags.tags.split(",").map((s) => s.trim()).filter(Boolean) : []
   const lang = flags.lang === "th" || flags.lang === "en" ? flags.lang : undefined
   const provider =
-    typeof flags.provider === "string" && ["auto", "gemini", "anthropic", "openai", "template"].includes(flags.provider)
+    typeof flags.provider === "string" &&
+    ["auto", "aipass", "gemini", "anthropic", "openai", "template"].includes(flags.provider)
       ? (flags.provider as GeneratorProvider)
       : "auto"
 

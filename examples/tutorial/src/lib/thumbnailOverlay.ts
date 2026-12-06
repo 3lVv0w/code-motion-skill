@@ -58,10 +58,10 @@ export const THUMBNAIL_THEMES: Record<ThumbnailThemeName, ThumbnailTheme> = {
     subtext: "#FECACA",
     badgeBg: "#DC2626",
     badgeText: "#FFFFFF",
-    scrimTop: "rgba(10, 2, 4, 0.82)",
-    scrimMid: "rgba(12, 3, 6, 0.44)",
-    scrimBottom: "rgba(6, 1, 2, 0.92)",
-    borderGlow: "rgba(239, 68, 68, 0.6)",
+    scrimTop: "rgba(10, 2, 4, 0.68)",
+    scrimMid: "rgba(12, 3, 6, 0.24)",
+    scrimBottom: "rgba(6, 1, 2, 0.84)",
+    borderGlow: "rgba(239, 68, 68, 0.7)",
   },
   "editorial-gold": {
     name: "editorial-gold",
@@ -168,6 +168,17 @@ export function inferThumbnailTheme(id: string): ThumbnailThemeName {
   if (/horoscope|history|suez|wwii|thailand/.test(lower)) return "editorial-gold"
   if (/flutter|code-motion|pqc|wcag|password|knight|tech/.test(lower)) return "neon-cyan"
   return "bold-yellow"
+}
+
+/**
+ * Returns true for narrative / entertainment genres where an AI coding hashtag badge
+ * (e.g. `#buildwithgemini`) breaks immersion and lowers casual-viewer CTR.
+ */
+export function isEntertainmentProject(id: string): boolean {
+  const lower = id.toLowerCase()
+  return /ghost|horror|halloween|devil|isan|horoscope|folklore|saphan|story|drama|mystery|history|wwii|movie|teaser/.test(
+    lower
+  )
 }
 
 function roundedRect(

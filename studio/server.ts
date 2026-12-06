@@ -22,9 +22,21 @@ import {
   isCloudSyncConfigured,
   pullCloudSync,
   pushCloudSync,
+  readStoredCloudSecrets,
   saveCloudSecrets,
+  saveGoogleDriveClientCredentials,
   testCloudStorageConnection,
 } from "./lib/cloud-sync"
+import {
+  buildGoogleDriveAuthorizeUrl,
+  deleteGoogleDriveToken,
+  exchangeGoogleDriveAuthCode,
+  generateGoogleCodeChallenge,
+  generateGoogleCodeVerifier,
+  getGoogleDriveAuthStatus,
+  resolveGoogleDriveClientConfig,
+  writeGoogleDriveToken,
+} from "./lib/google-drive"
 import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
 import {
@@ -60,6 +72,12 @@ import {
 } from "./lib/metrics"
 import { isSafeProjectId, scanAllProjects, slugifyProjectId, STYLE_LIST } from "./lib/scanner"
 import {
+  buildServiceBudgetSummary,
+  slugifyServiceId,
+  syncLiveServiceCredits,
+} from "./lib/services-budget"
+import {
+  deleteCustomServiceBudget,
   deleteDraftProject,
   getStudioDataPath,
   loadStudioData,
@@ -68,10 +86,12 @@ import {
   saveOrUpdateIdea,
   saveStudioData,
   updateCostRates,
+  updateServiceBudgetSettings,
   updateStudioSettings,
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
+  upsertServiceBudgetItem,
   withStudioDataLock,
 } from "./lib/store"
 import {
@@ -88,6 +108,8 @@ import type {
   IdeaSuggestion,
   PlatformCode,
   ProjectCostOverride,
+  ServiceBudgetConfig,
+  ServiceBudgetSettings,
   SocialChannelPlatform,
   StudioSettings,
   TokenUsageEvent,
@@ -307,6 +329,13 @@ function buildStatePayload() {
   const projects = scanAllProjects(REPO_ROOT, studioData)
   const growth = buildGrowthReport(REPO_ROOT, projects, studioData)
   const channels = getAllChannelSyncStates(REPO_ROOT, studioData)
+  const serviceBudget = buildServiceBudgetSummary(
+    REPO_ROOT,
+    projects,
+    growth.costSummary,
+    studioData.costRates,
+    studioData.serviceBudget
+  )
   const defaultYt = normalizeYouTubeHandle(
     process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || "@KMVSD"
   )
@@ -318,9 +347,10 @@ function buildStatePayload() {
     remotionStudio: getRemotionStudioStatusSync(),
     goals: studioData.channelGoals,
     settings: studioData.settings,
-    cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+    cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData, getStudioGoogleDriveRedirectUri()),
     integrations: buildIntegrationChecks(REPO_ROOT, studioData),
     costRates: studioData.costRates,
+    serviceBudget,
     channels,
     youtubeSync: studioData.youtubeSync ?? {
       handle: defaultYt.handle,
@@ -356,7 +386,7 @@ function mergeChannelSyncResult(
       upsertPlatformPerformance(target, projId, platform, metrics)
     }
     const existingStatus = target.overrides[projId]?.status
-    if (!existingStatus || existingStatus === "ready-to-review") {
+    if (!existingStatus || existingStatus === "ready-to-review" || existingStatus === "scheduled") {
       upsertProjectOverride(target, projId, { status: "published" })
     }
   }
@@ -397,6 +427,35 @@ function prunePendingTikTokOAuth() {
 function getStudioTikTokRedirectUri(): string {
   const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST
   return `http://${host}:${PORT}/api/tiktok/callback/`
+}
+
+interface PendingGoogleDriveOAuth {
+  codeVerifier: string
+  redirectUri: string
+  createdAt: number
+}
+
+const pendingGoogleDriveOAuth = new Map<string, PendingGoogleDriveOAuth>()
+
+function prunePendingGoogleDriveOAuth() {
+  const cutoff = Date.now() - 10 * 60_000
+  for (const [k, v] of pendingGoogleDriveOAuth.entries()) {
+    if (v.createdAt < cutoff) pendingGoogleDriveOAuth.delete(k)
+  }
+}
+
+function getStudioGoogleDriveRedirectUri(): string {
+  const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST
+  return `http://${host}:${PORT}/api/gdrive/callback`
+}
+
+function getGoogleDriveAuthStatusPayload() {
+  loadWorkspaceEnv(REPO_ROOT)
+  return getGoogleDriveAuthStatus(
+    REPO_ROOT,
+    getStudioGoogleDriveRedirectUri(),
+    readStoredCloudSecrets(REPO_ROOT)
+  )
 }
 
 function getTikTokAuthStatusPayload() {
@@ -522,7 +581,7 @@ const server = Bun.serve({
         return jsonResponse({
           settings: studioData.settings,
           goals: studioData.channelGoals,
-          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData, getStudioGoogleDriveRedirectUri()),
           integrations: buildIntegrationChecks(REPO_ROOT, studioData),
         })
       }
@@ -534,6 +593,7 @@ const server = Bun.serve({
           cloudSync?: Partial<CloudSyncConfig>
           goals?: Record<string, unknown>
           cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+          googleDriveCredentials?: { clientId?: string; clientSecret?: string; clear?: boolean }
           reset?: boolean
         }
 
@@ -548,6 +608,9 @@ const server = Bun.serve({
 
         if (body.cloudCredentials) {
           saveCloudSecrets(REPO_ROOT, body.cloudCredentials)
+        }
+        if (body.googleDriveCredentials) {
+          saveGoogleDriveClientCredentials(REPO_ROOT, body.googleDriveCredentials)
         }
 
         await withStudioDataLock(DATA_PATH, () => {
@@ -585,7 +648,7 @@ const server = Bun.serve({
       if (pathname === "/api/cloud-sync/status" && req.method === "GET") {
         const studioData = loadStudioData(DATA_PATH)
         return jsonResponse({
-          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData, getStudioGoogleDriveRedirectUri()),
           config: studioData.settings.cloudSync,
         })
       }
@@ -690,6 +753,107 @@ const server = Bun.serve({
         return jsonResponse({ costRates: nextRates, state: buildStatePayload() })
       }
 
+      if (pathname === "/api/services/budget" && req.method === "GET") {
+        const state = buildStatePayload()
+        return jsonResponse({ serviceBudget: state.serviceBudget })
+      }
+
+      if (pathname === "/api/services/budget" && req.method === "PATCH") {
+        const body = (await req.json()) as Partial<ServiceBudgetSettings> & { reset?: boolean }
+        const { reset, ...patch } = body
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          updateServiceBudgetSettings(studioData, patch, Boolean(reset))
+          saveStudioData(DATA_PATH, studioData)
+        })
+        const nextState = buildStatePayload()
+        return jsonResponse({ serviceBudget: nextState.serviceBudget, state: nextState })
+      }
+
+      if (pathname === "/api/services/budget/service" && req.method === "POST") {
+        const body = (await req.json()) as Partial<ServiceBudgetConfig> & {
+          topUpCredits?: number
+          topUpBudgetUsd?: number
+          clearLiveSnapshot?: boolean
+        }
+        const id = slugifyServiceId(body.id || body.name || "")
+        if (!id) {
+          return jsonResponse({ error: "Service name or id is required." }, 400)
+        }
+        const { topUpCredits, topUpBudgetUsd, clearLiveSnapshot, ...rest } = body
+        const service = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const existing = studioData.serviceBudget?.services?.[id]
+          const nextPatch: Partial<ServiceBudgetConfig> = { ...rest, id }
+          if (typeof topUpCredits === "number" && Number.isFinite(topUpCredits) && topUpCredits !== 0) {
+            nextPatch.totalCredits = Math.max(0, (existing?.totalCredits ?? 0) + topUpCredits)
+            if (typeof existing?.liveTotalCredits === "number") {
+              nextPatch.liveTotalCredits = Math.max(0, existing.liveTotalCredits + topUpCredits)
+              nextPatch.liveRemainingCredits = Math.max(
+                0,
+                (existing.liveRemainingCredits ?? 0) + topUpCredits
+              )
+            }
+          }
+          if (
+            typeof topUpBudgetUsd === "number" &&
+            Number.isFinite(topUpBudgetUsd) &&
+            topUpBudgetUsd !== 0
+          ) {
+            nextPatch.monthlyBudgetUsd = Math.max(
+              0,
+              (existing?.monthlyBudgetUsd ?? 0) + topUpBudgetUsd
+            )
+          }
+          if (clearLiveSnapshot) {
+            nextPatch.liveRemainingCredits = null
+            nextPatch.liveUsedCredits = null
+            nextPatch.liveTotalCredits = null
+          }
+          const saved = upsertServiceBudgetItem(studioData, id, nextPatch)
+          saveStudioData(DATA_PATH, studioData)
+          return saved
+        })
+        const nextState = buildStatePayload()
+        return jsonResponse({ service, serviceBudget: nextState.serviceBudget, state: nextState })
+      }
+
+      const svcDelMatch = pathname.match(/^\/api\/services\/budget\/service\/([^/]+)$/)
+      if (svcDelMatch && req.method === "DELETE") {
+        const id = slugifyServiceId(decodeURIComponent(svcDelMatch[1]))
+        const deleted = await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          const ok = deleteCustomServiceBudget(studioData, id)
+          if (ok) saveStudioData(DATA_PATH, studioData)
+          return ok
+        })
+        if (!deleted) {
+          return jsonResponse(
+            { error: "Built-in services cannot be deleted (you can disable or zero them instead)." },
+            400
+          )
+        }
+        const nextState = buildStatePayload()
+        return jsonResponse({ serviceBudget: nextState.serviceBudget, state: nextState })
+      }
+
+      if (pathname === "/api/services/budget/sync" && req.method === "POST") {
+        const results = await syncLiveServiceCredits(REPO_ROOT)
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          let changed = false
+          for (const r of results) {
+            if (r.ok && r.patch) {
+              upsertServiceBudgetItem(studioData, r.serviceId, r.patch)
+              changed = true
+            }
+          }
+          if (changed) saveStudioData(DATA_PATH, studioData)
+        })
+        const nextState = buildStatePayload()
+        return jsonResponse({ results, serviceBudget: nextState.serviceBudget, state: nextState })
+      }
+
       if (pathname === "/api/costs/backfill" && req.method === "POST") {
         const { written, skipped, summary } = await withStudioDataLock(DATA_PATH, () => {
           const studioData = loadStudioData(DATA_PATH)
@@ -741,6 +905,10 @@ const server = Bun.serve({
           hookText?: string
           notes?: string
           priority?: "high" | "medium" | "low"
+          targetDate?: string
+          scheduledAt?: string
+          scheduledPlatforms?: PlatformCode[]
+          scheduleNotes?: string
           targetPlatforms?: PlatformCode[]
           tags?: string[]
           status?: WorkflowStatus
@@ -782,6 +950,28 @@ const server = Bun.serve({
               ? "in-progress"
               : "draft"
 
+        const targetDate =
+          typeof body.targetDate === "string" && body.targetDate.trim()
+            ? body.targetDate.trim().slice(0, 10)
+            : undefined
+        if (targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+          return jsonResponse({ error: "Invalid targetDate (expected YYYY-MM-DD)." }, 400)
+        }
+        const scheduledAt =
+          typeof body.scheduledAt === "string" && body.scheduledAt.trim()
+            ? body.scheduledAt.trim()
+            : undefined
+        if (scheduledAt && Number.isNaN(Date.parse(scheduledAt))) {
+          return jsonResponse({ error: "Invalid scheduledAt timestamp." }, 400)
+        }
+        const scheduledPlatforms = Array.isArray(body.scheduledPlatforms)
+          ? Array.from(new Set(body.scheduledPlatforms.filter((p) => ALL_PLATFORMS.includes(p))))
+          : undefined
+        const scheduleNotes =
+          typeof body.scheduleNotes === "string" && body.scheduleNotes.trim()
+            ? body.scheduleNotes.trim().slice(0, 500)
+            : undefined
+
         await withStudioDataLock(DATA_PATH, () => {
           const studioData = loadStudioData(DATA_PATH)
           upsertProjectOverride(studioData, id, {
@@ -795,6 +985,10 @@ const server = Bun.serve({
             hookText: body.hookText?.trim() || undefined,
             notes: body.notes?.trim() || "",
             priority,
+            targetDate: targetDate ?? (scheduledAt ? scheduledAt.slice(0, 10) : undefined),
+            scheduledAt,
+            scheduledPlatforms: scheduledPlatforms?.length ? scheduledPlatforms : undefined,
+            scheduleNotes,
             targetPlatforms:
               Array.isArray(body.targetPlatforms) && body.targetPlatforms.length > 0
                 ? body.targetPlatforms.filter((p) => ALL_PLATFORMS.includes(p))
@@ -1276,6 +1470,120 @@ const server = Bun.serve({
             `<p>Redirecting back to Code Motion Studio...</p>` +
             `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
             `<p><a href="/?tiktok=connected" style="color:#60a5fa;">Continue to Studio →</a></p>` +
+            `</body></html>`
+        )
+      }
+
+      if (pathname === "/api/gdrive/auth/status" && req.method === "GET") {
+        return jsonResponse(getGoogleDriveAuthStatusPayload())
+      }
+
+      if (pathname === "/api/gdrive/auth/disconnect" && req.method === "POST") {
+        deleteGoogleDriveToken(REPO_ROOT)
+        return jsonResponse({
+          status: getGoogleDriveAuthStatusPayload(),
+          state: buildStatePayload(),
+        })
+      }
+
+      if (pathname === "/api/gdrive/auth/start" && req.method === "GET") {
+        loadWorkspaceEnv(REPO_ROOT)
+        prunePendingGoogleDriveOAuth()
+        const redirectUri = getStudioGoogleDriveRedirectUri()
+        const cfg = resolveGoogleDriveClientConfig(REPO_ROOT, readStoredCloudSecrets(REPO_ROOT))
+        if (!cfg.clientId || !cfg.clientSecret) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>Google Drive OAuth Credentials Missing</h2>` +
+              `<p>Add <code>GOOGLE_DRIVE_CLIENT_ID</code> &amp; <code>GOOGLE_DRIVE_CLIENT_SECRET</code> in Settings (or <code>.env</code> / <code>client_secrets.json</code>), and register this Authorized Redirect URI in Google Cloud Console:</p>` +
+              `<pre style="background:#161d2b;padding:12px;border-radius:6px;">${escapeHtml(redirectUri)}</pre>` +
+              `<p><a href="/" style="color:#60a5fa;">← Back to Code Motion Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+        const state = randomBytes(16).toString("hex")
+        const codeVerifier = generateGoogleCodeVerifier()
+        const codeChallenge = generateGoogleCodeChallenge(codeVerifier)
+
+        pendingGoogleDriveOAuth.set(state, {
+          codeVerifier,
+          redirectUri,
+          createdAt: Date.now(),
+        })
+
+        const authorizeUrl = buildGoogleDriveAuthorizeUrl({
+          clientId: cfg.clientId,
+          redirectUri,
+          state,
+          codeChallenge,
+        })
+        return Response.redirect(authorizeUrl, 302)
+      }
+
+      if (
+        (pathname === "/api/gdrive/callback" || pathname === "/api/gdrive/callback/") &&
+        req.method === "GET"
+      ) {
+        loadWorkspaceEnv(REPO_ROOT)
+        prunePendingGoogleDriveOAuth()
+        const error = url.searchParams.get("error")
+        const state = url.searchParams.get("state") || ""
+        const code = url.searchParams.get("code") || ""
+
+        if (error) {
+          if (state) pendingGoogleDriveOAuth.delete(state)
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>Google Drive Authorization Cancelled</h2>` +
+              `<p>${escapeHtml(error)}</p>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+
+        const pending = pendingGoogleDriveOAuth.get(state)
+        pendingGoogleDriveOAuth.delete(state)
+        if (!pending || !code) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+              `<h2>Invalid or Expired Google Drive OAuth State</h2>` +
+              `<p>Please start the connection again from Studio Settings → Cloud Storage Sync.</p>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            400
+          )
+        }
+
+        const cfg = resolveGoogleDriveClientConfig(REPO_ROOT, readStoredCloudSecrets(REPO_ROOT))
+        if (!cfg.clientId || !cfg.clientSecret) {
+          return htmlResponse(
+            `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;">` +
+              `<h2>Missing Google OAuth Client Credentials</h2>` +
+              `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>` +
+              `</body></html>`,
+            500
+          )
+        }
+
+        const token = await exchangeGoogleDriveAuthCode({
+          clientId: cfg.clientId,
+          clientSecret: cfg.clientSecret,
+          code,
+          redirectUri: pending.redirectUri,
+          codeVerifier: pending.codeVerifier,
+        })
+        writeGoogleDriveToken(REPO_ROOT, token)
+
+        return htmlResponse(
+          `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;max-width:640px;margin:auto;">` +
+            `<h2>✅ Google Drive Connected</h2>` +
+            `<p>Connected account: <strong>${escapeHtml(token.email || "Google Drive")}</strong></p>` +
+            `<p>Saved local token to <code>projects/.gdrive-token.json</code> (0600, excluded from sync).</p>` +
+            `<p>Redirecting back to Code Motion Studio...</p>` +
+            `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"gdrive-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?gdrive=connected"); } }, 600);</script>` +
+            `<p><a href="/?gdrive=connected" style="color:#60a5fa;">Continue to Studio →</a></p>` +
             `</body></html>`
         )
       }

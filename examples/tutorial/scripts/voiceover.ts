@@ -380,13 +380,29 @@ async function main() {
       response_format: "mp3",
     }
     if (typeof resolved.speed === "number") payload.speed = resolved.speed
-    const res = await fetch("https://api.paxalabs.com/v1/audio/speech", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    })
-    if (!res.ok) throw new Error(`Paxa Labs ${res.status}: ${await res.text()}`)
-    writeFileSync(out, Buffer.from(await res.arrayBuffer()))
+
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      const res = await fetch("https://api.paxalabs.com/v1/audio/speech", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      if (res.ok) {
+        writeFileSync(out, Buffer.from(await res.arrayBuffer()))
+        // Gentle inter-request pacing to avoid hitting Paxa burst rate limits on long multi-beat scripts
+        await new Promise((r) => setTimeout(r, 450))
+        return []
+      }
+      const errText = await res.text()
+      if ((res.status === 429 || res.status >= 500) && attempt < 7) {
+        const retryHeader = Number(res.headers.get("retry-after") || "0")
+        const waitMs = Math.max(retryHeader > 0 ? retryHeader * 1000 : 0, attempt * 3500)
+        console.warn(`  [paxa] HTTP ${res.status} (attempt ${attempt}/7), waiting ${(waitMs / 1000).toFixed(1)}s before retry...`)
+        await new Promise((r) => setTimeout(r, waitMs))
+        continue
+      }
+      throw new Error(`Paxa Labs ${res.status}: ${errText}`)
+    }
     return []
   }
 

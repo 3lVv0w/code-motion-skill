@@ -10,7 +10,7 @@ import { ASPECT_PRESETS, type AspectRatio, parseAspectRatio } from "../src/confi
 import { detectAiPlatform } from "../src/lib/aiPlatform"
 import { variantName } from "./narration"
 
-const BOOLEAN = new Set(["audio", "estimate", "skip-voice", "square", "vertical", "landscape", "no-normalize", "loop", "srt"])
+const BOOLEAN = new Set(["audio", "estimate", "skip-voice", "square", "vertical", "landscape", "no-normalize", "loop", "srt", "4k", "1080p"])
 
 export function parseFlags(argv: string[]) {
   const flags: Record<string, string> = {}
@@ -63,7 +63,19 @@ export function parseVariantArgs(argv: string[]) {
 
   const id = positional[0]
   const aspect = resolveAspectFlag(flags)
-  const dimensions = aspect ? { width: ASPECT_PRESETS[aspect].width, height: ASPECT_PRESETS[aspect].height } : undefined
+  let dimensions = aspect ? { width: ASPECT_PRESETS[aspect].width, height: ASPECT_PRESETS[aspect].height } : undefined
+  if (flags["4k"] === "true") {
+    dimensions = { width: 3840, height: 2160 }
+  } else if (flags["1080p"] === "true") {
+    dimensions = { width: 1920, height: 1080 }
+  }
+  if (flags.width && flags.height) {
+    const w = Number(flags.width)
+    const h = Number(flags.height)
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      dimensions = { width: Math.round(w), height: Math.round(h) }
+    }
+  }
   const mediaSuffix = id && (flags.hook || flags.lang) ? variantName(id, { hook: flags.hook, lang: flags.lang }) : undefined
   const aspectSuffix =
     aspect && ASPECT_PRESETS[aspect].suffix && (!id || !id.toLowerCase().endsWith(`-${ASPECT_PRESETS[aspect].suffix}`))

@@ -378,7 +378,7 @@ function applyMatchedPostsToStore(
     })
 
     const ov = studioData.overrides[projId]
-    if (!ov?.status || ov.status === "ready-to-review") {
+    if (!ov?.status || ov.status === "ready-to-review" || ov.status === "scheduled") {
       upsertProjectOverride(studioData, projId, { status: "published" })
     }
     updated.push(projId)

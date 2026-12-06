@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-06
+
+### Added
+
+- **TH-AI Passport (AiPASS 3.0) OpenAI-Compatible LLM Provider (`studio/lib/llm.ts`, `studio/lib/advisor.ts`, `studio/lib/tokens.ts`, `studio/lib/cloud-sync.ts`, `examples/tutorial/scripts/generate-project.ts`, `pipeline.ts`, `pipeline-lib.ts`, `ROADMAP.md`)**:
+  - Added native `aipass` LLM provider (`AIPASS_API_KEY` / `TH_AI_PASSPORT_API_KEY`, default `https://api.aipass.go.th/v1` and `deepseek-flash`), custom `OPENAI_BASE_URL` routing, automatic retry without `response_format` when open-weight models reject `json_object` mode, `$0` USD token pricing, and an Asia/Bangkok (UTC+7) `02:00 ICT` daily quota ledger & cap guard (`10M tokens/day` default) that automatically falls back to paid providers when exceeded.
+  - Added unit tests in `studio/tests/aipass-llm.test.ts`.
+- **Autonomous Tech Topic Discovery (`examples/tutorial/scripts/discover-topics.ts`, `examples/tutorial/package.json`)**:
+  - Added `bun run discover` to pull trending topics from `somkiat.cc`, Hacker News, Hugging Face Daily Papers, GitHub Trending, Cloudflare Engineering Blog, and custom RSS/Atom feeds, infer code-motion styles and clean ASCII slugs, optionally refine hooks/facts/polls via LLM (`aipass` / `gemini` / `anthropic` / `openai`), write pipeline-ready `projects/queue.json`, and save Studio draft cards without clobbering existing projects.
+  - Added unit tests in `examples/tutorial/tests/discover.test.ts`.
+- **YouTube Chapters, Multi-Language Closed Captions (CC), Multi-Channel Routing, High-CTR Thumbnails & YPP Monetization Tracker (`examples/tutorial/scripts/youtube-meta.ts`, `upload-youtube.ts`, `track-youtube.ts`, `thumbnail.ts`, `social-utils.ts`, `schedule-social.ts`, `examples/tutorial/src/lib/thumbnailOverlay.ts`, `skills/code-motion/SKILL.md`)**:
+  - Added `youtube-meta.ts` for YouTube video sections/chapters validation and description injection (`social.json`, `--sections`, or `narration.json`), multi-language CC track auto-discovery (`.srt`, `.vtt`, `-captions.json`), and multipart/related YouTube caption uploads (`--cc`, `--cc-langs`, `--no-cc`).
+  - Added multi-channel YouTube routing (`--channel kmvsd-motion` aligned with TikTok `@kmvsd.motion`, per-channel `.youtube-token.<channel>.json` ignored in `.gitignore`), `--no-notify` (`notifySubscribers=false`), and `bun run track:yt` (`track-youtube.ts`) for YouTube Partner Program (YPP) Tier 1 & Tier 2 monetization eligibility tracking.
+  - Upgraded `thumbnail.ts` and `thumbnailOverlay.ts` to read `social.json` thumbnail metadata (`thumbnailTitle`, `thumbnailSubtitle`, `thumbnailBadge`, `thumbnailTheme`, `thumbnailAt`, `aiPlatform`), extract short high-CTR cover headlines (`cleanTitleForCover`), auto-infer episode badges (`inferBadgeFromTitle`), automatically hide `#buildwith<platform>` badges on entertainment/narrative genres (`isEntertainmentProject`, `resolveThumbnailAiPlatform`), prefer generated `-thumb.png` covers over raw `-0.png` frames, and soften `horror-red` scrims.
+  - Added unit tests in `examples/tutorial/tests/youtube-meta.test.ts`.
+- **Studio Content Calendar & Scheduled Workflow Stage (`studio/lib/calendar.ts`, `studio/src/components/CalendarView.tsx`, `studio/src/components/ScheduleModal.tsx`, `studio/lib/types.ts`, `studio/lib/scanner.ts`, `studio/lib/server-helpers.ts`, `studio/src/components/PipelineBoard.tsx`, `studio/src/components/ProjectDrawer.tsx`, `studio/src/components/NewProjectModal.tsx`, `studio/src/App.tsx`)**:
+  - Added the `scheduled` workflow status across the pipeline board, project drawer, new project modal, and `sanitizeProjectPatch` (`targetDate`, `scheduledAt`, `scheduledPlatforms`, `scheduleNotes`), auto-promoting `scheduled` projects to `published` on YouTube/social sync.
+  - Added Month/Week **Content Calendar** views with weekly cadence progress, overdue indicators, and quick-schedule modal controls.
+- **Studio Services & Credits Budget Hub & Cloud Economics Model (`studio/lib/services-budget.ts`, `studio/src/components/ServicesBudgetView.tsx`, `studio/src/components/ServiceBudgetModal.tsx`, `studio/lib/store.ts`, `studio/lib/cost.ts`, `studio/server.ts`, `studio/src/api.ts`, `docs/paid-cost-and-cloud-economics.md`)**:
+  - Added `/api/services/budget` (`GET`/`PATCH`), `/api/services/budget/service` (`POST`/`DELETE`), and `/api/services/budget/sync` (`POST`) to track per-service monthly/daily/total usage, remaining credits, and studio budget caps across ElevenLabs, Paxa Labs, AiPASS, Gemini, Anthropic, OpenAI, Suno, Edge TTS, Cloud Storage, and custom services, including live ElevenLabs credit sync and AiPASS quota telemetry.
+  - Added `docs/paid-cost-and-cloud-economics.md` detailing workspace telemetry and Paid Starter / Pro Commercial cloud unit economics.
+- **Google Drive OAuth & Incremental Cloud Sync (`studio/lib/google-drive.ts`, `studio/lib/cloud-sync.ts`, `studio/server.ts`, `studio/src/api.ts`, `studio/src/components/SettingsModal.tsx`)**:
+  - Added Google Drive (`gdrive`) as a Cloud Storage Sync provider with OAuth 2.0 PKCE authentication (`/api/gdrive/auth/status`, `/api/gdrive/auth/start`, `/api/gdrive/callback`, `/api/gdrive/auth/disconnect`), `0600` token storage (`.gdrive-token.json`), folder URL/ID parsing, and incremental SHA-256 Drive v3 push/pull sync.
+- **Render Resolution/Encoding Overrides & Paxa TTS Retry (`examples/tutorial/scripts/render.ts`, `variant-args.ts`, `voiceover.ts`)**:
+  - Added `--4k`, `--1080p`, `--width`, `--height`, `--crf`, `--concurrency`, and `--video-bitrate` flags for render quality and resolution control.
+  - Added HTTP `429` / `5xx` retry with `Retry-After` backoff and inter-request pacing (`450ms`) for Paxa Labs TTS in `voiceover.ts`.
+
+### Fixed
+
+- **TypeScript & test isolation (`examples/tutorial/scripts/social-utils.ts`, `thumbnail.ts`, `examples/tutorial/tests/core.test.ts`, `studio/tests/studio.test.ts`)**:
+  - Aligned `formatSocialFooter` options typing with `resolveSocialBrandFromEnv` (omitting `youtubeChannel`) and expanded `resolveThumbnailAiPlatform` to accept `AiPlatformOverride` objects.
+  - Made Studio scanner and multi-channel default tests resilient to local `projects/` renders and workspace `.env` channel overrides, adding deterministic isolated temp-repo checks and `--4k`/`--1080p`/custom-dimension tests.
+
 ## [0.7.4] - 2026-12-06
 
 ### Added

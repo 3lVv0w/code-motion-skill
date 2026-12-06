@@ -7,8 +7,13 @@ import { join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@remotion/renderer"
 import { ASPECT_PRESETS, type AspectRatio } from "../src/config"
-import { detectAiPlatform } from "../src/lib/aiPlatform"
-import { inferThumbnailTheme, THUMBNAIL_THEMES, type ThumbnailThemeName } from "../src/lib/thumbnailOverlay"
+import { type AiPlatformOverride, detectAiPlatform } from "../src/lib/aiPlatform"
+import {
+  inferThumbnailTheme,
+  isEntertainmentProject,
+  THUMBNAIL_THEMES,
+  type ThumbnailThemeName,
+} from "../src/lib/thumbnailOverlay"
 import { resolveProjectDir, stripAspectSuffix, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
@@ -20,13 +25,70 @@ function defaultHeadlineFromId(id: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-function cleanTitleForCover(raw: string): string {
-  return raw
+const EPISODE_BADGE_RE = /(?:EP\.?\s*\d+|ตอนที่\s*\d+|PART\s*\d+)/i
+
+export function inferBadgeFromTitle(raw: string): string | undefined {
+  const m = raw.match(EPISODE_BADGE_RE)
+  if (!m) return undefined
+  return m[0].replace(/\s+/g, " ").trim().toUpperCase()
+}
+
+/**
+ * Extracts a short, high-CTR cover headline (target <= 28 chars, 2-4 punchy words)
+ * instead of echoing the full YouTube title word-for-word on the thumbnail.
+ */
+export function cleanTitleForCover(raw: string, maxChars = 28): string {
+  let cleaned = raw
     .replace(/#\S+/g, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\([^)]*\)/g, "")
+    .replace(/\|.*$/, "") // strip trailing series/bilingual subtitle after "|"
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 46)
+
+  // If title has "<Series EP.01>: <Hook>" or "<Hook> — <Detail>", keep the punchier hook side
+  const colonIdx = cleaned.indexOf(":")
+  if (colonIdx !== -1 && colonIdx < cleaned.length - 4) {
+    const left = cleaned.slice(0, colonIdx).trim()
+    const right = cleaned.slice(colonIdx + 1).trim()
+    if (EPISODE_BADGE_RE.test(left) || left.length <= 18) {
+      cleaned = right
+    }
+  }
+  const dashSplit = cleaned.split(/\s*[—–-]\s+/)
+  if (dashSplit.length > 1 && dashSplit[0]!.trim().length >= 6) {
+    cleaned = dashSplit[0]!.trim()
+  }
+
+  cleaned = cleaned.replace(EPISODE_BADGE_RE, "").replace(/^[:\-—–\s]+|[:\-—–\s]+$/g, "").trim()
+  if (cleaned.length <= maxChars) return cleaned
+
+  const sliced = cleaned.slice(0, maxChars).trimEnd()
+  const lastSpace = sliced.lastIndexOf(" ")
+  return lastSpace >= Math.floor(maxChars * 0.55) ? sliced.slice(0, lastSpace).trimEnd() : sliced
+}
+
+export function resolveThumbnailAiPlatform(params: {
+  id: string
+  cliFlag?: string
+  configAiPlatform?: AiPlatformOverride
+  cwd?: string
+}): string | undefined {
+  const raw = params.cliFlag ?? (params.configAiPlatform === false ? "none" : params.configAiPlatform)
+  if (typeof raw === "string") {
+    const norm = raw.trim().toLowerCase()
+    if (["none", "false", "off", "0", "disabled"].includes(norm)) return "none"
+    const explicit = detectAiPlatform({ override: raw, cwd: params.cwd })
+    return explicit?.id ?? "none"
+  }
+  if (raw && typeof raw === "object") {
+    const explicit = detectAiPlatform({ override: raw, cwd: params.cwd })
+    return explicit?.id ?? "none"
+  }
+  // Hide #buildwith<platform> badge automatically on narrative/entertainment genres (horror, folklore, horoscope, etc.)
+  if (isEntertainmentProject(params.id)) return "none"
+  const detected = detectAiPlatform({ cwd: params.cwd })
+  return detected?.id
 }
 
 async function main() {
@@ -68,22 +130,45 @@ Examples:
   const outDir = projectDir ? join(projectDir, "out") : join(root, "out")
   mkdirSync(outDir, { recursive: true })
 
-  // Resolve title fallback from social.json if present
+  // Resolve high-CTR thumbnail defaults from social.json if present
   let defaultTitle = defaultHeadlineFromId(baseId)
+  let defaultSubtitle: string | undefined
+  let defaultBadge: string | undefined
+  let defaultTheme: ThumbnailThemeName | undefined
+  let defaultAtSec = 4
+  let configAiPlatform: AiPlatformOverride | undefined
   try {
     const { config } = loadSocialConfig(root, baseId)
-    if (config.youtube?.title) {
-      const cleaned = cleanTitleForCover(config.youtube.title)
+    const yt = config.youtube
+    if (yt?.thumbnailTitle?.trim()) {
+      defaultTitle = yt.thumbnailTitle.trim()
+    } else if (yt?.title) {
+      const cleaned = cleanTitleForCover(yt.title)
       if (cleaned) defaultTitle = cleaned
+    }
+    if (yt?.thumbnailSubtitle?.trim()) defaultSubtitle = yt.thumbnailSubtitle.trim()
+    if (yt?.thumbnailBadge?.trim()) {
+      defaultBadge = yt.thumbnailBadge.trim()
+    } else if (yt?.title) {
+      defaultBadge = inferBadgeFromTitle(yt.title)
+    }
+    if (yt?.thumbnailTheme && yt.thumbnailTheme in THUMBNAIL_THEMES) {
+      defaultTheme = yt.thumbnailTheme as ThumbnailThemeName
+    }
+    if (typeof yt?.thumbnailAt === "number" && Number.isFinite(yt.thumbnailAt) && yt.thumbnailAt >= 0) {
+      defaultAtSec = yt.thumbnailAt
+    }
+    if (yt?.aiPlatform !== undefined) {
+      configAiPlatform = yt.aiPlatform
     }
   } catch {
     // Non-fatal: built-in or fresh project without social.json
   }
 
   const title = (typeof flags.title === "string" && flags.title.trim()) || defaultTitle
-  const subtitle = typeof flags.subtitle === "string" ? flags.subtitle.trim() : undefined
-  const badge = typeof flags.badge === "string" ? flags.badge.trim() : undefined
-  const atSec = flags.at !== undefined ? Number(flags.at) : 4
+  const subtitle = (typeof flags.subtitle === "string" ? flags.subtitle.trim() : undefined) ?? defaultSubtitle
+  const badge = (typeof flags.badge === "string" ? flags.badge.trim() : undefined) ?? defaultBadge
+  const atSec = flags.at !== undefined ? Number(flags.at) : defaultAtSec
   if (Number.isNaN(atSec) || atSec < 0) {
     throw new Error(`Invalid --at value "${flags.at}": expected a non-negative number of seconds`)
   }
@@ -105,7 +190,7 @@ Examples:
   if (requestedTheme && !(requestedTheme in THUMBNAIL_THEMES)) {
     throw new Error(`Unknown --theme "${requestedTheme}". Expected: ${Object.keys(THUMBNAIL_THEMES).join(", ")}`)
   }
-  const primaryTheme = requestedTheme ?? inferThumbnailTheme(baseId)
+  const primaryTheme = requestedTheme ?? defaultTheme ?? inferThumbnailTheme(baseId)
   const secondaryTheme: ThumbnailThemeName = primaryTheme === "neon-cyan" ? "bold-yellow" : "neon-cyan"
   const themes: { suffix: string; theme: ThumbnailThemeName }[] = flags.variants
     ? [
@@ -130,13 +215,19 @@ Examples:
 
   const showSafeGrid = Boolean(flags["safe-grid"])
   const rawAiFlag = typeof flags["ai-platform"] === "string" ? flags["ai-platform"] : undefined
-  const detectedAi = detectAiPlatform({ override: rawAiFlag, cwd: process.cwd() })
-  const aiPlatformProp =
-    rawAiFlag && ["none", "false", "off", "0", "disabled"].includes(rawAiFlag.trim().toLowerCase())
-      ? "none"
-      : detectedAi?.id
-  if (detectedAi) {
-    console.log(`[brand] Thumbnail AI platform badge: ${detectedAi.name} (${detectedAi.hashtag})`)
+  const aiPlatformProp = resolveThumbnailAiPlatform({
+    id: baseId,
+    cliFlag: rawAiFlag,
+    configAiPlatform,
+    cwd: process.cwd(),
+  })
+  if (aiPlatformProp && aiPlatformProp !== "none") {
+    const detectedAi = detectAiPlatform({ override: aiPlatformProp, cwd: process.cwd() })
+    if (detectedAi) {
+      console.log(`[brand] Thumbnail AI platform badge: ${detectedAi.name} (${detectedAi.hashtag})`)
+    }
+  } else if (isEntertainmentProject(baseId) && !rawAiFlag) {
+    console.log(`[brand] Thumbnail AI platform badge hidden automatically for entertainment project "${baseId}"`)
   }
   const timeoutInMilliseconds = 10 * 60 * 1000
   const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
@@ -189,7 +280,9 @@ Examples:
   }
 }
 
-main().catch((err) => {
-  console.error(`\n❌ [ERROR] ${err.message}`)
-  process.exit(1)
-})
+if (import.meta.main) {
+  main().catch((err) => {
+    console.error(`\n❌ [ERROR] ${err.message}`)
+    process.exit(1)
+  })
+}

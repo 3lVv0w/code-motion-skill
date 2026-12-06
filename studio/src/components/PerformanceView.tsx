@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from "react"
-import type { CostRates, GrowthReport, PlatformCode, ProjectRecord } from "../../lib/types"
+import type {
+  CostRates,
+  GrowthReport,
+  PlatformCode,
+  ProjectRecord,
+  ServiceBudgetSummary,
+} from "../../lib/types"
 import { PLATFORM_META } from "../../lib/types"
 import { formatCost, formatNumber, formatTokens } from "../api"
 import { PlatformBarChart, StylePerformanceChart } from "./SparkCharts"
@@ -8,9 +14,11 @@ interface Props {
   projects: ProjectRecord[]
   growth: GrowthReport
   costRates: CostRates
+  serviceBudget: ServiceBudgetSummary
   onSelectProject: (id: string) => void
   onOpenMetricModal: (project: ProjectRecord, platform?: PlatformCode) => void
   onOpenCostRates: () => void
+  onJumpToBudget: () => void
   onImportLocalTokens: () => Promise<void>
   onImportMetrics: (content: string) => Promise<void>
 }
@@ -35,9 +43,11 @@ export function PerformanceView({
   projects,
   growth,
   costRates,
+  serviceBudget,
   onSelectProject,
   onOpenMetricModal,
   onOpenCostRates,
+  onJumpToBudget,
   onImportLocalTokens,
   onImportMetrics,
 }: Props) {
@@ -101,7 +111,7 @@ export function PerformanceView({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--accent-lime)" }}>
-            02 / PERFORMANCE LEDGER
+            03 / PERFORMANCE LEDGER
           </div>
           <h1 style={{ fontFamily: "var(--font-display)", fontSize: 28, letterSpacing: "0.04em", margin: "2px 0 0" }}>
             VIDEO PERFORMANCE &amp; FOLLOWER CONVERSION
@@ -213,6 +223,13 @@ export function PerformanceView({
                 </button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenCostRates}>
                   Edit Rates
+                </button>
+                <button type="button" className="btn btn-lime btn-sm" onClick={onJumpToBudget}>
+                  Services &amp; Credits (
+                  {serviceBudget.remainingBudgetUsd < 0
+                    ? `-${formatCost(Math.abs(serviceBudget.remainingBudgetUsd), costRates, { compact: true })}`
+                    : `${formatCost(serviceBudget.remainingBudgetUsd, costRates, { compact: true })} left`}
+                  ) →
                 </button>
               </div>
             </div>
@@ -429,11 +446,13 @@ export function PerformanceView({
                     className={`pill ${
                       p.status === "published"
                         ? "lime"
-                        : p.status === "ready-to-review"
-                          ? "amber"
-                          : p.status === "in-progress"
-                            ? "wave-d"
-                            : ""
+                        : p.status === "scheduled"
+                          ? "violet"
+                          : p.status === "ready-to-review"
+                            ? "amber"
+                            : p.status === "in-progress"
+                              ? "wave-d"
+                              : ""
                     }`}
                   >
                     {p.status}

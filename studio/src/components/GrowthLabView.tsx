@@ -77,7 +77,7 @@ export function GrowthLabView({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--accent-signal)" }}>
-            03 / GROWTH &amp; IDEA INTELLIGENCE
+            04 / GROWTH &amp; IDEA INTELLIGENCE
           </div>
           <h1 style={{ fontFamily: "var(--font-display)", fontSize: 28, letterSpacing: "0.04em", margin: "2px 0 0" }}>
             FOLLOWER STRATEGY, REMAKE RADAR &amp; NEXT VIDEO IDEAS
@@ -189,8 +189,22 @@ export function GrowthLabView({
                   ? "Generating Strategy & Ideas..."
                   : growth.aiStatus.available
                     ? `Generate AI Strategy (${growth.aiStatus.provider?.toUpperCase()})`
-                    : "Add GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY to .env"}
+                    : "Add AIPASS_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY to .env"}
               </button>
+              {growth.aiStatus.aipassQuota?.configured && (
+                <div style={{ fontSize: 11, color: "var(--ink-muted)", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span>
+                    TH-AI Passport ({growth.aiStatus.aipassQuota.model}):{" "}
+                    {growth.aiStatus.aipassQuota.usedTokens.toLocaleString()}
+                    {growth.aiStatus.aipassQuota.dailyTokenLimit > 0
+                      ? ` / ${growth.aiStatus.aipassQuota.dailyTokenLimit.toLocaleString()} tok`
+                      : " tok"}
+                  </span>
+                  <span>
+                    {growth.aiStatus.aipassQuota.exceeded ? "Daily cap reached" : "02:00 ICT reset"}
+                  </span>
+                </div>
+              )}
             </form>
 
             {latestAi && (

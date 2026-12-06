@@ -17,9 +17,14 @@ import { buildCostSummary } from "./cost"
 import { getStyleName } from "./scanner"
 import { loadWorkspaceEnv } from "./metrics"
 import {
+  callOpenAiCompatibleChat,
+  getAiPassQuotaStatus,
+  type LlmProvider,
+  resolveActiveLlmProvider,
+} from "./llm"
+import {
   extractAnthropicUsage,
   extractGeminiUsage,
-  extractOpenAiUsage,
 } from "./tokens"
 
 const OPTIMAL_SPEC: Record<
@@ -78,15 +83,25 @@ function computeNextOptimalWindows(now = new Date()): OptimalWindowInfo[] {
 
 export function detectAiProvider(repoRoot: string): {
   available: boolean
-  provider: "gemini" | "anthropic" | "openai" | null
+  provider: LlmProvider | null
   youtubeApiConfigured: boolean
   youtubeTokenPresent: boolean
+  aipassQuota?: {
+    configured: boolean
+    cycleKey: string
+    resetAtIso: string
+    usedTokens: number
+    dailyTokenLimit: number
+    remainingTokens: number | null
+    requests: number
+    exceeded: boolean
+    daysSinceLastUse: number | null
+    model: string
+  }
 } {
   loadWorkspaceEnv(repoRoot)
-  let provider: "gemini" | "anthropic" | "openai" | null = null
-  if (process.env.GEMINI_API_KEY) provider = "gemini"
-  else if (process.env.ANTHROPIC_API_KEY) provider = "anthropic"
-  else if (process.env.OPENAI_API_KEY) provider = "openai"
+  const provider = resolveActiveLlmProvider(process.env, { repoRoot })
+  const quota = getAiPassQuotaStatus(repoRoot, process.env)
 
   const tokenPath = join(repoRoot, "examples", "tutorial", ".youtube-token.json")
   const youtubeTokenPresent = existsSync(tokenPath)
@@ -99,6 +114,22 @@ export function detectAiProvider(repoRoot: string): {
     provider,
     youtubeApiConfigured,
     youtubeTokenPresent,
+    ...(quota.configured
+      ? {
+          aipassQuota: {
+            configured: quota.configured,
+            cycleKey: quota.cycleKey,
+            resetAtIso: quota.resetAtIso,
+            usedTokens: quota.usedTokens,
+            dailyTokenLimit: quota.dailyTokenLimit,
+            remainingTokens: quota.remainingTokens,
+            requests: quota.requests,
+            exceeded: quota.exceeded,
+            daysSinceLastUse: quota.daysSinceLastUse,
+            model: quota.model,
+          },
+        }
+      : {}),
   }
 }
 
@@ -219,6 +250,7 @@ export function buildGrowthReport(
     draft: 0,
     "in-progress": 0,
     "ready-to-review": 0,
+    scheduled: 0,
     published: 0,
   }
 
@@ -653,7 +685,7 @@ export async function runAiGrowthAdvisor(
   const ai = detectAiProvider(repoRoot)
   if (!ai.available || !ai.provider) {
     throw new Error(
-      "No AI provider key detected. Add GEMINI_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY to examples/tutorial/.env to run live LLM growth coaching."
+      "No AI provider key detected. Add AIPASS_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY to examples/tutorial/.env to run live LLM growth coaching."
     )
   }
 
@@ -756,30 +788,20 @@ Existing catalog (${projects.length} projects): ${JSON.stringify(catalogDigest)}
     const u = extractAnthropicUsage(json)
     if (u) tokenUsage = { model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, cachedInputTokens: u.cachedInputTokens }
   } else {
-    const model = process.env.OPENAI_MODEL || "gpt-4o-mini"
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY!}`,
-      },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemInstruction },
-          { role: "user", content: userPrompt },
-        ],
-      }),
+    const result = await callOpenAiCompatibleChat({
+      provider: ai.provider,
+      messages: [
+        { role: "system", content: systemInstruction },
+        { role: "user", content: userPrompt },
+      ],
+      jsonMode: true,
+      repoRoot,
+      stage: "advisor",
     })
-    if (!res.ok) throw new Error(`OpenAI API error (${res.status}): ${(await res.text()).slice(0, 200)}`)
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
-      usage?: Record<string, unknown>
+    rawText = result.text
+    if (result.usage) {
+      tokenUsage = { model: result.model, ...result.usage }
     }
-    rawText = json.choices?.[0]?.message?.content ?? ""
-    const u = extractOpenAiUsage(json)
-    if (u) tokenUsage = { model, ...u }
   }
 
   const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim()

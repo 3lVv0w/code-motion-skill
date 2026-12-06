@@ -318,14 +318,23 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
     {
       service: "AI Script Generator (LLM)",
       category: "ai",
-      configured: Boolean(env.GEMINI_API_KEY?.trim() || env.ANTHROPIC_API_KEY?.trim() || env.OPENAI_API_KEY?.trim()),
-      detail: env.GEMINI_API_KEY?.trim()
-        ? "GEMINI_API_KEY ready"
-        : env.ANTHROPIC_API_KEY?.trim()
-          ? "ANTHROPIC_API_KEY ready"
-          : env.OPENAI_API_KEY?.trim()
-            ? "OPENAI_API_KEY ready"
-            : "No LLM key set (falls back to built-in deterministic template generator)",
+      configured: Boolean(
+        env.AIPASS_API_KEY?.trim() ||
+          env.TH_AI_PASSPORT_API_KEY?.trim() ||
+          env.GEMINI_API_KEY?.trim() ||
+          env.ANTHROPIC_API_KEY?.trim() ||
+          env.OPENAI_API_KEY?.trim()
+      ),
+      detail:
+        env.AIPASS_API_KEY?.trim() || env.TH_AI_PASSPORT_API_KEY?.trim()
+          ? `AIPASS_API_KEY ready (${env.AIPASS_MODEL?.trim() || "deepseek-flash"}, TH-AI Passport)`
+          : env.GEMINI_API_KEY?.trim()
+            ? "GEMINI_API_KEY ready"
+            : env.ANTHROPIC_API_KEY?.trim()
+              ? "ANTHROPIC_API_KEY ready"
+              : env.OPENAI_API_KEY?.trim()
+                ? "OPENAI_API_KEY ready"
+                : "No LLM key set (falls back to built-in deterministic template generator)",
     },
     {
       service: "Voiceover TTS",
