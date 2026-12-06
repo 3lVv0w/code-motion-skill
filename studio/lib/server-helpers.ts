@@ -18,6 +18,29 @@ export const ALLOWED_MEDIA_EXTENSIONS = new Set([
   ".vtt",
 ])
 
+export const ALLOWED_PUBLIC_ASSET_EXTENSIONS = new Set([
+  ".css",
+  ".woff2",
+  ".woff",
+  ".ttf",
+  ".otf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".svg",
+  ".gif",
+  ".json",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".mp4",
+  ".webm",
+  ".srt",
+  ".vtt",
+])
+
 const VALID_AUDIENCES = new Set(["global", "th", "both"])
 
 export const VALID_WORKFLOW_STATUSES: WorkflowStatus[] = [
@@ -131,6 +154,40 @@ export function isAllowedFontPath(fontsDir: string, fullPath: string): boolean {
       const realTarget = realpathSync(resolved)
       if (!isWithinRoot(realTarget, realBase)) return false
       if (hasHiddenSegment(relative(realBase, realTarget))) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Validates that a Remotion `staticFile(...)` asset requested from `examples/tutorial/public/`
+ * stays strictly inside `publicDir`, has an allowed asset extension, no hidden segments,
+ * no secret filenames, and does not escape via symlinks.
+ */
+export function isAllowedPublicAssetPath(publicDir: string, fullPath: string): boolean {
+  const base = resolve(publicDir)
+  const resolved = resolve(fullPath)
+  if (!isWithinRoot(resolved, base)) return false
+  const ext = extname(resolved).toLowerCase()
+  if (!ext || !ALLOWED_PUBLIC_ASSET_EXTENSIONS.has(ext)) return false
+  if (hasHiddenSegment(relative(base, resolved)) || containsBlockedSecretName(resolved)) {
+    return false
+  }
+  if (existsSync(resolved)) {
+    try {
+      const realBase = existsSync(base) ? realpathSync(base) : base
+      const realTarget = realpathSync(resolved)
+      if (!isWithinRoot(realTarget, realBase)) return false
+      const realExt = extname(realTarget).toLowerCase()
+      if (!realExt || !ALLOWED_PUBLIC_ASSET_EXTENSIONS.has(realExt)) return false
+      if (
+        hasHiddenSegment(relative(realBase, realTarget)) ||
+        containsBlockedSecretName(realTarget)
+      ) {
+        return false
+      }
     } catch {
       return false
     }

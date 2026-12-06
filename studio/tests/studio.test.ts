@@ -3,11 +3,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildGrowthReport } from "../lib/advisor"
-import { buildCommandArgs, startEngineJob } from "../lib/jobs"
+import { buildStudioClientBundle } from "../lib/bundler"
+import {
+  buildIntegrationChecks,
+  getCloudCredentialsStatus,
+  getCloudSecretsPath,
+  isSafeSyncRelPath,
+  pullCloudSync,
+  pushCloudSync,
+  saveCloudSecrets,
+  testCloudStorageConnection,
+  validateLocalMirrorDir,
+} from "../lib/cloud-sync"
+import { buildCommandArgs, parseJobProgressLine, startEngineJob } from "../lib/jobs"
+import { buildRemotionStudioUrl, getRemotionStudioStatusSync } from "../lib/remotion-studio"
 import {
   isAllowedFontPath,
   isAllowedHostHeader,
   isAllowedMediaPath,
+  isAllowedPublicAssetPath,
   isSafeHttpUrl,
   parseByteRange,
   resolveUniqueProjectId,
@@ -47,11 +61,14 @@ import {
   parseYouTubeRssXml,
 } from "../lib/youtube"
 import {
+  DEFAULT_CLOUD_SYNC_CONFIG,
   DEFAULT_STUDIO_DATA,
   deleteDraftProject,
   loadStudioData,
+  recordCloudSyncRun,
   saveStudioData,
   updateCostRates,
+  updateStudioSettings,
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
@@ -858,6 +875,184 @@ describe("code-motion Studio scanner & analytics", () => {
       for (let i = 0; i < 8; i++) {
         expect(finalData.overrides[`proj-${i}`]?.title).toBe(`Project ${i}`)
       }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("Remotion integration validates public assets, parses render progress, builds studio URLs, and bundles UI", async () => {
+    // 1. Public asset path validation for staticFile(...)
+    const tmp = mkdtempSync(join(tmpdir(), "cm-public-assets-"))
+    try {
+      const publicDir = join(tmp, "public")
+      mkdirSync(join(publicDir, "images"), { recursive: true })
+      const okPng = join(publicDir, "images", "logo.png")
+      const okWav = join(publicDir, "demo.wav")
+      const okJson = join(publicDir, "demo-captions.json")
+      const blockedEnv = join(publicDir, ".env")
+      const blockedToken = join(publicDir, "tiktok-token.json")
+      const blockedTs = join(publicDir, "evil.ts")
+      const outside = join(tmp, "outside.png")
+      writeFileSync(okPng, "png")
+      writeFileSync(okWav, "wav")
+      writeFileSync(okJson, "{}")
+      writeFileSync(blockedEnv, "SECRET=1")
+      writeFileSync(blockedToken, "{}")
+      writeFileSync(blockedTs, "export {}")
+      writeFileSync(outside, "png")
+      const escapedLink = join(publicDir, "escaped.png")
+      symlinkSync(outside, escapedLink)
+
+      expect(isAllowedPublicAssetPath(publicDir, okPng)).toBe(true)
+      expect(isAllowedPublicAssetPath(publicDir, okWav)).toBe(true)
+      expect(isAllowedPublicAssetPath(publicDir, okJson)).toBe(true)
+      expect(isAllowedPublicAssetPath(publicDir, blockedEnv)).toBe(false)
+      expect(isAllowedPublicAssetPath(publicDir, blockedToken)).toBe(false)
+      expect(isAllowedPublicAssetPath(publicDir, blockedTs)).toBe(false)
+      expect(isAllowedPublicAssetPath(publicDir, outside)).toBe(false)
+      expect(isAllowedPublicAssetPath(publicDir, escapedLink)).toBe(false)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+
+    // 2. Structured render progress parsing + render-audio command
+    expect(parseJobProgressLine("normal log line")).toBeNull()
+    expect(parseJobProgressLine("[PROGRESS] {bad json")).toBeNull()
+    const prog = parseJobProgressLine(
+      '[PROGRESS] {"stage":"render","pct":58,"stagePct":50,"renderedFrames":900,"encodedFrames":860,"totalFrames":1800,"label":"Rendering 900/1800 frames"}'
+    )
+    expect(prog).not.toBeNull()
+    expect(prog?.stage).toBe("render")
+    expect(prog?.pct).toBe(58)
+    expect(prog?.renderedFrames).toBe(900)
+    expect(prog?.totalFrames).toBe(1800)
+    expect(prog?.label).toBe("Rendering 900/1800 frames")
+
+    const clamped = parseJobProgressLine('[PROGRESS] {"stage":"done","pct":145}')
+    expect(clamped?.pct).toBe(100)
+
+    const audioCmd = buildCommandArgs({
+      repoRoot: REPO_ROOT,
+      projectId: "tutorial",
+      action: "render-audio",
+    })
+    expect(audioCmd.args).toEqual(["bun", "run", "render", "tutorial", "--audio"])
+
+    // 3. Remotion Studio status & URL builder
+    expect(buildRemotionStudioUrl(3003, "tutorial-vertical")).toBe(
+      "http://127.0.0.1:3003/tutorial-vertical"
+    )
+    const studioStatus = getRemotionStudioStatusSync()
+    expect(["stopped", "starting", "running", "error"]).toContain(studioStatus.status)
+    expect(studioStatus.port).toBeGreaterThan(0)
+
+    // 4. Studio client bundle builds cleanly with @remotion/player + virtual:local-projects
+    const studioDir = resolve(import.meta.dir, "..")
+    const js = await buildStudioClientBundle(studioDir, REPO_ROOT)
+    expect(js.length).toBeGreaterThan(50_000)
+  })
+
+  test("Studio settings persistence, 0600 cloud secrets, and incremental Cloud Storage push/pull sync", async () => {
+    // 1. Settings sanitization, clamping & reset
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    const updated = updateStudioSettings(data, {
+      general: { defaultStyle: "wireframe", defaultLang: "th", defaultAspect: "1:1" },
+      remotion: { studioPort: 3099, defaultMonitorMode: "studio", targetLufs: -16 },
+      cloudSync: { enabled: true, provider: "r2", bucket: "my-bucket", prefix: "/studio///" },
+    })
+    expect(updated.general.defaultStyle).toBe("wireframe")
+    expect(updated.general.defaultLang).toBe("th")
+    expect(updated.remotion.studioPort).toBe(3099)
+    expect(updated.remotion.targetLufs).toBe(-16)
+    expect(updated.cloudSync.prefix).toBe("studio")
+
+    const reset = updateStudioSettings(data, {}, true)
+    expect(reset.general.defaultStyle).toBe("tech-glow")
+    expect(reset.cloudSync.enabled).toBe(false)
+
+    // 2. Sync path & mirror dir security guards
+    expect(isSafeSyncRelPath("studio-data.json")).toBe(true)
+    expect(isSafeSyncRelPath("projects/demo-video/visuals.js")).toBe(true)
+    expect(isSafeSyncRelPath("projects/demo-video/out/demo-video-vertical.mp4")).toBe(true)
+    expect(isSafeSyncRelPath("projects/demo-video/.env")).toBe(false)
+    expect(isSafeSyncRelPath("projects/.studio-secrets.json")).toBe(false)
+    expect(isSafeSyncRelPath("projects/demo-video/tiktok-token.json")).toBe(false)
+    expect(isSafeSyncRelPath("../outside.txt")).toBe(false)
+
+    // 3. End-to-end isolated workspace test: secrets + incremental push + skip + pull restore
+    const tmp = mkdtempSync(join(tmpdir(), "cm-cloud-sync-"))
+    try {
+      const fakeRepo = join(tmp, "repo")
+      const mirrorDir = join(tmp, "cloud-mirror")
+      const projDir = join(fakeRepo, "projects", "demo-clip")
+      mkdirSync(join(projDir, "out"), { recursive: true })
+      saveStudioData(join(fakeRepo, "projects", ".studio-data.json"), structuredClone(DEFAULT_STUDIO_DATA))
+      writeFileSync(join(projDir, "visuals.js"), "window.VIDEOS['demo-clip'] = { duration: 10 }\n")
+      writeFileSync(join(projDir, "out", "demo-clip-vertical.mp4"), "FAKE_MP4_BYTES_12345")
+      writeFileSync(join(projDir, ".env"), "SUPER_SECRET=should_never_sync\n")
+
+      // Mirror dir cannot overlap projects/
+      expect(() => validateLocalMirrorDir(fakeRepo, join(fakeRepo, "projects", "backup"))).toThrow()
+
+      // Save 0600 credentials and verify masked status
+      const savedCreds = saveCloudSecrets(fakeRepo, {
+        accessKeyId: "AKIA1234567890TEST",
+        secretAccessKey: "super-secret-value-xyz",
+      })
+      expect(savedCreds.source).toBe("secrets-file")
+      expect(savedCreds.hasAccessKey).toBe(true)
+      expect(savedCreds.hasSecretKey).toBe(true)
+      expect(savedCreds.accessKeyPreview).toBe("AKIA••••TEST")
+      expect(existsSync(getCloudSecretsPath(fakeRepo))).toBe(true)
+
+      const cloudCfg = {
+        ...DEFAULT_CLOUD_SYNC_CONFIG,
+        enabled: true,
+        provider: "local-mirror" as const,
+        localMirrorDir: mirrorDir,
+        prefix: "studio-backup",
+      }
+
+      // Connection test
+      const conn = await testCloudStorageConnection(fakeRepo, cloudCfg)
+      expect(conn.ok).toBe(true)
+      expect(conn.hasManifest).toBe(false)
+
+      // First push: uploads studio-data.json + visuals.js + mp4, excludes .env and .studio-secrets.json
+      const push1 = await pushCloudSync(fakeRepo, cloudCfg)
+      expect(push1.entry.ok).toBe(true)
+      expect(push1.entry.uploaded).toBe(3)
+      expect(push1.uploadedFiles.some((f) => f.includes(".env") || f.includes("secrets"))).toBe(false)
+      expect(existsSync(join(mirrorDir, "studio-backup", "manifest.json"))).toBe(true)
+
+      recordCloudSyncRun(data, push1.entry, push1.projectUpdates)
+      expect(data.cloudSyncHistory.length).toBe(1)
+      expect(data.cloudSyncedProjects["demo-clip"]?.fileCount).toBe(2)
+
+      // Second push with no changes: 0 uploads, 3 skipped via SHA-256 diff
+      const push2 = await pushCloudSync(fakeRepo, cloudCfg)
+      expect(push2.entry.uploaded).toBe(0)
+      expect(push2.entry.skipped).toBe(3)
+
+      // Delete local mp4, then pull from cloud mirror to restore it
+      rmSync(join(projDir, "out", "demo-clip-vertical.mp4"))
+      expect(existsSync(join(projDir, "out", "demo-clip-vertical.mp4"))).toBe(false)
+      const pull1 = await pullCloudSync(fakeRepo, cloudCfg, { projectId: "demo-clip" })
+      expect(pull1.entry.ok).toBe(true)
+      expect(pull1.entry.downloaded).toBe(1)
+      expect(readFileSync(join(projDir, "out", "demo-clip-vertical.mp4"), "utf8")).toBe(
+        "FAKE_MP4_BYTES_12345"
+      )
+
+      // Clear credentials removes .studio-secrets.json
+      saveCloudSecrets(fakeRepo, { clear: true })
+      expect(existsSync(getCloudSecretsPath(fakeRepo))).toBe(false)
+      expect(getCloudCredentialsStatus(fakeRepo).source).not.toBe("secrets-file")
+
+      // Integration checks return structured rows
+      const checks = buildIntegrationChecks(fakeRepo, data)
+      expect(checks.some((c) => c.id === "cloud")).toBe(true)
+      expect(checks.some((c) => c.id === "gemini")).toBe(true)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

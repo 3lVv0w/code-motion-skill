@@ -1,15 +1,22 @@
 import type {
+  CloudSyncConfig,
+  CloudSyncHistoryEntry,
+  CloudSyncStatusPayload,
   CostRates,
   EngineActionId,
   EngineJob,
   GrowthReport,
   IdeaSuggestion,
+  IntegrationCheckItem,
   PlatformCode,
+  PreviewAssetsInfo,
   ProjectCostOverride,
   ProjectRecord,
+  RemotionStudioStatus,
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
+  StudioSettings,
   TokenUsageEvent,
   WorkflowStatus,
   YouTubeChannelSyncState,
@@ -21,7 +28,11 @@ export interface StudioStateResponse {
   growth: GrowthReport
   styles: StyleMeta[]
   jobs: EngineJob[]
+  remotionStudio: RemotionStudioStatus
   goals: StudioDataFile["channelGoals"]
+  settings: StudioSettings
+  cloudSync: CloudSyncStatusPayload
+  integrations: IntegrationCheckItem[]
   costRates: CostRates
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
   youtubeSync: YouTubeChannelSyncState
@@ -47,6 +58,24 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getState: () => requestJson<StudioStateResponse>("/api/state"),
   getJobs: () => requestJson<{ jobs: EngineJob[] }>("/api/jobs"),
+  getRemotionStudio: () =>
+    requestJson<{ remotionStudio: RemotionStudioStatus }>("/api/remotion-studio"),
+  startRemotionStudio: (port?: number) =>
+    requestJson<{ remotionStudio: RemotionStudioStatus }>("/api/remotion-studio/start", {
+      method: "POST",
+      body: JSON.stringify(port ? { port } : {}),
+    }),
+  stopRemotionStudio: () =>
+    requestJson<{ remotionStudio: RemotionStudioStatus }>("/api/remotion-studio/stop", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  getPreviewAssets: (id: string, files: string[] = []) => {
+    const qs = files.length > 0 ? `?${files.map((f) => `file=${encodeURIComponent(f)}`).join("&")}` : ""
+    return requestJson<PreviewAssetsInfo>(
+      `/api/projects/${encodeURIComponent(id)}/preview-assets${qs}`
+    )
+  },
   createProject: (payload: {
     id?: string
     title: string
@@ -152,6 +181,68 @@ export const api = {
     requestJson<{ goals: StudioDataFile["channelGoals"] }>("/api/goals", {
       method: "PATCH",
       body: JSON.stringify(goals),
+    }),
+  updateSettings: (payload: {
+    general?: Partial<StudioSettings["general"]>
+    remotion?: Partial<StudioSettings["remotion"]>
+    cloudSync?: Partial<CloudSyncConfig>
+    goals?: Partial<StudioDataFile["channelGoals"]>
+    cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+    reset?: boolean
+  }) =>
+    requestJson<{
+      settings: StudioSettings
+      goals: StudioDataFile["channelGoals"]
+      cloudSync: CloudSyncStatusPayload
+      integrations: IntegrationCheckItem[]
+      state: StudioStateResponse
+    }>("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  testCloudSync: (config?: Partial<CloudSyncConfig>) =>
+    requestJson<{
+      result: {
+        ok: boolean
+        provider: CloudSyncConfig["provider"]
+        target: string
+        latencyMs: number
+        objectCount: number
+        hasManifest: boolean
+        message: string
+      }
+    }>("/api/cloud-sync/test", {
+      method: "POST",
+      body: JSON.stringify(config ? { config } : {}),
+    }),
+  pushCloudSync: (opts?: { projectId?: string; dryRun?: boolean }) =>
+    requestJson<{
+      result: {
+        entry: CloudSyncHistoryEntry
+        dryRun: boolean
+        uploadedFiles: string[]
+        skippedFiles: string[]
+        failedFiles: Array<{ relPath: string; error: string }>
+        publicUrls: Record<string, string[]>
+      }
+      state: StudioStateResponse
+    }>("/api/cloud-sync/push", {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+  pullCloudSync: (opts?: { projectId?: string; dryRun?: boolean }) =>
+    requestJson<{
+      result: {
+        entry: CloudSyncHistoryEntry
+        dryRun: boolean
+        downloadedFiles: string[]
+        skippedFiles: string[]
+        failedFiles: Array<{ relPath: string; error: string }>
+      }
+      state: StudioStateResponse
+    }>("/api/cloud-sync/pull", {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
     }),
   updateCostRates: (patch: Partial<CostRates> & { reset?: boolean }) =>
     requestJson<{ costRates: CostRates; state: StudioStateResponse }>("/api/cost-rates", {

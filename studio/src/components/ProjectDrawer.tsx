@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react"
 import type {
   AiCostProvider,
+  CloudSyncStatusPayload,
   CostRates,
   CustomCostCategory,
   CustomCostItem,
@@ -10,7 +11,9 @@ import type {
   PlatformCode,
   ProjectCostOverride,
   ProjectRecord,
+  RemotionStudioStatus,
   ReviewChecklist,
+  StudioSettings,
   TokenUsageEvent,
   TokenUsageProvider,
   TokenUsageStage,
@@ -19,12 +22,28 @@ import type {
 } from "../../lib/types"
 import { ALL_PLATFORMS, PLATFORM_META, WORKFLOW_COLUMNS } from "../../lib/types"
 import { formatCost, formatNumber, formatTokens, mediaUrl } from "../api"
+import { RemotionPreview } from "./RemotionPreview"
+import type { SettingsTabId } from "./SettingsModal"
 import { SnapshotSparkline } from "./SparkCharts"
 
 interface Props {
   project: ProjectRecord
   jobs: EngineJob[]
   costRates: CostRates
+  settings: StudioSettings
+  cloudSync: CloudSyncStatusPayload
+  remotionStudio: RemotionStudioStatus
+  remotionStudioBusy: boolean
+  onStartRemotionStudio: () => Promise<void>
+  onStopRemotionStudio: () => Promise<void>
+  onOpenSettings: (tab?: SettingsTabId) => void
+  onPushCloudSync: (projectId: string) => Promise<{
+    uploaded: number
+    skipped: number
+    failed: number
+    bytesTransferred: number
+    dryRun: boolean
+  }>
   onClose: () => void
   onUpdate: (id: string, patch: Record<string, unknown>) => Promise<void>
   onUpdateCost: (
@@ -57,6 +76,14 @@ export function ProjectDrawer({
   project,
   jobs,
   costRates,
+  settings,
+  cloudSync,
+  remotionStudio,
+  remotionStudioBusy,
+  onStartRemotionStudio,
+  onStopRemotionStudio,
+  onOpenSettings,
+  onPushCloudSync,
   onClose,
   onUpdate,
   onUpdateCost,
@@ -68,8 +95,16 @@ export function ProjectDrawer({
   onOpenMetricModal,
   onSyncYouTube,
 }: Props) {
+  const resolveInitialMonitorMode = (): "live" | "mp4" | "studio" => {
+    const pref = settings.remotion.defaultMonitorMode
+    if (pref === "mp4" && project.media.mp4s.length === 0) return "live"
+    return pref
+  }
   const [tab, setTab] = useState<"review" | "workflow" | "performance" | "cost">("review")
+  const [monitorMode, setMonitorMode] = useState<"live" | "mp4" | "studio">(resolveInitialMonitorMode)
+  const [studioEmbedComp, setStudioEmbedComp] = useState<"base" | "vertical">("vertical")
   const [activeMp4Index, setActiveMp4Index] = useState(0)
+  const [pushingCloud, setPushingCloud] = useState(false)
   const [notes, setNotes] = useState(project.notes)
   const [hookText, setHookText] = useState(project.hookText ?? "")
   const [series, setSeries] = useState(project.series ?? "")
@@ -124,6 +159,7 @@ export function ProjectDrawer({
 
   useEffect(() => {
     setActiveMp4Index(0)
+    setMonitorMode(resolveInitialMonitorMode())
     setNotes(project.notes)
     setHookText(project.hookText ?? "")
     setSeries(project.series ?? "")
@@ -235,7 +271,28 @@ export function ProjectDrawer({
   }
 
   const projectJobs = jobs.filter((j) => j.projectId === project.id)
+  const runningProjectJobs = projectJobs.filter((j) => j.status === "running")
+  const bakingAudio = runningProjectJobs.some((j) => j.action === "render-audio")
   const activeMp4 = project.media.mp4s[activeMp4Index] ?? project.media.mp4s[0]
+  const remotionCompId =
+    studioEmbedComp === "vertical" && window.VIDEOS?.[`${project.id}-vertical`]
+      ? `${project.id}-vertical`
+      : project.id
+  const remotionStudioDeepLink = `${remotionStudio.url}/${encodeURIComponent(remotionCompId)}`
+  const projectCloudMeta = cloudSync.syncedProjects[project.id]
+
+  const handleProjectCloudPush = async () => {
+    if (!cloudSync.configured) {
+      onOpenSettings("cloud")
+      return
+    }
+    setPushingCloud(true)
+    try {
+      await onPushCloudSync(project.id)
+    } finally {
+      setPushingCloud(false)
+    }
+  }
 
   const toggleCheck = async (key: keyof ReviewChecklist) => {
     await onUpdate(project.id, {
@@ -369,31 +426,90 @@ export function ProjectDrawer({
         </div>
 
         <div className="drawer-content">
+          {runningProjectJobs.length > 0 && (
+            <div className="job-progress-banner">
+              {runningProjectJobs.map((job) => {
+                const pct = job.progress?.pct ?? 0
+                return (
+                  <div key={job.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 11,
+                      }}
+                    >
+                      <span style={{ color: "var(--accent-cyan)", fontWeight: 600 }}>
+                        ● {job.progress?.label ?? `Running ${job.action}...`}
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontVariantNumeric: "tabular-nums",
+                          color: "var(--ink-primary)",
+                          fontWeight: 600,
+                        }}
+                      >
+                        {job.progress ? `${pct}%` : "WORKING"}
+                      </span>
+                    </div>
+                    <div className="job-progress-track">
+                      <div
+                        className={`job-progress-fill ${job.progress ? "" : "indeterminate"}`}
+                        style={{ width: job.progress ? `${pct}%` : "35%" }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           {tab === "review" && (
             <>
               {/* Broadcast Video Monitor */}
               <div className="monitor-stage">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {project.media.mp4s.length > 0 ? (
-                      project.media.mp4s.map((m, idx) => (
-                        <button
-                          key={m.relPath}
-                          type="button"
-                          className={`btn btn-sm ${idx === activeMp4Index ? "btn-primary" : "btn-ghost"}`}
-                          onClick={() => setActiveMp4Index(idx)}
-                        >
-                          {m.aspect} · {m.sizeMB} MB
-                        </button>
-                      ))
-                    ) : (
-                      <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                        No rendered MP4 yet — run Render in Engine tab
-                      </span>
-                    )}
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    paddingBottom: 8,
+                    borderBottom: "1px solid var(--border-hairline)",
+                  }}
+                >
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${monitorMode === "live" ? "btn-lime" : "btn-ghost"}`}
+                      onClick={() => setMonitorMode("live")}
+                      title="Live @remotion/player canvas preview without rendering MP4"
+                    >
+                      Live Player
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${monitorMode === "mp4" ? "btn-primary" : "btn-ghost"}`}
+                      onClick={() => setMonitorMode("mp4")}
+                    >
+                      Rendered MP4 ({project.media.mp4s.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${monitorMode === "studio" ? "btn-primary" : "btn-ghost"}`}
+                      onClick={() => setMonitorMode("studio")}
+                      title="Full Remotion Studio timeline & props inspector"
+                    >
+                      Remotion Studio
+                      {remotionStudio.status === "running" ? ` :${remotionStudio.port}` : ""}
+                    </button>
                   </div>
 
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {project.media.storyboard && (
                       <a
                         className="btn btn-ghost btn-sm"
@@ -414,28 +530,193 @@ export function ProjectDrawer({
                         Explainer ↗
                       </a>
                     )}
+                    {remotionStudio.status === "running" && (
+                      <a
+                        className="btn btn-ghost btn-sm"
+                        href={remotionStudioDeepLink}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Studio Tab ↗
+                      </a>
+                    )}
                   </div>
                 </div>
 
-                {activeMp4 ? (
-                  <div className="monitor-video-wrap">
-                    <video
-                      key={activeMp4.relPath}
-                      src={mediaUrl(activeMp4.relPath)}
-                      controls
-                      preload="metadata"
-                    />
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      padding: "36px 20px",
-                      textAlign: "center",
-                      color: "var(--ink-muted)",
-                      border: "1px dashed var(--border-hairline)",
-                    }}
-                  >
-                    No local `.mp4` found in `{project.dirPath ?? `projects/${project.id}`}/out/`.
+                {monitorMode === "live" && (
+                  <RemotionPreview
+                    projectId={project.id}
+                    defaultLoop={settings.remotion.loopLivePreview}
+                    bakingAudio={bakingAudio}
+                    onBakeAudio={() => void onRunAction(project.id, "render-audio")}
+                  />
+                )}
+
+                {monitorMode === "mp4" && (
+                  <>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {project.media.mp4s.length > 0 ? (
+                        project.media.mp4s.map((m, idx) => (
+                          <button
+                            key={m.relPath}
+                            type="button"
+                            className={`btn btn-sm ${idx === activeMp4Index ? "btn-primary" : "btn-ghost"}`}
+                            onClick={() => setActiveMp4Index(idx)}
+                          >
+                            {m.aspect} · {m.sizeMB} MB
+                          </button>
+                        ))
+                      ) : (
+                        <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                          No rendered MP4 yet — switch to Live Player or run Render in Engine tab
+                        </span>
+                      )}
+                    </div>
+
+                    {activeMp4 ? (
+                      <div className="monitor-video-wrap">
+                        <video
+                          key={activeMp4.relPath}
+                          src={mediaUrl(activeMp4.relPath)}
+                          controls
+                          preload="metadata"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: "36px 20px",
+                          textAlign: "center",
+                          color: "var(--ink-muted)",
+                          border: "1px dashed var(--border-hairline)",
+                        }}
+                      >
+                        No local `.mp4` found in `{project.dirPath ?? `projects/${project.id}`}/out/`.
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {monitorMode === "studio" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span
+                          className={`pill ${
+                            remotionStudio.status === "running"
+                              ? "lime"
+                              : remotionStudio.status === "starting"
+                                ? "wave-d"
+                                : remotionStudio.status === "error"
+                                  ? "signal"
+                                  : ""
+                          }`}
+                        >
+                          {remotionStudio.status.toUpperCase()}
+                          {remotionStudio.external ? " (EXTERNAL)" : ""}
+                        </span>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${studioEmbedComp === "vertical" ? "btn-primary" : "btn-ghost"}`}
+                          onClick={() => setStudioEmbedComp("vertical")}
+                        >
+                          9:16 Comp
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${studioEmbedComp === "base" ? "btn-primary" : "btn-ghost"}`}
+                          onClick={() => setStudioEmbedComp("base")}
+                        >
+                          Base Comp
+                        </button>
+                      </div>
+
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {remotionStudio.status === "running" ? (
+                          <>
+                            <a
+                              className="btn btn-lime btn-sm"
+                              href={remotionStudioDeepLink}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open Full Studio ↗
+                            </a>
+                            {!remotionStudio.external && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={remotionStudioBusy}
+                                onClick={() => void onStopRemotionStudio()}
+                              >
+                                Stop Server
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-lime btn-sm"
+                            disabled={remotionStudioBusy || remotionStudio.status === "starting"}
+                            onClick={() => void onStartRemotionStudio()}
+                          >
+                            {remotionStudio.status === "starting" || remotionStudioBusy
+                              ? "Starting Remotion Studio..."
+                              : `Launch Remotion Studio (:${remotionStudio.port})`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {remotionStudio.status === "running" ? (
+                      <div className="remotion-embed-wrap">
+                        <iframe
+                          key={remotionStudioDeepLink}
+                          src={remotionStudioDeepLink}
+                          title={`Remotion Studio — ${remotionCompId}`}
+                          className="remotion-embed-frame"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: "26px 18px",
+                          textAlign: "center",
+                          color: "var(--ink-muted)",
+                          border: "1px dashed var(--border-hairline)",
+                          borderRadius: 4,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ color: "var(--ink-secondary)", fontWeight: 600, marginBottom: 6 }}>
+                          {remotionStudio.status === "starting"
+                            ? `Booting Remotion Studio on port ${remotionStudio.port}...`
+                            : "Remotion Studio is not running"}
+                        </div>
+                        <div>
+                          Click <strong>Launch Remotion Studio</strong> to start{" "}
+                          <code>remotion studio src/index.ts --port {remotionStudio.port}</code> with full
+                          timeline scrubbing, live props editing, and hot reload.
+                        </div>
+                        {remotionStudio.error && (
+                          <div style={{ color: "var(--accent-signal)", marginTop: 8 }}>
+                            {remotionStudio.error}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {remotionStudio.logs.length > 0 && remotionStudio.status !== "running" && (
+                      <div className="terminal-box">{remotionStudio.logs.slice(-15).join("\n")}</div>
+                    )}
                   </div>
                 )}
               </div>
@@ -622,6 +903,14 @@ export function ProjectDrawer({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    onClick={() => void onRunAction(project.id, "render-audio")}
+                    title="Synthesize procedural score WAV for live preview"
+                  >
+                    Bake Score WAV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
                     onClick={() => void onRunAction(project.id, "lint-stills")}
                   >
                     Lint Stills
@@ -669,26 +958,128 @@ export function ProjectDrawer({
                   >
                     Schedule Dry-Run
                   </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${cloudSync.configured ? "btn-lime" : "btn-ghost"}`}
+                    disabled={pushingCloud || project.source === "draft-only"}
+                    onClick={() => void handleProjectCloudPush()}
+                    title={
+                      cloudSync.configured
+                        ? `Upload this project's source & media to ${cloudSync.provider.toUpperCase()}`
+                        : "Configure Cloud Storage Sync in Settings"
+                    }
+                  >
+                    {pushingCloud
+                      ? "Syncing..."
+                      : cloudSync.configured
+                        ? `Cloud Push (${cloudSync.provider.toUpperCase()}) ↑`
+                        : "Setup Cloud Sync"}
+                  </button>
                 </div>
+
+                {projectCloudMeta && (
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      padding: "8px 10px",
+                      background: "var(--bg-inset)",
+                      border: "1px solid var(--border-hairline)",
+                      borderRadius: 4,
+                      fontSize: 11,
+                    }}
+                  >
+                    <span>
+                      <span className="pill lime" style={{ marginRight: 6 }}>
+                        CLOUD SYNCED
+                      </span>
+                      {projectCloudMeta.fileCount} files ·{" "}
+                      {(projectCloudMeta.bytes / (1024 * 1024)).toFixed(1)} MB ·{" "}
+                      {new Date(projectCloudMeta.lastSyncedAt).toLocaleString()}
+                    </span>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {projectCloudMeta.publicUrls.slice(0, 3).map((u) => (
+                        <a key={u} href={u} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                          {u.split("/").pop()} ↗
+                        </a>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onOpenSettings("cloud")}
+                      >
+                        Cloud Settings
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {projectJobs.length > 0 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     {projectJobs.slice(0, 3).map((job) => (
                       <div key={job.id} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, gap: 8 }}>
                           <code>{job.command}</code>
-                          <span
-                            className={`pill ${
-                              job.status === "done"
-                                ? "lime"
-                                : job.status === "failed"
-                                  ? "signal"
-                                  : "wave-d"
-                            }`}
-                          >
-                            {job.status}
-                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            {job.progress && (
+                              <span
+                                style={{
+                                  fontFamily: "var(--font-mono)",
+                                  fontSize: 10,
+                                  color: "var(--accent-cyan)",
+                                  fontVariantNumeric: "tabular-nums",
+                                }}
+                              >
+                                {job.progress.pct}%
+                                {job.progress.renderedFrames !== undefined && job.progress.totalFrames
+                                  ? ` · ${job.progress.renderedFrames}/${job.progress.totalFrames}f`
+                                  : ""}
+                              </span>
+                            )}
+                            <span
+                              className={`pill ${
+                                job.status === "done"
+                                  ? "lime"
+                                  : job.status === "failed"
+                                    ? "signal"
+                                    : "wave-d"
+                              }`}
+                            >
+                              {job.status}
+                            </span>
+                          </div>
                         </div>
+                        {(job.status === "running" || job.progress) && (
+                          <div className="job-progress-row">
+                            <div className="job-progress-track">
+                              <div
+                                className={`job-progress-fill ${
+                                  job.status === "done"
+                                    ? "done"
+                                    : job.status === "failed"
+                                      ? "failed"
+                                      : job.progress
+                                        ? ""
+                                        : "indeterminate"
+                                }`}
+                                style={{
+                                  width:
+                                    job.status === "done"
+                                      ? "100%"
+                                      : job.progress
+                                        ? `${job.progress.pct}%`
+                                        : "35%",
+                                }}
+                              />
+                            </div>
+                            {job.progress?.label && (
+                              <div className="job-progress-label">{job.progress.label}</div>
+                            )}
+                          </div>
+                        )}
                         <div className="terminal-box">{job.logs.slice(-40).join("\n")}</div>
                       </div>
                     ))}

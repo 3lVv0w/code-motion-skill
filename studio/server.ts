@@ -13,13 +13,31 @@ import {
   readTikTokTokenFile,
   writeTikTokTokenFile,
 } from "../examples/tutorial/scripts/tiktok-auth"
+import { resolveProjectDir, syncProjectAssetsToPublic } from "../examples/tutorial/scripts/project-paths"
 import { buildGrowthReport, runAiGrowthAdvisor } from "./lib/advisor"
+import { buildStudioClientBundle } from "./lib/bundler"
+import {
+  buildCloudSyncStatusPayload,
+  buildIntegrationChecks,
+  isCloudSyncConfigured,
+  pullCloudSync,
+  pushCloudSync,
+  saveCloudSecrets,
+  testCloudStorageConnection,
+} from "./lib/cloud-sync"
 import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
+import {
+  getRemotionStudioStatus,
+  getRemotionStudioStatusSync,
+  startRemotionStudio,
+  stopRemotionStudio,
+} from "./lib/remotion-studio"
 import {
   isAllowedFontPath,
   isAllowedHostHeader,
   isAllowedMediaPath,
+  isAllowedPublicAssetPath,
   isSafeHttpUrl,
   parseByteRange,
   resolveUniqueProjectId,
@@ -45,9 +63,12 @@ import {
   deleteDraftProject,
   getStudioDataPath,
   loadStudioData,
+  recordCloudSyncRun,
+  sanitizeCloudSyncConfig,
   saveOrUpdateIdea,
   saveStudioData,
   updateCostRates,
+  updateStudioSettings,
   upsertPlatformPerformance,
   upsertProjectCost,
   upsertProjectOverride,
@@ -61,12 +82,14 @@ import {
 } from "./lib/social-sync"
 import { normalizeYouTubeHandle, syncYouTubeChannel } from "./lib/youtube"
 import type {
+  CloudSyncConfig,
   CostRates,
   EngineActionId,
   IdeaSuggestion,
   PlatformCode,
   ProjectCostOverride,
   SocialChannelPlatform,
+  StudioSettings,
   TokenUsageEvent,
   WorkflowStatus,
 } from "./lib/types"
@@ -75,7 +98,8 @@ import { ALL_PLATFORMS, SOCIAL_CHANNEL_PLATFORMS } from "./lib/types"
 const STUDIO_DIR = import.meta.dir
 const REPO_ROOT = resolve(STUDIO_DIR, "..")
 const TUTORIAL_ROOT = join(REPO_ROOT, "examples", "tutorial")
-const FONTS_DIR = join(TUTORIAL_ROOT, "public", "fonts")
+const PUBLIC_DIR = join(TUTORIAL_ROOT, "public")
+const FONTS_DIR = join(PUBLIC_DIR, "fonts")
 const DATA_PATH = getStudioDataPath(REPO_ROOT)
 
 loadWorkspaceEnv(REPO_ROOT)
@@ -84,18 +108,7 @@ const PORT = Number(process.env.STUDIO_PORT || process.env.PORT || 4310)
 const HOST = process.env.STUDIO_HOST || "127.0.0.1"
 
 async function buildClientBundle(): Promise<string> {
-  const result = await Bun.build({
-    entrypoints: [join(STUDIO_DIR, "src", "main.tsx")],
-    target: "browser",
-    format: "esm",
-    minify: false,
-    sourcemap: "inline",
-  })
-  if (!result.success) {
-    const msgs = result.logs.map((l) => l.message).join("\n")
-    throw new Error(`Failed to bundle Studio UI:\n${msgs}`)
-  }
-  return await result.outputs[0].text()
+  return await buildStudioClientBundle(STUDIO_DIR, REPO_ROOT)
 }
 
 let cachedClientJs = await buildClientBundle()
@@ -123,6 +136,8 @@ function getContentType(filePath: string): string {
       return "image/jpeg"
     case ".webp":
       return "image/webp"
+    case ".gif":
+      return "image/gif"
     case ".svg":
       return "image/svg+xml"
     case ".html":
@@ -133,18 +148,95 @@ function getContentType(filePath: string): string {
       return "application/javascript; charset=utf-8"
     case ".json":
       return "application/json; charset=utf-8"
+    case ".vtt":
+      return "text/vtt; charset=utf-8"
     case ".srt":
     case ".txt":
       return "text/plain; charset=utf-8"
     case ".woff2":
       return "font/woff2"
+    case ".woff":
+      return "font/woff"
+    case ".ttf":
+      return "font/ttf"
+    case ".otf":
+      return "font/otf"
     case ".mp3":
       return "audio/mpeg"
     case ".wav":
       return "audio/wav"
+    case ".ogg":
+      return "audio/ogg"
+    case ".m4a":
+      return "audio/mp4"
     default:
       return "application/octet-stream"
   }
+}
+
+function serveStaticPublicFile(req: Request, fullPath: string): Response {
+  const st = statSync(fullPath)
+  if (!st.isFile()) return new Response("Not found", { status: 404 })
+
+  const contentType = getContentType(fullPath)
+  const ext = extname(fullPath).toLowerCase()
+  const securityHeaders: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+  }
+  if (ext === ".svg") {
+    securityHeaders["Content-Security-Policy"] = "sandbox"
+  }
+
+  const size = st.size
+  if (req.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(size),
+        "Cache-Control": "no-store",
+        ...securityHeaders,
+      },
+    })
+  }
+
+  const rangeHeader = req.headers.get("range")
+  const file = Bun.file(fullPath)
+  if (rangeHeader) {
+    const parsed = parseByteRange(rangeHeader, size)
+    if (parsed) {
+      if (!parsed.ok) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${size}` },
+        })
+      }
+      const { start, end } = parsed
+      return new Response(file.slice(start, end + 1), {
+        status: 206,
+        headers: {
+          "Content-Type": contentType,
+          "Content-Range": `bytes ${start}-${end}/${size}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(end - start + 1),
+          ...securityHeaders,
+        },
+      })
+    }
+  }
+
+  const isFont = contentType.startsWith("font/")
+  return new Response(file, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(size),
+      "Cache-Control": isFont ? "public, max-age=86400" : "no-store",
+      ...securityHeaders,
+    },
+  })
 }
 
 function serveMediaFile(req: Request, relPath: string): Response {
@@ -223,7 +315,11 @@ function buildStatePayload() {
     growth,
     styles: STYLE_LIST,
     jobs: listJobs(),
+    remotionStudio: getRemotionStudioStatusSync(),
     goals: studioData.channelGoals,
+    settings: studioData.settings,
+    cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+    integrations: buildIntegrationChecks(REPO_ROOT, studioData),
     costRates: studioData.costRates,
     channels,
     youtubeSync: studioData.youtubeSync ?? {
@@ -270,6 +366,7 @@ const VALID_STATUSES: WorkflowStatus[] = VALID_WORKFLOW_STATUSES
 const VALID_ACTIONS: EngineActionId[] = [
   "render-vertical",
   "render-landscape",
+  "render-audio",
   "stills",
   "lint-stills",
   "thumbnail",
@@ -399,6 +496,168 @@ const server = Bun.serve({
 
       if (pathname === "/api/jobs" && req.method === "GET") {
         return jsonResponse({ jobs: listJobs() })
+      }
+
+      if (pathname === "/api/remotion-studio" && req.method === "GET") {
+        return jsonResponse({ remotionStudio: await getRemotionStudioStatus() })
+      }
+
+      if (pathname === "/api/remotion-studio/start" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as { port?: number }
+        const studioData = loadStudioData(DATA_PATH)
+        const remotionStudio = await startRemotionStudio(REPO_ROOT, {
+          port:
+            typeof body.port === "number" ? body.port : studioData.settings.remotion.studioPort,
+        })
+        return jsonResponse({ remotionStudio })
+      }
+
+      if (pathname === "/api/remotion-studio/stop" && req.method === "POST") {
+        const remotionStudio = stopRemotionStudio()
+        return jsonResponse({ remotionStudio })
+      }
+
+      if (pathname === "/api/settings" && req.method === "GET") {
+        const studioData = loadStudioData(DATA_PATH)
+        return jsonResponse({
+          settings: studioData.settings,
+          goals: studioData.channelGoals,
+          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+          integrations: buildIntegrationChecks(REPO_ROOT, studioData),
+        })
+      }
+
+      if (pathname === "/api/settings" && req.method === "PATCH") {
+        const body = (await req.json().catch(() => ({}))) as {
+          general?: Partial<StudioSettings["general"]>
+          remotion?: Partial<StudioSettings["remotion"]>
+          cloudSync?: Partial<CloudSyncConfig>
+          goals?: Record<string, unknown>
+          cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+          reset?: boolean
+        }
+
+        let validatedGoals: Partial<typeof body.goals> | undefined
+        if (body.goals) {
+          const check = sanitizeGoalsPatch(body.goals)
+          if (!check.ok) {
+            return jsonResponse({ error: check.error }, 400)
+          }
+          validatedGoals = check.patch
+        }
+
+        if (body.cloudCredentials) {
+          saveCloudSecrets(REPO_ROOT, body.cloudCredentials)
+        }
+
+        await withStudioDataLock(DATA_PATH, () => {
+          const studioData = loadStudioData(DATA_PATH)
+          if (body.reset || body.general || body.remotion || body.cloudSync) {
+            updateStudioSettings(
+              studioData,
+              {
+                general: body.general,
+                remotion: body.remotion,
+                cloudSync: body.cloudSync,
+              },
+              Boolean(body.reset)
+            )
+          }
+          if (validatedGoals) {
+            studioData.channelGoals = {
+              ...studioData.channelGoals,
+              ...validatedGoals,
+            }
+          }
+          saveStudioData(DATA_PATH, studioData)
+        })
+
+        const nextState = buildStatePayload()
+        return jsonResponse({
+          settings: nextState.settings,
+          goals: nextState.goals,
+          cloudSync: nextState.cloudSync,
+          integrations: nextState.integrations,
+          state: nextState,
+        })
+      }
+
+      if (pathname === "/api/cloud-sync/status" && req.method === "GET") {
+        const studioData = loadStudioData(DATA_PATH)
+        return jsonResponse({
+          cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData),
+          config: studioData.settings.cloudSync,
+        })
+      }
+
+      if (pathname === "/api/cloud-sync/test" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as {
+          config?: Partial<CloudSyncConfig>
+        }
+        const studioData = loadStudioData(DATA_PATH)
+        const testConfig = body.config
+          ? sanitizeCloudSyncConfig({ ...studioData.settings.cloudSync, ...body.config })
+          : studioData.settings.cloudSync
+        const result = await testCloudStorageConnection(REPO_ROOT, testConfig)
+        return jsonResponse({ result })
+      }
+
+      if (pathname === "/api/cloud-sync/push" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as {
+          projectId?: string
+          dryRun?: boolean
+        }
+        let targetProjectId: string | undefined
+        if (body.projectId !== undefined && body.projectId !== null && String(body.projectId).trim()) {
+          const id = String(body.projectId).trim()
+          if (!isSafeProjectId(id)) {
+            return jsonResponse({ error: "Invalid project id for cloud sync." }, 400)
+          }
+          targetProjectId = id
+        }
+        const snapshot = loadStudioData(DATA_PATH)
+        const result = await pushCloudSync(REPO_ROOT, snapshot.settings.cloudSync, {
+          projectId: targetProjectId,
+          dryRun: Boolean(body.dryRun),
+        })
+        if (!body.dryRun) {
+          await withStudioDataLock(DATA_PATH, () => {
+            const latest = loadStudioData(DATA_PATH)
+            recordCloudSyncRun(latest, result.entry, result.projectUpdates)
+            saveStudioData(DATA_PATH, latest)
+          })
+        }
+        return jsonResponse({ result, state: buildStatePayload() })
+      }
+
+      if (pathname === "/api/cloud-sync/pull" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as {
+          projectId?: string
+          dryRun?: boolean
+        }
+        let targetProjectId: string | undefined
+        if (body.projectId !== undefined && body.projectId !== null && String(body.projectId).trim()) {
+          const id = String(body.projectId).trim()
+          if (!isSafeProjectId(id)) {
+            return jsonResponse({ error: "Invalid project id for cloud sync." }, 400)
+          }
+          targetProjectId = id
+        }
+        const result = await withStudioDataLock(DATA_PATH, async () => {
+          const snapshot = loadStudioData(DATA_PATH)
+          const res = await pullCloudSync(REPO_ROOT, snapshot.settings.cloudSync, {
+            projectId: targetProjectId,
+            dryRun: Boolean(body.dryRun),
+          })
+          if (!body.dryRun) {
+            const reloaded = loadStudioData(DATA_PATH)
+            reloaded.settings.cloudSync = snapshot.settings.cloudSync
+            recordCloudSyncRun(reloaded, res.entry)
+            saveStudioData(DATA_PATH, reloaded)
+          }
+          return res
+        })
+        return jsonResponse({ result, state: buildStatePayload() })
       }
 
       if (pathname === "/api/goals" && req.method === "PATCH") {
@@ -768,6 +1027,38 @@ const server = Bun.serve({
           return jsonResponse({ synced: stats, state: buildStatePayload() })
         }
 
+        if (sub === "preview-assets" && req.method === "GET") {
+          let synced = false
+          const projectDir = resolveProjectDir(TUTORIAL_ROOT, projectId)
+          if (projectDir) {
+            syncProjectAssetsToPublic(TUTORIAL_ROOT, projectDir)
+            synced = true
+          }
+          const queryFiles = url.searchParams
+            .getAll("file")
+            .flatMap((v) => v.split(","))
+            .map((v) => v.trim())
+            .filter(Boolean)
+          const defaults = [
+            `${projectId}.wav`,
+            `${projectId}-vertical.wav`,
+            `${projectId}-square.wav`,
+            `${projectId}-voice.mp3`,
+            `${projectId}-captions.json`,
+          ]
+          const filesToCheck = Array.from(new Set([...defaults, ...queryFiles]))
+          const publicFiles: Record<string, boolean> = {}
+          for (const rel of filesToCheck) {
+            const clean = rel.replace(/^\/+/, "")
+            const full = resolve(PUBLIC_DIR, clean)
+            publicFiles[clean] =
+              isAllowedPublicAssetPath(PUBLIC_DIR, full) &&
+              existsSync(full) &&
+              statSync(full).isFile()
+          }
+          return jsonResponse({ projectId, synced, publicFiles })
+        }
+
         if (sub === "actions" && req.method === "POST") {
           const body = (await req.json()) as {
             action: EngineActionId
@@ -795,6 +1086,8 @@ const server = Bun.serve({
             }
             safeEpisode = Math.round(ep)
           }
+          const studioSnapshot = loadStudioData(DATA_PATH)
+          const remCfg = studioSnapshot.settings.remotion
           const job = startEngineJob({
             repoRoot: REPO_ROOT,
             projectId,
@@ -804,6 +1097,32 @@ const server = Bun.serve({
             lang: body.lang === "th" ? "th" : body.lang === "en" ? "en" : undefined,
             series: typeof body.series === "string" ? body.series.trim() : undefined,
             episode: safeEpisode,
+            normalizeAudio: remCfg.normalizeAudio,
+            targetLufs: remCfg.targetLufs,
+            onFinished: async (finishedJob) => {
+              if (
+                finishedJob.exitCode === 0 &&
+                (finishedJob.action === "render-vertical" ||
+                  finishedJob.action === "render-landscape")
+              ) {
+                const latest = loadStudioData(DATA_PATH)
+                const cloudCfg = latest.settings.cloudSync
+                if (cloudCfg.autoSyncAfterRender && isCloudSyncConfigured(REPO_ROOT, cloudCfg)) {
+                  finishedJob.logs.push(
+                    `[Cloud Sync] Auto-pushing "${projectId}" to ${cloudCfg.provider.toUpperCase()}...`
+                  )
+                  const syncRes = await pushCloudSync(REPO_ROOT, cloudCfg, { projectId })
+                  await withStudioDataLock(DATA_PATH, () => {
+                    const fresh = loadStudioData(DATA_PATH)
+                    recordCloudSyncRun(fresh, syncRes.entry, syncRes.projectUpdates)
+                    saveStudioData(DATA_PATH, fresh)
+                  })
+                  finishedJob.logs.push(
+                    `[Cloud Sync] Uploaded ${syncRes.entry.uploaded} file(s), skipped ${syncRes.entry.skipped}.`
+                  )
+                }
+              }
+            },
           })
           return jsonResponse({ job, jobs: listJobs() }, 202)
         }
@@ -1419,6 +1738,26 @@ const server = Bun.serve({
         return jsonResponse({ result, state: buildStatePayload() })
       }
 
+      // Fallback: serve Remotion staticFile(...) assets from examples/tutorial/public/
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        !pathname.startsWith("/api/") &&
+        !pathname.startsWith("/media/")
+      ) {
+        let rel: string | null = null
+        try {
+          rel = decodeURIComponent(pathname).replace(/^\/+/, "")
+        } catch {
+          rel = null
+        }
+        if (rel) {
+          const full = resolve(PUBLIC_DIR, rel)
+          if (isAllowedPublicAssetPath(PUBLIC_DIR, full) && existsSync(full)) {
+            return serveStaticPublicFile(req, full)
+          }
+        }
+      }
+
       return jsonResponse({ error: "Not found" }, 404)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -1426,6 +1765,13 @@ const server = Bun.serve({
     }
   },
 })
+
+const shutdownStudio = () => {
+  stopRemotionStudio()
+  process.exit(0)
+}
+process.on("SIGINT", shutdownStudio)
+process.on("SIGTERM", shutdownStudio)
 
 console.log(`
 ┌─────────────────────────────────────────────────────────────┐
@@ -1439,6 +1785,7 @@ console.log(`
 void (async () => {
   try {
     const scratchData = loadStudioData(DATA_PATH)
+    if (!scratchData.settings.general.autoSyncSocialOnStartup) return
     const channels = getAllChannelSyncStates(REPO_ROOT, scratchData)
     const projects = scanAllProjects(REPO_ROOT, scratchData)
     const synced: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []

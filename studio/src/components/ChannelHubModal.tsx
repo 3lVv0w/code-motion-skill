@@ -12,6 +12,7 @@ interface Props {
   initialPlatform: SocialChannelPlatform
   projects: ProjectRecord[]
   syncing: boolean
+  embedded?: boolean
   onClose: () => void
   onSyncChannel: (platform: SocialChannelPlatform, handleOrUrl?: string) => Promise<void>
   onSyncAll: () => Promise<void>
@@ -53,6 +54,7 @@ export function ChannelHubModal({
   initialPlatform,
   projects,
   syncing,
+  embedded = false,
   onClose,
   onSyncChannel,
   onSyncAll,
@@ -64,6 +66,9 @@ export function ChannelHubModal({
   onRefreshState,
 }: Props) {
   const [platform, setPlatform] = useState<SocialChannelPlatform>(initialPlatform)
+  useEffect(() => {
+    setPlatform(initialPlatform)
+  }, [initialPlatform])
   const current = channels[platform]
   const meta = PLATFORM_META[platform]
 
@@ -235,13 +240,41 @@ export function ChannelHubModal({
     0
   )
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card"
-        style={{ width: "min(960px, 100%)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
+  const hubInner = (
+    <>
+      {embedded ? (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            padding: "8px 12px",
+            background: "var(--bg-inset)",
+            border: "1px solid var(--border-hairline)",
+            borderRadius: 4,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 10, color: "var(--accent-signal)", letterSpacing: "0.14em", fontWeight: 600 }}>
+              MULTI-CHANNEL HUB
+            </span>
+            <span style={{ fontFamily: "var(--font-display)", fontSize: 15, letterSpacing: "0.04em" }}>
+              YOUTUBE · TIKTOK · INSTAGRAM · FACEBOOK
+            </span>
+            <span className="pill lime">{formatNumber(totalAudience)} TOTAL AUDIENCE</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-lime btn-sm"
+            disabled={syncing}
+            onClick={() => void onSyncAll()}
+          >
+            {syncing ? "Syncing..." : "Sync All Ready"}
+          </button>
+        </div>
+      ) : (
         <div className="modal-header">
           <div>
             <div style={{ fontSize: 10, color: "var(--accent-signal)", letterSpacing: "0.14em" }}>
@@ -268,16 +301,20 @@ export function ChannelHubModal({
             </button>
           </div>
         </div>
+      )}
 
-        {/* 4 Platform Selector Strip */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-            borderBottom: "1px solid var(--border-hairline)",
-            background: "var(--bg-inset)",
-          }}
-        >
+      {/* 4 Platform Selector Strip */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+          border: embedded ? "1px solid var(--border-hairline)" : undefined,
+          borderRadius: embedded ? 4 : undefined,
+          borderBottom: "1px solid var(--border-hairline)",
+          background: "var(--bg-inset)",
+          overflow: "hidden",
+        }}
+      >
           {SOCIAL_CHANNEL_PLATFORMS.map((code) => {
             const ch = channels[code]
             const pm = PLATFORM_META[code]
@@ -814,6 +851,21 @@ export function ChannelHubModal({
             )}
           </div>
         </div>
+      </>
+    )
+
+  if (embedded) {
+    return <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>{hubInner}</div>
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ width: "min(960px, 100%)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {hubInner}
       </div>
     </div>
   )

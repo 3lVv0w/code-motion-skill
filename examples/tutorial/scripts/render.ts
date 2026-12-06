@@ -41,15 +41,52 @@ if (projectDir) {
 const name = suffix ? `${id}-${suffix}` : id
 const scoreAudio = `${name}.wav`
 
+const emitProgress = (
+  stage: "bundle" | "audio" | "render" | "encoding" | "polish" | "done",
+  pct: number,
+  extra?: {
+    stagePct?: number
+    renderedFrames?: number
+    encodedFrames?: number
+    totalFrames?: number
+    label?: string
+  }
+) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)))
+  console.log(
+    `[PROGRESS] ${JSON.stringify({
+      stage,
+      pct: clamped,
+      ...(extra ?? {}),
+    })}`
+  )
+}
+
 await ensureBrowser()
 const puppeteerInstance = await openBrowser("chrome")
 
 try {
   // symlinkPublicDir keeps public/ live inside the throwaway bundle so a newly written WAV
   // is served immediately without bundling Webpack a second time.
-  const serveUrl = await bundle({ entryPoint, symlinkPublicDir: true })
+  let lastBundlePct = -10
+  emitProgress("bundle", 1, { stagePct: 0, label: "Bundling Remotion project" })
+  const serveUrl = await bundle({
+    entryPoint,
+    symlinkPublicDir: true,
+    onProgress: (progress) => {
+      const stagePct = Math.round(progress)
+      if (stagePct - lastBundlePct >= 15 || stagePct >= 100) {
+        lastBundlePct = stagePct
+        emitProgress("bundle", Math.round(1 + (stagePct / 100) * 11), {
+          stagePct,
+          label: `Bundling (${stagePct}%)`,
+        })
+      }
+    },
+  })
   let hasSynthesizedAudio = false
 
+  emitProgress("audio", 14, { stagePct: 0, label: "Synthesizing procedural score audio" })
   try {
     const audio = await selectComposition({
       serveUrl,
@@ -94,10 +131,12 @@ try {
   }
 
   if (audioOnly) {
+    emitProgress("done", 100, { stagePct: 100, label: `Audio ready (${scoreAudio})` })
     console.log(hasSynthesizedAudio ? `Synthesized audio ready for ${name}` : `No synthesized audio score for ${name}`)
     process.exit(0)
   }
 
+  emitProgress("audio", 18, { stagePct: 100, label: "Selecting composition" })
   const base = await selectComposition({
     serveUrl,
     id,
@@ -125,6 +164,16 @@ try {
       : join(root, flags.out)
     : join(outDir, `${name}.mp4`)
   mkdirSync(dirname(outputLocation), { recursive: true })
+  const totalFrames = composition.durationInFrames
+  let lastEmitAt = 0
+  let lastRenderPct = -1
+  emitProgress("render", 20, {
+    stagePct: 0,
+    renderedFrames: 0,
+    encodedFrames: 0,
+    totalFrames,
+    label: `Rendering 0/${totalFrames} frames`,
+  })
   await renderMedia({
     serveUrl,
     composition,
@@ -133,8 +182,40 @@ try {
     inputProps,
     puppeteerInstance,
     timeoutInMilliseconds,
+    onProgress: ({ renderedFrames, encodedFrames, progress, stitchStage, renderedDoneIn }) => {
+      const stagePct = Math.round(progress * 100)
+      const now = Date.now()
+      if (stagePct === lastRenderPct && now - lastEmitAt < 450 && stagePct < 100) {
+        return
+      }
+      if (stagePct - lastRenderPct < 2 && now - lastEmitAt < 350 && stagePct < 100) {
+        return
+      }
+      lastRenderPct = stagePct
+      lastEmitAt = now
+      const overallPct = Math.round(20 + progress * 75)
+      const stage = renderedDoneIn !== null || stitchStage === "muxing" ? "encoding" : "render"
+      const label =
+        stage === "encoding"
+          ? `Encoding & muxing (${encodedFrames}/${totalFrames} frames)`
+          : `Rendering ${renderedFrames}/${totalFrames} frames`
+      emitProgress(stage, overallPct, {
+        stagePct,
+        renderedFrames,
+        encodedFrames,
+        totalFrames,
+        label,
+      })
+    },
   })
   if (flags["no-normalize"] !== "true") {
+    emitProgress("polish", 96, {
+      stagePct: 50,
+      renderedFrames: totalFrames,
+      encodedFrames: totalFrames,
+      totalFrames,
+      label: "Normalizing audio (-14 LUFS) + faststart",
+    })
     const targetLufs = flags.lufs !== undefined ? Number(flags.lufs) : -14
     const isLoop = flags.loop === "true"
     const polished = polishRenderedMp4(outputLocation, {
@@ -148,6 +229,13 @@ try {
       )
     }
   }
+  emitProgress("done", 100, {
+    stagePct: 100,
+    renderedFrames: totalFrames,
+    encodedFrames: totalFrames,
+    totalFrames,
+    label: "Render complete",
+  })
   console.log(`Rendered: ${outputLocation}`)
 } finally {
   await puppeteerInstance.close({ silent: false })

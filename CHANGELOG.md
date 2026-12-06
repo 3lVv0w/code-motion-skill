@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-06
+
+### Added
+
+- **Embedded `@remotion/player` Live Preview in Studio (`studio/src/components/RemotionPreview.tsx`, `studio/lib/bundler.ts`, `studio/server.ts`)**:
+  - Pinned `remotion@4.0.548` and `@remotion/player@4.0.548` in `studio/package.json` (aligned with `examples/tutorial/package.json`).
+  - Added `studio/lib/bundler.ts` (`buildStudioClientBundle`) with Bun plugins to bridge local `projects/index.ts` via `virtual:local-projects`, deduplicate `react`/`react-dom`/`remotion` contexts across `studio/` and `examples/tutorial/src/`, and parse `projects/**/*.js` with the `ts` loader.
+  - Added Range-aware `examples/tutorial/public/` static asset serving (`isAllowedPublicAssetPath`) and `GET /api/projects/:id/preview-assets` (auto-syncing local `projects/<id>/` media to `public/`), plus `<RemotionPreview />` with `9:16` / `16:9` / `1:1` switching, `0s` / `3s Hook` / `Mid` seek controls, live timecode/frame display, loop toggle, error boundary, and 1-click **Bake Score WAV** (`render-audio`).
+- **Managed Remotion Studio Launcher & Embed (`studio/lib/remotion-studio.ts`, `studio/server.ts`, `studio/src/components/ProjectDrawer.tsx`, `studio/src/App.tsx`)**:
+  - Added `GET /api/remotion-studio`, `POST /api/remotion-studio/start`, and `POST /api/remotion-studio/stop` to manage `bunx remotion studio src/index.ts --port <port> --no-open` (detecting externally running instances and cleaning up child processes on `SIGINT`/`SIGTERM`).
+  - Added top-rail Remotion Studio controls and a 3-mode Broadcast Video Monitor switcher (**Live Player** / **Rendered MP4** / **Remotion Studio** iframe embed + new-tab deep link).
+- **Real-Time Render Progress Streaming (`examples/tutorial/scripts/render.ts`, `studio/lib/jobs.ts`, `studio/src/components/ProjectDrawer.tsx`, `studio/src/App.tsx`)**:
+  - Emitted structured `[PROGRESS] {...}` events across `bundle`, `audio`, `render`, `encoding`, `polish`, and `done` stages from `render.ts`, parsed via `parseJobProgressLine` in `studio/lib/jobs.ts`.
+  - Added live progress bars and frame counters inside `ProjectDrawer.tsx` and live percentage badges in the Studio top rail.
+- **Unified Studio Settings Modal & Cloud Storage Sync (`studio/src/components/SettingsModal.tsx`, `studio/lib/cloud-sync.ts`, `studio/lib/store.ts`, `studio/server.ts`)**:
+  - Added a 5-panel Settings modal (**General & Goals**, **Channels YT·TT·IG·FB**, **Remotion & Render**, **Cloud Storage Sync**, and **Integrations**) persisted in `.studio-data.json` via `GET`/`PATCH /api/settings`.
+  - Added incremental SHA-256 Cloud Storage Sync (`POST /api/cloud-sync/test`, `/push`, `/pull`, `GET /api/cloud-sync/status`) powered by native `Bun.S3Client` (Cloudflare R2, AWS S3, Google Cloud Storage S3 Interop, S3-compatible B2/MinIO/Spaces) and **Local Folder / Drive Mirror**, with `0600` local credential storage (`projects/.studio-secrets.json`, never synced to cloud), secret/path-traversal guards, optional post-render auto-push, and per-project **Cloud Push ↑** controls in `ProjectDrawer.tsx`.
+
+### Changed
+
+- **Decluttered Studio Top Rail (`studio/src/App.tsx`, `studio/src/components/ChannelHubModal.tsx`, `studio/src/components/SettingsModal.tsx`)**: Moved the `YT / TT / IG / FB` Channel Hub into **Settings → 02 Channels (YT·TT·IG·FB)** using an embedded mode on `ChannelHubModal`, keeping the Total Audience telemetry card wired directly to the Channels tab.
+- **Upgraded Remotion packages**: Bumped `remotion`, `@remotion/bundler`, `@remotion/cli`, `@remotion/renderer`, and `@remotion/player` to `4.0.548` across `examples/tutorial/` and `studio/`.
+
 ## [0.7.2] - 2026-12-06
 
 ### Security

@@ -7,6 +7,9 @@ import {
   sanitizeProjectCostOverride,
 } from "./cost"
 import type {
+  CloudStorageProvider,
+  CloudSyncConfig,
+  CloudSyncHistoryEntry,
   CostRates,
   IdeaSuggestion,
   MetricSnapshot,
@@ -15,7 +18,163 @@ import type {
   ProjectCostOverride,
   ProjectOverride,
   StudioDataFile,
+  StudioSettings,
 } from "./types"
+
+const VALID_CLOUD_PROVIDERS = new Set<CloudStorageProvider>([
+  "r2",
+  "s3",
+  "gcs",
+  "s3-custom",
+  "local-mirror",
+])
+const VALID_LANGS = new Set(["en", "th", "bilingual"])
+const VALID_ASPECTS = new Set(["9:16", "16:9", "1:1"])
+const VALID_MONITOR_MODES = new Set(["live", "mp4", "studio"])
+
+export const DEFAULT_CLOUD_SYNC_CONFIG: CloudSyncConfig = {
+  enabled: false,
+  provider: "r2",
+  bucket: "",
+  region: "auto",
+  endpoint: "",
+  prefix: "code-motion-studio",
+  publicBaseUrl: "",
+  localMirrorDir: "",
+  syncStudioState: true,
+  syncSourceCode: true,
+  syncRenderedMedia: true,
+  autoSyncAfterRender: false,
+  maxFileSizeMB: 250,
+}
+
+export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
+  general: {
+    defaultStyle: "tech-glow",
+    defaultLang: "en",
+    defaultAspect: "9:16",
+    autoSyncSocialOnStartup: true,
+  },
+  remotion: {
+    studioPort: Number(process.env.REMOTION_STUDIO_PORT || 3003),
+    defaultMonitorMode: "live",
+    loopLivePreview: true,
+    normalizeAudio: true,
+    targetLufs: -14,
+  },
+  cloudSync: { ...DEFAULT_CLOUD_SYNC_CONFIG },
+}
+
+export function sanitizeCloudSyncConfig(raw?: Partial<CloudSyncConfig> | null): CloudSyncConfig {
+  const src = raw && typeof raw === "object" ? raw : {}
+  const provider =
+    typeof src.provider === "string" && VALID_CLOUD_PROVIDERS.has(src.provider as CloudStorageProvider)
+      ? (src.provider as CloudStorageProvider)
+      : DEFAULT_CLOUD_SYNC_CONFIG.provider
+  const cleanPrefix =
+    typeof src.prefix === "string"
+      ? src.prefix.trim().replace(/^\/+|\/+$/g, "").replace(/\.\./g, "")
+      : DEFAULT_CLOUD_SYNC_CONFIG.prefix
+  const maxMb = Number(src.maxFileSizeMB)
+  return {
+    enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_CLOUD_SYNC_CONFIG.enabled,
+    provider,
+    bucket: typeof src.bucket === "string" ? src.bucket.trim().slice(0, 128) : "",
+    region:
+      typeof src.region === "string" && src.region.trim()
+        ? src.region.trim().slice(0, 64)
+        : provider === "r2"
+          ? "auto"
+          : "us-east-1",
+    endpoint: typeof src.endpoint === "string" ? src.endpoint.trim().slice(0, 500) : "",
+    prefix: cleanPrefix || DEFAULT_CLOUD_SYNC_CONFIG.prefix,
+    publicBaseUrl:
+      typeof src.publicBaseUrl === "string"
+        ? src.publicBaseUrl.trim().replace(/\/+$/, "").slice(0, 500)
+        : "",
+    localMirrorDir:
+      typeof src.localMirrorDir === "string" ? src.localMirrorDir.trim().slice(0, 500) : "",
+    syncStudioState:
+      typeof src.syncStudioState === "boolean"
+        ? src.syncStudioState
+        : DEFAULT_CLOUD_SYNC_CONFIG.syncStudioState,
+    syncSourceCode:
+      typeof src.syncSourceCode === "boolean"
+        ? src.syncSourceCode
+        : DEFAULT_CLOUD_SYNC_CONFIG.syncSourceCode,
+    syncRenderedMedia:
+      typeof src.syncRenderedMedia === "boolean"
+        ? src.syncRenderedMedia
+        : DEFAULT_CLOUD_SYNC_CONFIG.syncRenderedMedia,
+    autoSyncAfterRender:
+      typeof src.autoSyncAfterRender === "boolean"
+        ? src.autoSyncAfterRender
+        : DEFAULT_CLOUD_SYNC_CONFIG.autoSyncAfterRender,
+    maxFileSizeMB:
+      Number.isFinite(maxMb) && maxMb >= 1 && maxMb <= 4096
+        ? Math.round(maxMb)
+        : DEFAULT_CLOUD_SYNC_CONFIG.maxFileSizeMB,
+  }
+}
+
+export function sanitizeStudioSettings(
+  raw?: Partial<{
+    general?: Partial<StudioSettings["general"]>
+    remotion?: Partial<StudioSettings["remotion"]>
+    cloudSync?: Partial<CloudSyncConfig>
+  }> | null
+): StudioSettings {
+  const src = raw && typeof raw === "object" ? raw : {}
+  const gen = src.general && typeof src.general === "object" ? src.general : {}
+  const rem = src.remotion && typeof src.remotion === "object" ? src.remotion : {}
+
+  const port = Number(rem.studioPort)
+  const lufs = Number(rem.targetLufs)
+
+  return {
+    general: {
+      defaultStyle:
+        typeof gen.defaultStyle === "string" && gen.defaultStyle.trim()
+          ? gen.defaultStyle.trim().slice(0, 64)
+          : DEFAULT_STUDIO_SETTINGS.general.defaultStyle,
+      defaultLang:
+        typeof gen.defaultLang === "string" && VALID_LANGS.has(gen.defaultLang)
+          ? (gen.defaultLang as "en" | "th" | "bilingual")
+          : DEFAULT_STUDIO_SETTINGS.general.defaultLang,
+      defaultAspect:
+        typeof gen.defaultAspect === "string" && VALID_ASPECTS.has(gen.defaultAspect)
+          ? (gen.defaultAspect as "9:16" | "16:9" | "1:1")
+          : DEFAULT_STUDIO_SETTINGS.general.defaultAspect,
+      autoSyncSocialOnStartup:
+        typeof gen.autoSyncSocialOnStartup === "boolean"
+          ? gen.autoSyncSocialOnStartup
+          : DEFAULT_STUDIO_SETTINGS.general.autoSyncSocialOnStartup,
+    },
+    remotion: {
+      studioPort:
+        Number.isFinite(port) && port >= 1024 && port <= 65535
+          ? Math.round(port)
+          : DEFAULT_STUDIO_SETTINGS.remotion.studioPort,
+      defaultMonitorMode:
+        typeof rem.defaultMonitorMode === "string" && VALID_MONITOR_MODES.has(rem.defaultMonitorMode)
+          ? (rem.defaultMonitorMode as "live" | "mp4" | "studio")
+          : DEFAULT_STUDIO_SETTINGS.remotion.defaultMonitorMode,
+      loopLivePreview:
+        typeof rem.loopLivePreview === "boolean"
+          ? rem.loopLivePreview
+          : DEFAULT_STUDIO_SETTINGS.remotion.loopLivePreview,
+      normalizeAudio:
+        typeof rem.normalizeAudio === "boolean"
+          ? rem.normalizeAudio
+          : DEFAULT_STUDIO_SETTINGS.remotion.normalizeAudio,
+      targetLufs:
+        Number.isFinite(lufs) && lufs >= -30 && lufs <= -5
+          ? Math.round(lufs * 10) / 10
+          : DEFAULT_STUDIO_SETTINGS.remotion.targetLufs,
+    },
+    cloudSync: sanitizeCloudSyncConfig(src.cloudSync),
+  }
+}
 
 export const DEFAULT_STUDIO_DATA: StudioDataFile = {
   version: 1,
@@ -26,6 +185,9 @@ export const DEFAULT_STUDIO_DATA: StudioDataFile = {
     primaryNiche: "Code-Motion Explainers, Tech Disasters, Hidden History & Thai Folklore",
     targetAudience: "both",
   },
+  settings: structuredClone(DEFAULT_STUDIO_SETTINGS),
+  cloudSyncHistory: [],
+  cloudSyncedProjects: {},
   costRates: { ...DEFAULT_COST_RATES },
   overrides: {},
   savedIdeas: [],
@@ -49,6 +211,12 @@ export function loadStudioData(dataPath: string): StudioDataFile {
         ...DEFAULT_STUDIO_DATA.channelGoals,
         ...(raw.channelGoals ?? {}),
       },
+      settings: sanitizeStudioSettings(raw.settings),
+      cloudSyncHistory: Array.isArray(raw.cloudSyncHistory) ? raw.cloudSyncHistory.slice(0, 30) : [],
+      cloudSyncedProjects:
+        raw.cloudSyncedProjects && typeof raw.cloudSyncedProjects === "object"
+          ? raw.cloudSyncedProjects
+          : {},
       costRates: sanitizeCostRates(raw.costRates),
       overrides: raw.overrides && typeof raw.overrides === "object" ? raw.overrides : {},
       savedIdeas: Array.isArray(raw.savedIdeas) ? raw.savedIdeas : [],
@@ -139,6 +307,42 @@ export function updateCostRates(
   const next = sanitizeCostRates({ ...base, ...patch })
   data.costRates = next
   return next
+}
+
+export function updateStudioSettings(
+  data: StudioDataFile,
+  patch: Partial<{
+    general?: Partial<StudioSettings["general"]>
+    remotion?: Partial<StudioSettings["remotion"]>
+    cloudSync?: Partial<CloudSyncConfig>
+  }>,
+  reset = false
+): StudioSettings {
+  const base = reset ? structuredClone(DEFAULT_STUDIO_SETTINGS) : sanitizeStudioSettings(data.settings)
+  const next = sanitizeStudioSettings({
+    general: { ...base.general, ...(patch.general ?? {}) },
+    remotion: { ...base.remotion, ...(patch.remotion ?? {}) },
+    cloudSync: { ...base.cloudSync, ...(patch.cloudSync ?? {}) },
+  })
+  data.settings = next
+  return next
+}
+
+export function recordCloudSyncRun(
+  data: StudioDataFile,
+  entry: CloudSyncHistoryEntry,
+  projectUpdates?: Record<
+    string,
+    { lastSyncedAt: string; fileCount: number; bytes: number; publicUrls: string[] }
+  >
+): void {
+  data.cloudSyncHistory = [entry, ...(data.cloudSyncHistory ?? [])].slice(0, 30)
+  if (projectUpdates) {
+    data.cloudSyncedProjects = {
+      ...(data.cloudSyncedProjects ?? {}),
+      ...projectUpdates,
+    }
+  }
 }
 
 export function upsertProjectCost(

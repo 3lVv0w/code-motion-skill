@@ -596,6 +596,90 @@ export interface ProjectRecord {
   updatedAt: string
 }
 
+export type CloudStorageProvider = "r2" | "s3" | "gcs" | "s3-custom" | "local-mirror"
+
+export interface CloudSyncConfig {
+  enabled: boolean
+  provider: CloudStorageProvider
+  bucket: string
+  region: string
+  endpoint: string
+  prefix: string
+  publicBaseUrl: string
+  localMirrorDir: string
+  syncStudioState: boolean
+  syncSourceCode: boolean
+  syncRenderedMedia: boolean
+  autoSyncAfterRender: boolean
+  maxFileSizeMB: number
+}
+
+export interface CloudSyncHistoryEntry {
+  id: string
+  at: string
+  direction: "push" | "pull"
+  provider: CloudStorageProvider
+  scope: string
+  uploaded: number
+  downloaded: number
+  skipped: number
+  failed: number
+  bytesTransferred: number
+  durationMs: number
+  ok: boolean
+  error?: string
+}
+
+export interface StudioSettings {
+  general: {
+    defaultStyle: string
+    defaultLang: "en" | "th" | "bilingual"
+    defaultAspect: "9:16" | "16:9" | "1:1"
+    autoSyncSocialOnStartup: boolean
+  }
+  remotion: {
+    studioPort: number
+    defaultMonitorMode: "live" | "mp4" | "studio"
+    loopLivePreview: boolean
+    normalizeAudio: boolean
+    targetLufs: number
+  }
+  cloudSync: CloudSyncConfig
+}
+
+export interface CloudSyncCredentialsStatus {
+  hasAccessKey: boolean
+  hasSecretKey: boolean
+  accessKeyPreview?: string
+  source: "secrets-file" | "env" | "none"
+}
+
+export interface CloudSyncStatusPayload {
+  configured: boolean
+  provider: CloudStorageProvider
+  credentials: CloudSyncCredentialsStatus
+  lastSync?: CloudSyncHistoryEntry
+  history: CloudSyncHistoryEntry[]
+  syncedProjects: Record<
+    string,
+    {
+      lastSyncedAt: string
+      fileCount: number
+      bytes: number
+      publicUrls: string[]
+    }
+  >
+}
+
+export interface IntegrationCheckItem {
+  id: string
+  group: "ai" | "audio" | "social" | "cloud" | "brand"
+  label: string
+  configured: boolean
+  source: string
+  detail: string
+}
+
 export interface StudioDataFile {
   version: 1
   updatedAt: string
@@ -605,6 +689,17 @@ export interface StudioDataFile {
     primaryNiche: string
     targetAudience: "global" | "th" | "both"
   }
+  settings: StudioSettings
+  cloudSyncHistory: CloudSyncHistoryEntry[]
+  cloudSyncedProjects: Record<
+    string,
+    {
+      lastSyncedAt: string
+      fileCount: number
+      bytes: number
+      publicUrls: string[]
+    }
+  >
   costRates: CostRates
   overrides: Record<string, ProjectOverride>
   savedIdeas: IdeaSuggestion[]
@@ -623,6 +718,7 @@ export interface StudioDataFile {
 export type EngineActionId =
   | "render-vertical"
   | "render-landscape"
+  | "render-audio"
   | "stills"
   | "lint-stills"
   | "thumbnail"
@@ -633,6 +729,25 @@ export type EngineActionId =
   | "schedule-dry-run"
   | "generate"
 
+export type EngineJobProgressStage =
+  | "bundle"
+  | "audio"
+  | "render"
+  | "encoding"
+  | "polish"
+  | "done"
+
+export interface EngineJobProgress {
+  stage: EngineJobProgressStage
+  pct: number
+  stagePct?: number
+  renderedFrames?: number
+  encodedFrames?: number
+  totalFrames?: number
+  label?: string
+  updatedAt: string
+}
+
 export interface EngineJob {
   id: string
   projectId: string
@@ -642,5 +757,23 @@ export interface EngineJob {
   startedAt: string
   finishedAt?: string
   exitCode?: number
+  progress?: EngineJobProgress
   logs: string[]
+}
+
+export interface RemotionStudioStatus {
+  status: "stopped" | "starting" | "running" | "error"
+  port: number
+  url: string
+  pid?: number
+  external?: boolean
+  startedAt?: string
+  error?: string
+  logs: string[]
+}
+
+export interface PreviewAssetsInfo {
+  projectId: string
+  synced: boolean
+  publicFiles: Record<string, boolean>
 }

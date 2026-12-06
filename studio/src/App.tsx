@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
 import type {
+  CloudSyncConfig,
   CostRates,
   EngineActionId,
   IdeaSuggestion,
@@ -7,12 +8,13 @@ import type {
   ProjectCostOverride,
   ProjectRecord,
   SocialChannelPlatform,
+  StudioDataFile,
+  StudioSettings,
   TokenUsageEvent,
   WorkflowStatus,
 } from "../lib/types"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../lib/types"
 import { api, formatCost, formatNumber, type StudioStateResponse } from "./api"
-import { ChannelHubModal } from "./components/ChannelHubModal"
 import { CostRatesModal } from "./components/CostRatesModal"
 import { GrowthLabView } from "./components/GrowthLabView"
 import { MetricModal } from "./components/MetricModal"
@@ -20,6 +22,7 @@ import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
 import { ProjectDrawer } from "./components/ProjectDrawer"
+import { SettingsModal, type SettingsTabId } from "./components/SettingsModal"
 
 type ActiveView = "pipeline" | "performance" | "growth"
 
@@ -31,8 +34,12 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const [showNewModal, setShowNewModal] = useState(false)
   const [showCostRatesModal, setShowCostRatesModal] = useState(false)
-  const [channelHubPlatform, setChannelHubPlatform] = useState<SocialChannelPlatform | null>(null)
+  const [settingsModal, setSettingsModal] = useState<{
+    tab: SettingsTabId
+    channelPlatform?: SocialChannelPlatform
+  } | null>(null)
   const [syncingChannels, setSyncingChannels] = useState(false)
+  const [remotionStudioBusy, setRemotionStudioBusy] = useState(false)
   const [metricTarget, setMetricTarget] = useState<{
     project: ProjectRecord
     platform?: PlatformCode
@@ -83,9 +90,57 @@ export function App() {
       } catch {
         // Ignore transient poll error
       }
-    }, 1500)
+    }, 900)
     return () => window.clearInterval(timer)
   }, [hasRunningJobs, refresh, notify])
+
+  // Poll Remotion Studio status while starting so the UI flips to ready automatically
+  const remotionStudioStatus = state?.remotionStudio?.status
+  useEffect(() => {
+    if (remotionStudioStatus !== "starting") return
+    const timer = window.setInterval(async () => {
+      try {
+        const { remotionStudio } = await api.getRemotionStudio()
+        setState((prev) => (prev ? { ...prev, remotionStudio } : prev))
+        if (remotionStudio.status === "running") {
+          notify(`Remotion Studio ready at ${remotionStudio.url}`)
+        }
+      } catch {
+        // Ignore transient poll error
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [remotionStudioStatus, notify])
+
+  const handleStartRemotionStudio = useCallback(async () => {
+    setRemotionStudioBusy(true)
+    try {
+      const { remotionStudio } = await api.startRemotionStudio()
+      setState((prev) => (prev ? { ...prev, remotionStudio } : prev))
+      notify(
+        remotionStudio.status === "running"
+          ? `Remotion Studio ready at ${remotionStudio.url}`
+          : `Starting Remotion Studio on port ${remotionStudio.port}...`
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setRemotionStudioBusy(false)
+    }
+  }, [notify])
+
+  const handleStopRemotionStudio = useCallback(async () => {
+    setRemotionStudioBusy(true)
+    try {
+      const { remotionStudio } = await api.stopRemotionStudio()
+      setState((prev) => (prev ? { ...prev, remotionStudio } : prev))
+      notify("Stopped Remotion Studio server")
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setRemotionStudioBusy(false)
+    }
+  }, [notify])
 
   const selectedProject = useMemo(
     () => state?.projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -289,6 +344,55 @@ export function App() {
     notify(patch.reset ? "Reset cost rates to defaults" : "Updated video cost rate card")
   }
 
+  const handleSaveSettings = async (payload: {
+    general?: Partial<StudioSettings["general"]>
+    remotion?: Partial<StudioSettings["remotion"]>
+    cloudSync?: Partial<CloudSyncConfig>
+    goals?: Partial<StudioDataFile["channelGoals"]>
+    cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
+    reset?: boolean
+  }) => {
+    const { state: next } = await api.updateSettings(payload)
+    setState(next)
+    notify(payload.reset ? "Reset Studio settings to defaults" : "Saved Studio settings")
+  }
+
+  const handlePushCloudSync = async (opts?: { projectId?: string; dryRun?: boolean }) => {
+    const { result, state: next } = await api.pushCloudSync(opts)
+    setState(next)
+    const label = opts?.projectId ? `"${opts.projectId}"` : "workspace"
+    notify(
+      result.dryRun
+        ? `Cloud dry-run (${label}): ${result.entry.uploaded} to upload, ${result.entry.skipped} unchanged`
+        : `Cloud push (${label}): ${result.entry.uploaded} uploaded, ${result.entry.skipped} skipped`,
+      !result.entry.ok
+    )
+    return {
+      uploaded: result.entry.uploaded,
+      skipped: result.entry.skipped,
+      failed: result.entry.failed,
+      bytesTransferred: result.entry.bytesTransferred,
+      dryRun: result.dryRun,
+    }
+  }
+
+  const handlePullCloudSync = async (opts?: { projectId?: string; dryRun?: boolean }) => {
+    const { result, state: next } = await api.pullCloudSync(opts)
+    setState(next)
+    const label = opts?.projectId ? `"${opts.projectId}"` : "workspace"
+    notify(
+      `Cloud pull (${label}): ${result.entry.downloaded} downloaded, ${result.entry.skipped} skipped`,
+      !result.entry.ok
+    )
+    return {
+      downloaded: result.entry.downloaded,
+      skipped: result.entry.skipped,
+      failed: result.entry.failed,
+      bytesTransferred: result.entry.bytesTransferred,
+      dryRun: result.dryRun,
+    }
+  }
+
   const handleBackfillCosts = async () => {
     const { written, state: next } = await api.backfillCosts()
     setState(next)
@@ -360,7 +464,10 @@ export function App() {
 
   if (!state) return null
   const s = state.growth.summary
-  const runningCount = state.jobs.filter((j) => j.status === "running").length
+  const runningJobs = state.jobs.filter((j) => j.status === "running")
+  const runningCount = runningJobs.length
+  const primaryRunningJob = runningJobs.find((j) => j.progress) ?? runningJobs[0]
+  const remotionStudio = state.remotionStudio
   const totalCrossPlatformAudience = SOCIAL_CHANNEL_PLATFORMS.reduce(
     (sum, p) => sum + (state.channels[p]?.followerCount ?? 0),
     0
@@ -416,43 +523,61 @@ export function App() {
 
         <div className="rail-actions">
           {runningCount > 0 && (
-            <span className="tab-badge live">
-              ● {runningCount} ENGINE JOB{runningCount > 1 ? "S" : ""} RUNNING
+            <span
+              className="tab-badge live"
+              title={primaryRunningJob?.progress?.label ?? primaryRunningJob?.command}
+            >
+              ●{" "}
+              {primaryRunningJob?.progress
+                ? `${primaryRunningJob.progress.stage.toUpperCase()} ${primaryRunningJob.progress.pct}%`
+                : `${runningCount} ENGINE JOB${runningCount > 1 ? "S" : ""} RUNNING`}
             </span>
           )}
-          <div style={{ display: "inline-flex", gap: 4 }}>
-            {SOCIAL_CHANNEL_PLATFORMS.map((code) => {
-              const ch = state.channels[code]
-              const pm = PLATFORM_META[code]
-              return (
+          {remotionStudio.status === "running" ? (
+            <div style={{ display: "inline-flex", gap: 4 }}>
+              <a
+                className="btn btn-ghost btn-sm"
+                href={remotionStudio.url}
+                target="_blank"
+                rel="noreferrer"
+                title={`Open Remotion Studio (${remotionStudio.url})`}
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    background: "var(--accent-lime)",
+                    display: "inline-block",
+                  }}
+                />
+                <span>Remotion :{remotionStudio.port} ↗</span>
+              </a>
+              {!remotionStudio.external && (
                 <button
-                  key={code}
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => setChannelHubPlatform(code)}
-                  title={`${pm.name} (${ch.handle}) · ${ch.apiConfigured ? "API Connected" : "Manual / oEmbed"}`}
+                  disabled={remotionStudioBusy}
+                  onClick={() => void handleStopRemotionStudio()}
+                  title="Stop managed Remotion Studio server"
                 >
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      background: ch.apiConfigured
-                        ? "var(--accent-lime)"
-                        : ch.followerCount !== undefined || ch.posts.length > 0
-                          ? pm.color
-                          : "var(--ink-muted)",
-                      display: "inline-block",
-                    }}
-                  />
-                  <span>
-                    {pm.short}
-                    {ch.followerCount !== undefined ? ` ${formatNumber(ch.followerCount)}` : ""}
-                  </span>
+                  ■
                 </button>
-              )
-            })}
-          </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={remotionStudioBusy || remotionStudio.status === "starting"}
+              onClick={() => void handleStartRemotionStudio()}
+              title={`Launch Remotion Studio on port ${remotionStudio.port}`}
+            >
+              {remotionStudio.status === "starting" || remotionStudioBusy
+                ? "Remotion..."
+                : "Remotion Studio"}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -471,6 +596,27 @@ export function App() {
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void refresh()}>
             Rescan
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setSettingsModal({ tab: "general" })}
+            title={
+              state.cloudSync.configured
+                ? `Studio Settings · Channels (YT·TT·IG·FB) & Cloud Sync (${state.cloudSync.provider.toUpperCase()})`
+                : "Studio Settings · Channels (YT·TT·IG·FB), Remotion & Cloud Sync"
+            }
+          >
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                background: state.cloudSync.configured ? "var(--accent-lime)" : "var(--ink-muted)",
+                display: "inline-block",
+              }}
+            />
+            <span>Settings</span>
           </button>
           <button
             type="button"
@@ -515,8 +661,8 @@ export function App() {
         <div
           className="telemetry-cell"
           style={{ cursor: "pointer" }}
-          onClick={() => setChannelHubPlatform("yt")}
-          title="Click to open YT · TT · IG · FB Channel Hub"
+          onClick={() => setSettingsModal({ tab: "channels", channelPlatform: "yt" })}
+          title="Click to open Settings → Channels (YT · TT · IG · FB)"
         >
           <span className="telemetry-label">Total Audience (YT·TT·IG·FB)</span>
           <span className="telemetry-value lime">
@@ -598,6 +744,14 @@ export function App() {
           project={selectedProject}
           jobs={state.jobs}
           costRates={state.costRates}
+          settings={state.settings}
+          cloudSync={state.cloudSync}
+          remotionStudio={state.remotionStudio}
+          remotionStudioBusy={remotionStudioBusy}
+          onStartRemotionStudio={handleStartRemotionStudio}
+          onStopRemotionStudio={handleStopRemotionStudio}
+          onOpenSettings={(tabId) => setSettingsModal({ tab: tabId ?? "cloud" })}
+          onPushCloudSync={(projectId) => handlePushCloudSync({ projectId })}
           onClose={() => setSelectedProjectId(null)}
           onUpdate={handleUpdateProject}
           onUpdateCost={handleUpdateProjectCost}
@@ -640,25 +794,6 @@ export function App() {
         />
       )}
 
-      {/* Multi-Channel Social Hub Modal (YT, TT, IG, FB) */}
-      {channelHubPlatform && (
-        <ChannelHubModal
-          channels={state.channels}
-          initialPlatform={channelHubPlatform}
-          projects={state.projects}
-          syncing={syncingChannels}
-          onClose={() => setChannelHubPlatform(null)}
-          onSyncChannel={handleSyncChannel}
-          onSyncAll={handleSyncAllChannels}
-          onUpdateProfile={handleUpdateChannelProfile}
-          onAddPost={handleAddChannelPost}
-          onLinkPost={handleLinkChannelPost}
-          onImportPost={handleImportChannelPost}
-          onSelectProject={setSelectedProjectId}
-          onRefreshState={refresh}
-        />
-      )}
-
       {/* Cost Rate Card Modal */}
       {showCostRatesModal && (
         <CostRatesModal
@@ -667,6 +802,39 @@ export function App() {
           onClose={() => setShowCostRatesModal(false)}
           onSave={handleSaveCostRates}
           onBackfill={handleBackfillCosts}
+        />
+      )}
+
+      {/* Unified Studio Settings (General, Channels YT·TT·IG·FB, Remotion, Cloud Sync, Integrations) */}
+      {settingsModal && (
+        <SettingsModal
+          initialTab={settingsModal.tab}
+          initialChannelPlatform={settingsModal.channelPlatform}
+          settings={state.settings}
+          goals={state.goals}
+          styles={state.styles}
+          projects={state.projects}
+          channels={state.channels}
+          syncingChannels={syncingChannels}
+          cloudSync={state.cloudSync}
+          integrations={state.integrations}
+          remotionStudio={state.remotionStudio}
+          remotionStudioBusy={remotionStudioBusy}
+          onClose={() => setSettingsModal(null)}
+          onSaveSettings={handleSaveSettings}
+          onPushCloudSync={handlePushCloudSync}
+          onPullCloudSync={handlePullCloudSync}
+          onStartRemotionStudio={handleStartRemotionStudio}
+          onStopRemotionStudio={handleStopRemotionStudio}
+          onOpenCostRates={() => setShowCostRatesModal(true)}
+          onSyncChannel={handleSyncChannel}
+          onSyncAllChannels={handleSyncAllChannels}
+          onUpdateChannelProfile={handleUpdateChannelProfile}
+          onAddChannelPost={handleAddChannelPost}
+          onLinkChannelPost={handleLinkChannelPost}
+          onImportChannelPost={handleImportChannelPost}
+          onSelectProject={setSelectedProjectId}
+          onRefreshState={refresh}
         />
       )}
 
