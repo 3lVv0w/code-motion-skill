@@ -165,6 +165,17 @@ export function CostRatesModal({ rates, costSummary, onClose, onSave, onBackfill
                 />
               </div>
               <div className="field">
+                <label>Gemini TTS ($ / 1K chars)</label>
+                <input
+                  className="input"
+                  type="number"
+                  step="0.005"
+                  min="0"
+                  value={form.geminiPer1kChars}
+                  onChange={(e) => setNum("geminiPer1kChars", e.target.value)}
+                />
+              </div>
+              <div className="field">
                 <label>Edge TTS ($ / 1K chars)</label>
                 <input
                   className="input"

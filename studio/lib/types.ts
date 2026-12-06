@@ -247,7 +247,7 @@ export interface ProjectTotals {
 
 export type CostCurrency = "USD" | "THB"
 export type CostMode = "full" | "api-only"
-export type VoiceCostEngine = "auto" | "edge" | "elevenlabs" | "paxa" | "say"
+export type VoiceCostEngine = "auto" | "edge" | "elevenlabs" | "paxa" | "gemini" | "say"
 export type MusicCostProvider =
   | "auto"
   | "procedural"
@@ -267,6 +267,7 @@ export interface CostRates {
   edgePer1kChars: number
   elevenlabsPer1kChars: number
   paxaPer1kChars: number
+  geminiPer1kChars: number
   sayPer1kChars: number
   // Music generation rates (USD)
   proceduralPerTrack: number

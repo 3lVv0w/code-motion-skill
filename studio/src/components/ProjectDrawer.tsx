@@ -1659,6 +1659,7 @@ export function ProjectDrawer({
                       <option value="edge">Edge TTS (Free)</option>
                       <option value="elevenlabs">ElevenLabs</option>
                       <option value="paxa">Paxa Labs</option>
+                      <option value="gemini">Gemini TTS</option>
                       <option value="say">macOS Say (Free)</option>
                     </select>
                   </div>

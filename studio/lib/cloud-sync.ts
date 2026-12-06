@@ -930,7 +930,7 @@ export function buildIntegrationChecks(
       label: "Google Gemini API",
       configured: Boolean(geminiKey),
       source: geminiKey ?? "unset",
-      detail: geminiKey ? "Available for Growth Coach, script generation & Lyria" : "Set GEMINI_API_KEY in .env",
+      detail: geminiKey ? "Available for Growth Coach, script generation, Gemini TTS & Lyria" : "Set GEMINI_API_KEY in .env",
     },
     {
       id: "anthropic",

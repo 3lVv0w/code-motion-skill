@@ -3,34 +3,43 @@
 //
 // Reads src/videos/<id>/narration.json (or projects/<id>/narration.json):
 //   {
-//     engine?: "edge" | "elevenlabs" | "paxa",
+//     engine?: "edge" | "elevenlabs" | "paxa" | "gemini",
 //     voice?, rate?, pitch?, gap?, duration,
 //     cast?: {
 //       [speaker]: string | {
 //         engine?, voice?, rate?, pitch?, volume?, effect?,
 //         elevenlabs?: { voice?, model? },
-//         paxa?: { voice?, model?, speed? }
+//         paxa?: { voice?, model?, speed? },
+//         gemini?: { voice?, model?, style?, languageCode? }
 //       }
 //     },
-//     beats: [{ start, text, speaker?, engine?, voice?, rate?, pitch?, volume?, effect?, elevenlabs?, paxa? }],
+//     beats: [{ start, text, speaker?, engine?, voice?, rate?, pitch?, volume?, effect?, elevenlabs?, paxa?, gemini? }],
 //     elevenlabs?: { voice?, model? },
-//     paxa?: { voice?, model?, speed? }
+//     paxa?: { voice?, model?, speed? },
+//     gemini?: { voice?, model?, style?, languageCode? }
 //   }
 //
-// Supports three engines:
+// Supports four engines:
 //   - edge: free Microsoft Edge TTS (default unless spec.engine or --engine is set)
 //   - elevenlabs: ElevenLabs API via ELEVENLABS_API_KEY (use eleven_v3 for Thai)
 //   - paxa: Paxa Labs API via PAXALABS_API_KEY (native Thai/Isan/multilingual voices)
-// Flags override the file: --engine edge|elevenlabs|paxa, --voice, --model, --force, --captions.
+//   - gemini: Google Gemini TTS via GEMINI_API_KEY (free tier supported; default model gemini-3.8-flash-tts)
+// Flags override the file: --engine edge|elevenlabs|paxa|gemini, --voice, --model, --force, --captions.
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts"
+import {
+  DEFAULT_GEMINI_TTS_MODEL,
+  DEFAULT_GEMINI_TTS_VOICE,
+  type GeminiTtsConfig,
+  synthesizeGeminiClip,
+} from "./gemini-tts"
 import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 
-export type VoiceEngine = "edge" | "elevenlabs" | "paxa"
+export type VoiceEngine = "edge" | "elevenlabs" | "paxa" | "gemini"
 export type VoiceEffect = "ghost" | "whisper" | "phone" | "echo"
 
 export const EFFECT_FILTERS: Record<VoiceEffect, string> = {
@@ -49,6 +58,7 @@ export interface CastProfile {
   effect?: VoiceEffect
   elevenlabs?: { voice?: string; model?: string }
   paxa?: { voice?: string; model?: string; speed?: number }
+  gemini?: GeminiTtsConfig
 }
 
 export interface NarrationBeat {
@@ -63,6 +73,7 @@ export interface NarrationBeat {
   effect?: VoiceEffect
   elevenlabs?: { voice?: string; model?: string }
   paxa?: { voice?: string; model?: string; speed?: number }
+  gemini?: GeminiTtsConfig
 }
 
 export interface NarrationSpec {
@@ -77,6 +88,7 @@ export interface NarrationSpec {
   beats: NarrationBeat[]
   elevenlabs?: { voice?: string; model?: string }
   paxa?: { voice?: string; model?: string; speed?: number }
+  gemini?: GeminiTtsConfig
 }
 
 export interface ResolvedBeatVoice {
@@ -88,6 +100,8 @@ export interface ResolvedBeatVoice {
   pitch?: string
   volume?: string
   speed?: number
+  style?: string
+  languageCode?: string
   effect?: VoiceEffect
 }
 
@@ -116,6 +130,20 @@ export function resolveBeatVoice(
   } else if (engine === "paxa") {
     model = overrides?.model ?? beat.paxa?.model ?? profile.paxa?.model ?? spec.paxa?.model ?? "paxa-tts-flash-v2"
     voice = overrides?.voice ?? beat.paxa?.voice ?? profile.paxa?.voice ?? spec.paxa?.voice ?? "khanomkrok"
+  } else if (engine === "gemini") {
+    model =
+      overrides?.model ??
+      beat.gemini?.model ??
+      profile.gemini?.model ??
+      spec.gemini?.model ??
+      process.env.GEMINI_TTS_MODEL?.trim() ??
+      DEFAULT_GEMINI_TTS_MODEL
+    voice =
+      overrides?.voice ??
+      beat.gemini?.voice ??
+      profile.gemini?.voice ??
+      spec.gemini?.voice ??
+      DEFAULT_GEMINI_TTS_VOICE
   } else {
     voice = overrides?.voice ?? beat.voice ?? profile.voice ?? spec.voice ?? "en-US-AriaNeural"
   }
@@ -129,6 +157,8 @@ export function resolveBeatVoice(
     pitch: beat.pitch ?? profile.pitch ?? spec.pitch,
     volume: beat.volume ?? profile.volume ?? spec.volume,
     speed: beat.paxa?.speed ?? profile.paxa?.speed ?? spec.paxa?.speed,
+    style: beat.gemini?.style ?? profile.gemini?.style ?? spec.gemini?.style,
+    languageCode: beat.gemini?.languageCode ?? profile.gemini?.languageCode ?? spec.gemini?.languageCode,
     effect,
   }
 }
@@ -146,7 +176,7 @@ async function main() {
   const { flags, positional } = parseArgs(process.argv.slice(2))
   const id = positional[0]
   if (!id || flags.help || flags.h) {
-    console.log("Usage: bun run voiceover <id> [--engine edge|elevenlabs|paxa] [--voice <name or id>] [--model <model>] [--force] [--captions]")
+    console.log("Usage: bun run voiceover <id> [--engine edge|elevenlabs|paxa|gemini] [--voice <name or id>] [--model <model>] [--force] [--captions]")
     process.exit(id ? 0 : 1)
   }
 
@@ -179,16 +209,17 @@ async function main() {
 
   const gap = spec.gap ?? 0.4
   const forced = typeof flags.engine === "string" ? (flags.engine as VoiceEngine) : undefined
-  const validEngines: VoiceEngine[] = ["edge", "elevenlabs", "paxa"]
+  const validEngines: VoiceEngine[] = ["edge", "elevenlabs", "paxa", "gemini"]
   if (forced && !validEngines.includes(forced)) {
-    throw new Error(`Unsupported --engine "${forced}". Expected "edge", "elevenlabs", or "paxa".`)
+    throw new Error(`Unsupported --engine "${forced}". Expected "edge", "elevenlabs", "paxa", or "gemini".`)
   }
   if (spec.engine && !validEngines.includes(spec.engine)) {
-    throw new Error(`Unsupported spec.engine "${spec.engine}". Expected "edge", "elevenlabs", or "paxa".`)
+    throw new Error(`Unsupported spec.engine "${spec.engine}". Expected "edge", "elevenlabs", "paxa", or "gemini".`)
   }
 
   const hasElevenKey = Boolean(process.env.ELEVENLABS_API_KEY)
   const hasPaxaKey = Boolean(process.env.PAXALABS_API_KEY || process.env.PAXA_API_KEY)
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
 
   let defaultEngine: VoiceEngine = forced ?? spec.engine ?? "edge"
   const voiceFlag = typeof flags.voice === "string" ? flags.voice : undefined
@@ -224,6 +255,8 @@ async function main() {
           pitch: resolved.pitch ?? "",
           volume: resolved.volume ?? "",
           speed: resolved.speed ?? "",
+          style: resolved.style ?? "",
+          languageCode: resolved.languageCode ?? "",
           model: resolved.model,
           text,
         })
@@ -357,6 +390,18 @@ async function main() {
     return []
   }
 
+  async function geminiClip(text: string, out: string, resolved: ResolvedBeatVoice): Promise<WordBoundary[]> {
+    await synthesizeGeminiClip({
+      text,
+      out,
+      voice: resolved.voice,
+      model: resolved.model,
+      style: resolved.style,
+      languageCode: resolved.languageCode,
+    })
+    return []
+  }
+
   const isValidClip = (file: string) => {
     if (!existsSync(file)) return false
     try {
@@ -404,6 +449,11 @@ async function main() {
       } else if (resolved.engine === "paxa") {
         words = await paxaClip(beat.text, file, resolved)
         beatCache[key] = { hash, words }
+      } else if (resolved.engine === "gemini") {
+        words = await geminiClip(beat.text, file, resolved)
+        beatCache[key] = { hash, words }
+        // Persist cache immediately so free-tier quota hits never lose already-generated beats
+        writeFileSync(cachePath, JSON.stringify(beatCache, null, 2))
       } else {
         try {
           words = await edgeClip(beat.text, file, resolved)
@@ -453,8 +503,12 @@ async function main() {
       console.error("[voiceover] Falling back to Paxa Labs for every beat.")
       defaultEngine = "paxa"
       result = await makeClips(true, false, "paxa")
+    } else if (hasGeminiKey) {
+      console.error("[voiceover] Falling back to Gemini TTS for every beat.")
+      defaultEngine = "gemini"
+      result = await makeClips(true, false, "gemini")
     } else {
-      console.error("[voiceover] Edge TTS may be refusing the connection. Retry later, or set ELEVENLABS_API_KEY / PAXALABS_API_KEY in .env.")
+      console.error("[voiceover] Edge TTS may be refusing the connection. Retry later, or set GEMINI_API_KEY / ELEVENLABS_API_KEY / PAXALABS_API_KEY in .env.")
       process.exit(1)
     }
   }

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-06
+
+### Added
+
+- **Google Gemini TTS Engine (`examples/tutorial/scripts/gemini-tts.ts`, `voiceover.ts`, `voiceover-beats.ts`, `narration.ts`)**:
+  - Added `--engine gemini` and `gemini: { voice?, model?, style?, languageCode? }` support across spec, multi-character `cast`, and per-beat overrides (defaulting to `gemini-3.8-flash-tts` and `Kore`, overridable via `GEMINI_TTS_MODEL` or CLI flags).
+  - Used Gemini 3.8’s native `part.speechMetadata.style` field for acting/pacing directions without style-prompt read-aloud leakage (with automatic `"Say in a ... tone:"` fallback for legacy Gemini 2.5/3.1 TTS models).
+  - Added automatic `audio/wav` and raw PCM `audio/L16` decoding to `24kHz` mono `96kbps` MP3 via `ffmpeg`, free-tier RPM `429` retry/backoff, daily RPD quota detection, immediate per-beat `cache.json` persistence, and Edge TTS fallback to Gemini when `GEMINI_API_KEY` is configured.
+- **Studio Gemini TTS Cost & UI Support (`studio/lib/types.ts`, `studio/lib/cost.ts`, `studio/lib/cloud-sync.ts`, `studio/src/components/CostRatesModal.tsx`, `studio/src/components/ProjectDrawer.tsx`)**:
+  - Added `"gemini"` to `VoiceCostEngine`, `geminiPer1kChars` to `CostRates` (defaulting to `$0` for free tier), a **Gemini TTS** selector option in `ProjectDrawer.tsx`, a rate input in `CostRatesModal.tsx`, and updated the Gemini integration status label in `cloud-sync.ts`.
+  - Added unit tests in `examples/tutorial/tests/core.test.ts` covering Gemini cast resolution, `voiceover-beats` engine/voice selection, `speechMetadata.style` request building, PCM rate parsing, and quota/retry helpers.
+
 ## [0.7.3] - 2026-12-06
 
 ### Added

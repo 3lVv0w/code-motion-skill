@@ -1,10 +1,10 @@
-// bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|say]
+// bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|gemini|say]
 // One TTS clip per beat, each placed at its beat start, mixed into public/<id>-voice.mp3 trimmed to
 // the video length. Narration can't drift or run past the end.
 // Reads projects/<id>/narration.json or src/videos/<id>/narration.json (or narration-<lang>.json;
 // --hook swaps the opening beat's text, see narration.ts), and suffixes every output with the variant's name.
-// Engines: Edge TTS (free, default; automatically falls back to ElevenLabs if Edge fails and ELEVENLABS_API_KEY
-// is set). Pass `--engine elevenlabs` or set `spec.engine: "elevenlabs"` to use ElevenLabs directly.
+// Engines: Edge TTS (free, default; automatically falls back to ElevenLabs or Gemini TTS if Edge fails and
+// an API key is set). Pass `--engine gemini` or set `spec.engine: "gemini"` to use Google Gemini TTS directly.
 // `say` uses macOS's offline voices.
 // Also writes word timings to <id>[-<variant>]-captions.json for the caption overlay (see captions-lib.ts).
 import { execFileSync } from "node:child_process"
@@ -21,13 +21,14 @@ import {
   parseElevenAlignment,
   writeSidecar,
 } from "./captions-lib"
+import { DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, synthesizeGeminiClip } from "./gemini-tts"
 import { loadSpec, type NarrationSpec, root, variantFiles, variantName } from "./narration"
 import { loadSocialEnv } from "./social-utils"
 import { parseFlags } from "./variant-args"
 
-export type VoiceoverBeatsEngine = "edge" | "elevenlabs" | "say"
+export type VoiceoverBeatsEngine = "edge" | "elevenlabs" | "gemini" | "say"
 
-const VALID_ENGINES = new Set<VoiceoverBeatsEngine>(["edge", "elevenlabs", "say"])
+const VALID_ENGINES = new Set<VoiceoverBeatsEngine>(["edge", "elevenlabs", "gemini", "say"])
 // macOS voices by language, for --engine say.
 const SAY_VOICES: Record<string, string> = { en: "Daniel", th: "Kanya", ja: "Kyoko", es: "Paulina", de: "Anna" }
 
@@ -41,20 +42,23 @@ export function resolveVoiceoverBeatsEngine(
 ): VoiceoverBeatsEngine {
   const candidate = (flagEngine ?? spec.engine ?? "edge").trim().toLowerCase()
   if (!VALID_ENGINES.has(candidate as VoiceoverBeatsEngine)) {
-    throw new Error(`Unsupported voiceover engine "${candidate}". Expected edge, elevenlabs, or say.`)
+    throw new Error(`Unsupported voiceover engine "${candidate}". Expected edge, elevenlabs, gemini, or say.`)
   }
   return candidate as VoiceoverBeatsEngine
 }
 
 export function resolveVoiceoverBeatsVoice(
   engine: VoiceoverBeatsEngine,
-  spec: Pick<NarrationSpec, "voice" | "elevenlabs">,
+  spec: Pick<NarrationSpec, "voice" | "elevenlabs" | "gemini">,
   locale: string,
   flagVoice?: string
 ): string {
   if (flagVoice) return flagVoice
   if (engine === "elevenlabs") {
     return spec.elevenlabs?.voice ?? "21m00Tcm4TlvDq8ikWAM"
+  }
+  if (engine === "gemini") {
+    return spec.gemini?.voice ?? DEFAULT_GEMINI_TTS_VOICE
   }
   if (engine === "say") {
     return SAY_VOICES[locale.slice(0, 2)] ?? "Samantha"
@@ -68,7 +72,7 @@ async function main() {
   const { flags, positional } = parseFlags(process.argv.slice(2))
   const id = positional[0]
   if (!id) {
-    console.log("Usage: bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|say]")
+    console.log("Usage: bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|gemini|say]")
     process.exit(1)
   }
 
@@ -141,6 +145,18 @@ async function main() {
     return []
   }
 
+  async function geminiClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    await synthesizeGeminiClip({
+      text,
+      out,
+      voice,
+      model: spec.gemini?.model ?? process.env.GEMINI_TTS_MODEL?.trim() ?? DEFAULT_GEMINI_TTS_MODEL,
+      style: spec.gemini?.style,
+      languageCode: spec.gemini?.languageCode,
+    })
+    return []
+  }
+
   async function synthesizeAll(activeEngine: VoiceoverBeatsEngine, allowFlagVoice: boolean) {
     const voice = resolveVoiceoverBeatsVoice(activeEngine, spec, locale, allowFlagVoice ? flags.voice : undefined)
     console.log(`[voiceover-beats] ${id}: ${spec.beats.length} beats, engine=${activeEngine}, voice=${voice}`)
@@ -151,9 +167,11 @@ async function main() {
       const reported =
         activeEngine === "elevenlabs"
           ? await elevenClip(beat.text, file, voice)
-          : activeEngine === "say"
-            ? await sayClip(beat.text, file, voice)
-            : await edgeClip(beat.text, file, voice)
+          : activeEngine === "gemini"
+            ? await geminiClip(beat.text, file, voice)
+            : activeEngine === "say"
+              ? await sayClip(beat.text, file, voice)
+              : await edgeClip(beat.text, file, voice)
       const words: ClipWords = reported.length
         ? { source: activeEngine === "elevenlabs" ? "elevenlabs" : "edge", words: reported }
         : { source: "estimate", words: estimateWords(beat.text, file, locale) }
@@ -175,12 +193,20 @@ async function main() {
   try {
     result = await synthesizeAll(engine, true)
   } catch (err) {
-    if (engine !== "edge" || flags.engine || !process.env.ELEVENLABS_API_KEY?.trim()) {
+    if (engine !== "edge" || flags.engine) {
       throw err
     }
-    console.error(`[voiceover-beats] Edge TTS failed (${err instanceof Error ? err.message : err}); falling back to ElevenLabs.`)
-    engine = "elevenlabs"
-    result = await synthesizeAll("elevenlabs", false)
+    if (process.env.ELEVENLABS_API_KEY?.trim()) {
+      console.error(`[voiceover-beats] Edge TTS failed (${err instanceof Error ? err.message : err}); falling back to ElevenLabs.`)
+      engine = "elevenlabs"
+      result = await synthesizeAll("elevenlabs", false)
+    } else if (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()) {
+      console.error(`[voiceover-beats] Edge TTS failed (${err instanceof Error ? err.message : err}); falling back to Gemini TTS.`)
+      engine = "gemini"
+      result = await synthesizeAll("gemini", false)
+    } else {
+      throw err
+    }
   }
 
   const { clips, overruns } = result

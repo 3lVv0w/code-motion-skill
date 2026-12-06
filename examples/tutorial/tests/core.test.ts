@@ -3,6 +3,14 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 import { buildTrack, localeOf, parseEdgeMetadata, parseElevenAlignment, tokenize } from "../scripts/captions-lib"
+import {
+  buildGeminiTtsRequest,
+  DEFAULT_GEMINI_TTS_MODEL,
+  DEFAULT_GEMINI_TTS_VOICE,
+  isDailyQuotaError,
+  parsePcmSampleRate,
+  parseRetryDelayMs,
+} from "../scripts/gemini-tts"
 import { computeInkBounds } from "../scripts/inkbox"
 import { baseLang, hasNarration, loadSpec, variantFiles, variantName } from "../scripts/narration"
 import { stripAspectSuffix } from "../scripts/project-paths"
@@ -604,6 +612,7 @@ describe("voiceover multi-character cast", () => {
     duration: 60,
     elevenlabs: { voice: "JBFqnCBsd6RMkjVDRZzb", model: "eleven_v3" },
     paxa: { voice: "khanomkrok", model: "paxa-tts-flash-v2" },
+    gemini: { voice: "Charon", model: "gemini-3.8-flash-tts", style: "Read slowly and eerily" },
     cast: {
       narrator: {
         voice: "th-TH-NiwatNeural",
@@ -611,11 +620,13 @@ describe("voiceover multi-character cast", () => {
         pitch: "-8Hz",
         elevenlabs: { voice: "JBFqnCBsd6RMkjVDRZzb", model: "eleven_v3" },
         paxa: { voice: "khanomkrok", model: "paxa-tts-flash-v2" },
+        gemini: { voice: "Charon", style: "Low, suspenseful Thai storyteller" },
       },
       phoNoi: {
         voice: "th-TH-NiwatNeural",
         elevenlabs: { voice: "N2lVS1w4EtoT3dr4eOWO", model: "eleven_v3" },
         paxa: { voice: "larb", model: "paxa-tts-flash-v1" },
+        gemini: { voice: "Fenrir", model: "gemini-3.8-flash-lite-tts" },
       },
       kaew: {
         voice: "th-TH-PremwadeeNeural",
@@ -658,6 +669,18 @@ describe("voiceover multi-character cast", () => {
     expect(pPx.voice).toBe("larb")
     expect(pPx.model).toBe("paxa-tts-flash-v1")
 
+    const nGem = resolveBeatVoice(spec, spec.beats[0], "gemini")
+    expect(nGem.engine).toBe("gemini")
+    expect(nGem.voice).toBe("Charon")
+    expect(nGem.model).toBe("gemini-3.8-flash-tts")
+    expect(nGem.style).toBe("Low, suspenseful Thai storyteller")
+
+    const pGem = resolveBeatVoice(spec, spec.beats[1], "gemini")
+    expect(pGem.engine).toBe("gemini")
+    expect(pGem.voice).toBe("Fenrir")
+    expect(pGem.model).toBe("gemini-3.8-flash-lite-tts")
+    expect(pGem.style).toBe("Read slowly and eerily")
+
     const forced = resolveBeatVoice(spec, spec.beats[2], "edge", { voice: "en-US-GuyNeural" })
     expect(forced.voice).toBe("en-US-GuyNeural")
 
@@ -681,14 +704,59 @@ describe("voiceover multi-character cast", () => {
   test("voiceover-beats defaults to edge (free) and respects spec.engine and --engine overrides", () => {
     expect(resolveVoiceoverBeatsEngine({})).toBe("edge")
     expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" })).toBe("elevenlabs")
+    expect(resolveVoiceoverBeatsEngine({ engine: "gemini" })).toBe("gemini")
     expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
+    expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini")).toBe("gemini")
     expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
 
     expect(
       resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
     ).toBe("custom-voice-id")
+    expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
+    expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
     expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
     expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
+  })
+
+  test("builds Gemini TTS REST request and parses PCM/quota helpers", () => {
+    const req = buildGeminiTtsRequest({
+      text: "คืนที่สามของงานศพยาย",
+      voice: "Charon",
+      style: "hushed, suspenseful Thai narrator",
+      languageCode: "th-TH",
+    })
+    expect(req.model).toBe(DEFAULT_GEMINI_TTS_MODEL)
+    expect(req.url).toContain(`/models/${DEFAULT_GEMINI_TTS_MODEL}:generateContent`)
+    expect(req.body.contents[0].parts[0]).toEqual({
+      text: "คืนที่สามของงานศพยาย",
+      speechMetadata: { style: "hushed, suspenseful Thai narrator" },
+    })
+    expect(req.body.generationConfig.responseModalities).toEqual(["AUDIO"])
+    expect(req.body.generationConfig.speechConfig).toEqual({
+      voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } },
+      languageCode: "th-TH",
+    })
+
+    const legacyReq = buildGeminiTtsRequest({
+      model: "gemini-2.5-flash-preview-tts",
+      text: "Hello world",
+      voice: "Kore",
+      style: "cheerful",
+    })
+    expect(legacyReq.body.contents[0].parts[0]).toEqual({
+      text: "Say in a cheerful tone: Hello world",
+    })
+
+    expect(parsePcmSampleRate("audio/L16;codec=pcm;rate=24000")).toBe(24000)
+    expect(parsePcmSampleRate("audio/L16;rate=16000")).toBe(16000)
+    expect(parsePcmSampleRate("audio/wav")).toBe(24000)
+
+    expect(parseRetryDelayMs("25", "")).toBe(25000)
+    expect(parseRetryDelayMs(null, '{"details":[{"retryDelay":"18.5s"}]}')).toBe(18500)
+    expect(parseRetryDelayMs(null, "{}")).toBeNull()
+
+    expect(isDailyQuotaError("GenerateRequestsPerDayPerProjectPerModel")).toBe(true)
+    expect(isDailyQuotaError("GenerateRequestsPerMinutePerProjectPerModel")).toBe(false)
   })
 })
 

@@ -16,13 +16,14 @@
 // and the visuals and score receive the same { hook, lang } as their `variant` argument.
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import type { GeminiTtsConfig } from "./gemini-tts"
 import { resolveProjectDir, stripAspectSuffix, syncProjectAssetsToPublic } from "./project-paths"
 
 export type Beat = { start: number; text: string; chapter?: string }
 export type Hook = { id: string; text: string }
 export type Social = { title?: string; description?: string; tags?: string[] }
 export type NarrationSpec = {
-  engine?: "edge" | "elevenlabs" | "say"
+  engine?: "edge" | "elevenlabs" | "gemini" | "say"
   voice?: string
   locale?: string
   rate?: string
@@ -32,6 +33,7 @@ export type NarrationSpec = {
   hooks?: Hook[]
   social?: Social
   elevenlabs?: { voice?: string; model?: string }
+  gemini?: GeminiTtsConfig
 }
 export type VariantKey = { hook?: string; lang?: string }
 

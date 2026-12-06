@@ -33,6 +33,7 @@ export const DEFAULT_COST_RATES: CostRates = {
   edgePer1kChars: 0,
   elevenlabsPer1kChars: 0.22,
   paxaPer1kChars: 0.08,
+  geminiPer1kChars: 0, // Free tier default (~$0.015/1K chars on Gemini 3.8 Flash TTS paid tier)
   sayPer1kChars: 0,
   // Music generation rates (USD)
   proceduralPerTrack: 0,
@@ -50,7 +51,7 @@ export const DEFAULT_COST_RATES: CostRates = {
   renderPer1kFrames: 0.005,
 }
 
-const VALID_VOICE_ENGINES = new Set<VoiceCostEngine>(["auto", "edge", "elevenlabs", "paxa", "say"])
+const VALID_VOICE_ENGINES = new Set<VoiceCostEngine>(["auto", "edge", "elevenlabs", "paxa", "gemini", "say"])
 const VALID_MUSIC_PROVIDERS = new Set<MusicCostProvider>([
   "auto",
   "procedural",
@@ -97,6 +98,7 @@ export function sanitizeCostRates(raw?: Partial<CostRates> | null): CostRates {
     edgePer1kChars: clampNonNeg(raw.edgePer1kChars, base.edgePer1kChars, 100),
     elevenlabsPer1kChars: clampNonNeg(raw.elevenlabsPer1kChars, base.elevenlabsPer1kChars, 100),
     paxaPer1kChars: clampNonNeg(raw.paxaPer1kChars, base.paxaPer1kChars, 100),
+    geminiPer1kChars: clampNonNeg(raw.geminiPer1kChars, base.geminiPer1kChars, 100),
     sayPer1kChars: clampNonNeg(raw.sayPer1kChars, base.sayPer1kChars, 100),
     proceduralPerTrack: clampNonNeg(raw.proceduralPerTrack, base.proceduralPerTrack, 100),
     acestepPerTrack: clampNonNeg(raw.acestepPerTrack, base.acestepPerTrack, 100),
@@ -181,16 +183,19 @@ export interface RawNarrationCostInput {
         voice?: string
         elevenlabs?: { voice?: string; model?: string }
         paxa?: { voice?: string; model?: string }
+        gemini?: { voice?: string; model?: string; style?: string }
       }
   >
   elevenlabs?: { voice?: string; model?: string }
   paxa?: { voice?: string; model?: string }
+  gemini?: { voice?: string; model?: string; style?: string }
   beats?: Array<{
     text?: string
     speaker?: string
     engine?: string
     elevenlabs?: { voice?: string; model?: string }
     paxa?: { voice?: string; model?: string }
+    gemini?: { voice?: string; model?: string; style?: string }
   }>
 }
 
@@ -365,6 +370,8 @@ function rateForVoiceEngine(engine: string, model: string, rates: CostRates): nu
       return rates.elevenlabsPer1kChars * getElevenLabsModelMultiplier(model)
     case "paxa":
       return rates.paxaPer1kChars
+    case "gemini":
+      return rates.geminiPer1kChars
     case "say":
       return rates.sayPer1kChars
     case "edge":
@@ -411,6 +418,12 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
           profile?.paxa?.model ??
           spec.paxa?.model ??
           "paxa-tts-flash-v2"
+      } else if (engine === "gemini") {
+        model =
+          beat.gemini?.model ??
+          profile?.gemini?.model ??
+          spec.gemini?.model ??
+          "gemini-3.8-flash-tts"
       }
       if (model) modelsUsed.add(model)
 
@@ -433,7 +446,12 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
       // ~14 chars/sec spoken estimate when user forces a paid TTS engine on legacy audio without narration.json
       const estChars = Math.round((durationSec ?? 45) * 14)
       voiceChars = estChars
-      const model = forcedVoiceEngine === "elevenlabs" ? "eleven_multilingual_v2" : "paxa-tts-flash-v2"
+      const model =
+        forcedVoiceEngine === "elevenlabs"
+          ? "eleven_multilingual_v2"
+          : forcedVoiceEngine === "gemini"
+            ? "gemini-3.8-flash-tts"
+            : "paxa-tts-flash-v2"
       voiceModel = model
       voiceoverUsd = (estChars / 1000) * rateForVoiceEngine(forcedVoiceEngine, model, rates) * voiceRuns
     }
@@ -443,7 +461,10 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
 
   voiceoverUsd = round4(voiceoverUsd)
   const voiceIsApi =
-    voiceEngine.includes("elevenlabs") || voiceEngine.includes("paxa") || voiceoverUsd > 0
+    voiceEngine.includes("elevenlabs") ||
+    voiceEngine.includes("paxa") ||
+    (voiceEngine.includes("gemini") && voiceoverUsd > 0) ||
+    voiceoverUsd > 0
 
   const voiceDetail =
     voiceChars > 0
