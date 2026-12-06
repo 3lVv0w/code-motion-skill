@@ -200,6 +200,28 @@ export function CostRatesModal({ rates, costSummary, onClose, onSave, onBackfill
                 />
               </div>
               <div className="field">
+                <label>Google Cloud Chirp 3 ($ / 1K chars)</label>
+                <input
+                  className="input"
+                  type="number"
+                  step="0.005"
+                  min="0"
+                  value={form.gcpPer1kChars}
+                  onChange={(e) => setNum("gcpPer1kChars", e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>OpenAI TTS ($ / 1K chars)</label>
+                <input
+                  className="input"
+                  type="number"
+                  step="0.005"
+                  min="0"
+                  value={form.openaiTtsPer1kChars}
+                  onChange={(e) => setNum("openaiTtsPer1kChars", e.target.value)}
+                />
+              </div>
+              <div className="field">
                 <label>Edge TTS ($ / 1K chars)</label>
                 <input
                   className="input"

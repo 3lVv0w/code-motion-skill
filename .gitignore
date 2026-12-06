@@ -1,5 +1,7 @@
 # Dependencies & System
 node_modules/
+__pycache__/
+*.pyc
 .DS_Store
 *.tmp
 *.log
@@ -27,6 +29,7 @@ out/
 *.mov
 *.png.temp
 public/maps/
+public/clips/
 .mapcast-cache.json
 .music-cache.json
 .remotion/

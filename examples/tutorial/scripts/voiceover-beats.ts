@@ -1,14 +1,14 @@
-// bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|gemini|say]
+// bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local|say] [--force] [--no-fallback]
 // One TTS clip per beat, each placed at its beat start, mixed into public/<id>-voice.mp3 trimmed to
 // the video length. Narration can't drift or run past the end.
 // Reads projects/<id>/narration.json or src/videos/<id>/narration.json (or narration-<lang>.json;
 // --hook swaps the opening beat's text, see narration.ts), and suffixes every output with the variant's name.
-// Engines: Edge TTS (free, default; automatically falls back to ElevenLabs or Gemini TTS if Edge fails and
-// an API key is set). Pass `--engine gemini` or set `spec.engine: "gemini"` to use Google Gemini TTS directly.
-// `say` uses macOS's offline voices.
+// Engines: Edge TTS (free, default), ElevenLabs, Paxa Labs, Gemini TTS, Google Cloud Chirp 3: HD (`gcp`),
+// OpenAI (`openai`), Self-Hosted Local (`local`), or macOS `say`. Caches beats by SHA-256 in workDir/cache.json
+// (skip with --force) and automatically falls back across configured engines on 429/402/quota limits (skip with --no-fallback).
 // Also writes word timings to <id>[-<variant>]-captions.json for the caption overlay (see captions-lib.ts).
 import { execFileSync } from "node:child_process"
-import { copyFileSync, createWriteStream, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts"
 import {
@@ -24,11 +24,37 @@ import {
 import { DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, synthesizeGeminiClip } from "./gemini-tts"
 import { loadSpec, type NarrationSpec, root, variantFiles, variantName } from "./narration"
 import { loadSocialEnv } from "./social-utils"
+import {
+  buildBeatCacheHash,
+  DEFAULT_LOCAL_TTS_MODEL,
+  DEFAULT_LOCAL_TTS_VOICE,
+  DEFAULT_OPENAI_TTS_MODEL,
+  DEFAULT_OPENAI_TTS_VOICE,
+  fetchElevenLabsWithRetry,
+  inferGcpLanguageCode,
+  isQuotaOrRateLimitError,
+  normalizeTtsEngineAlias,
+  resolveDefaultGcpVoice,
+  resolveTtsFallbackChain,
+  synthesizeGcpClip,
+  synthesizeLocalClip,
+  synthesizeOpenAiClip,
+} from "./tts-engines"
 import { parseFlags } from "./variant-args"
 
-export type VoiceoverBeatsEngine = "edge" | "elevenlabs" | "gemini" | "say"
+export type VoiceoverBeatsEngine = "edge" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local" | "say"
 
-const VALID_ENGINES = new Set<VoiceoverBeatsEngine>(["edge", "elevenlabs", "gemini", "say"])
+export const VALID_BEATS_ENGINES: readonly VoiceoverBeatsEngine[] = [
+  "edge",
+  "elevenlabs",
+  "paxa",
+  "gemini",
+  "gcp",
+  "openai",
+  "local",
+  "say",
+]
+const VALID_ENGINES = new Set<VoiceoverBeatsEngine>(VALID_BEATS_ENGINES)
 // macOS voices by language, for --engine say.
 const SAY_VOICES: Record<string, string> = { en: "Daniel", th: "Kanya", ja: "Kyoko", es: "Paulina", de: "Anna" }
 
@@ -40,25 +66,40 @@ export function resolveVoiceoverBeatsEngine(
   spec: Pick<NarrationSpec, "engine">,
   flagEngine?: string
 ): VoiceoverBeatsEngine {
-  const candidate = (flagEngine ?? spec.engine ?? "edge").trim().toLowerCase()
+  const candidate = normalizeTtsEngineAlias(flagEngine ?? spec.engine ?? "edge")
   if (!VALID_ENGINES.has(candidate as VoiceoverBeatsEngine)) {
-    throw new Error(`Unsupported voiceover engine "${candidate}". Expected edge, elevenlabs, gemini, or say.`)
+    throw new Error(
+      `Unsupported voiceover engine "${candidate}". Expected ${VALID_BEATS_ENGINES.join(", ")}.`
+    )
   }
   return candidate as VoiceoverBeatsEngine
 }
 
 export function resolveVoiceoverBeatsVoice(
   engine: VoiceoverBeatsEngine,
-  spec: Pick<NarrationSpec, "voice" | "elevenlabs" | "gemini">,
+  spec: Pick<NarrationSpec, "voice" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local">,
   locale: string,
-  flagVoice?: string
+  flagVoice?: string,
+  sampleText?: string
 ): string {
   if (flagVoice) return flagVoice
   if (engine === "elevenlabs") {
     return spec.elevenlabs?.voice ?? "21m00Tcm4TlvDq8ikWAM"
   }
+  if (engine === "paxa") {
+    return spec.paxa?.voice ?? "khanomkrok"
+  }
   if (engine === "gemini") {
     return spec.gemini?.voice ?? DEFAULT_GEMINI_TTS_VOICE
+  }
+  if (engine === "gcp") {
+    return spec.gcp?.voice ?? resolveDefaultGcpVoice(spec.gcp?.languageCode ?? locale, sampleText)
+  }
+  if (engine === "openai") {
+    return spec.openai?.voice ?? process.env.OPENAI_TTS_VOICE?.trim() ?? DEFAULT_OPENAI_TTS_VOICE
+  }
+  if (engine === "local") {
+    return spec.local?.voice ?? process.env.LOCAL_TTS_VOICE?.trim() ?? DEFAULT_LOCAL_TTS_VOICE
   }
   if (engine === "say") {
     return SAY_VOICES[locale.slice(0, 2)] ?? "Samantha"
@@ -72,7 +113,9 @@ async function main() {
   const { flags, positional } = parseFlags(process.argv.slice(2))
   const id = positional[0]
   if (!id) {
-    console.log("Usage: bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|gemini|say]")
+    console.log(
+      "Usage: bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local|say] [--force] [--no-fallback]"
+    )
     process.exit(1)
   }
 
@@ -80,6 +123,8 @@ async function main() {
   const spec = loadSpec(id, key)
   const files = variantFiles(id, variantName(id, key))
   const gap = spec.gap ?? 0.4 // seconds a clip must end before the next clip starts
+  const force = Boolean(flags.force)
+  const allowFallback = !Boolean(flags["no-fallback"])
 
   let engine = resolveVoiceoverBeatsEngine(spec, flags.engine)
   const locale = spec.locale ?? localeOf(spec.voice)
@@ -87,8 +132,34 @@ async function main() {
   mkdirSync(workDir, { recursive: true })
   mkdirSync(join(root, "public"), { recursive: true })
 
+  const cachePath = join(workDir, "cache.json")
+  interface BeatsCacheEntry {
+    hash: string
+    words?: ClipWords
+  }
+  let beatCache: Record<string, BeatsCacheEntry> = {}
+  if (existsSync(cachePath)) {
+    try {
+      beatCache = JSON.parse(readFileSync(cachePath, "utf8")) as Record<string, BeatsCacheEntry>
+    } catch {
+      beatCache = {}
+    }
+  }
+  const persistCache = () => {
+    writeFileSync(cachePath, JSON.stringify(beatCache, null, 2))
+  }
+
   const probe = (file: string) =>
     Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim())
+
+  const isValidClip = (file: string) => {
+    if (!existsSync(file)) return false
+    try {
+      return probe(file) > 0
+    } catch {
+      return false
+    }
+  }
 
   // Both engines return the word timings they reported (clip-relative), or [] if they reported none.
   async function edgeClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
@@ -125,15 +196,50 @@ async function main() {
     const modelId = spec.elevenlabs?.model ?? "eleven_multilingual_v2"
     const voiceSettings =
       modelId === "eleven_v3" ? { stability: 0.5 } : { stability: 0.55, similarity_boost: 0.8 }
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/with-timestamps`, {
-      method: "POST",
-      headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, model_id: modelId, voice_settings: voiceSettings }),
-    })
-    if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${await res.text()}`)
+    const res = await fetchElevenLabsWithRetry(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/with-timestamps`,
+      apiKey,
+      { text, model_id: modelId, voice_settings: voiceSettings }
+    )
     const data = (await res.json()) as { audio_base64: string; alignment?: Parameters<typeof parseElevenAlignment>[0] }
     writeFileSync(out, Buffer.from(data.audio_base64, "base64"))
     return data.alignment ? parseElevenAlignment(data.alignment) : []
+  }
+
+  async function paxaClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    const apiKey = process.env.PAXALABS_API_KEY?.trim() || process.env.PAXA_API_KEY?.trim()
+    if (!apiKey) {
+      throw new Error("PAXALABS_API_KEY is not set in .env.")
+    }
+    const payload: Record<string, unknown> = {
+      model: spec.paxa?.model ?? "paxa-tts-flash-v2",
+      voice,
+      input: text,
+      response_format: "mp3",
+    }
+    if (typeof spec.paxa?.speed === "number") payload.speed = spec.paxa.speed
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      const res = await fetch("https://api.paxalabs.com/v1/audio/speech", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      if (res.ok) {
+        writeFileSync(out, Buffer.from(await res.arrayBuffer()))
+        await new Promise((r) => setTimeout(r, 450))
+        return []
+      }
+      const errText = await res.text()
+      if ((res.status === 429 || res.status >= 500) && attempt < 7) {
+        const retryHeader = Number(res.headers.get("retry-after") || "0")
+        const waitMs = Math.max(retryHeader > 0 ? retryHeader * 1000 : 0, attempt * 3500)
+        console.warn(`  [paxa] HTTP ${res.status} (attempt ${attempt}/7), waiting ${(waitMs / 1000).toFixed(1)}s...`)
+        await new Promise((r) => setTimeout(r, waitMs))
+        continue
+      }
+      throw new Error(`Paxa Labs ${res.status}: ${errText}`)
+    }
+    return []
   }
 
   // say speaks ~185 words a minute; Edge-style rates ("+12%") scale that. It reports no word timings.
@@ -157,57 +263,162 @@ async function main() {
     return []
   }
 
-  async function synthesizeAll(activeEngine: VoiceoverBeatsEngine, allowFlagVoice: boolean) {
-    const voice = resolveVoiceoverBeatsVoice(activeEngine, spec, locale, allowFlagVoice ? flags.voice : undefined)
+  async function gcpClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    await synthesizeGcpClip({
+      text,
+      out,
+      voice,
+      languageCode: inferGcpLanguageCode(voice, spec.gcp?.languageCode ?? locale, text),
+      speakingRate: spec.gcp?.speakingRate,
+      pitch: spec.gcp?.pitch,
+    })
+    return []
+  }
+
+  async function openaiClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    await synthesizeOpenAiClip({
+      text,
+      out,
+      voice,
+      model: spec.openai?.model ?? process.env.OPENAI_TTS_MODEL?.trim() ?? DEFAULT_OPENAI_TTS_MODEL,
+      speed: spec.openai?.speed,
+      instructions: spec.openai?.instructions ?? spec.gemini?.style,
+    })
+    return []
+  }
+
+  async function localClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    await synthesizeLocalClip({
+      text,
+      out,
+      url: spec.local?.url,
+      voice,
+      model: spec.local?.model ?? process.env.LOCAL_TTS_MODEL?.trim() ?? DEFAULT_LOCAL_TTS_MODEL,
+      speed: spec.local?.speed,
+      refAudio: spec.local?.refAudio,
+      refText: spec.local?.refText,
+    })
+    return []
+  }
+
+  async function runEngine(activeEngine: VoiceoverBeatsEngine, text: string, out: string, voice: string): Promise<CaptionWord[]> {
+    if (activeEngine === "elevenlabs") return elevenClip(text, out, voice)
+    if (activeEngine === "paxa") return paxaClip(text, out, voice)
+    if (activeEngine === "gemini") return geminiClip(text, out, voice)
+    if (activeEngine === "gcp") return gcpClip(text, out, voice)
+    if (activeEngine === "openai") return openaiClip(text, out, voice)
+    if (activeEngine === "local") return localClip(text, out, voice)
+    if (activeEngine === "say") return sayClip(text, out, voice)
+    return edgeClip(text, out, voice)
+  }
+
+  function hashForBeat(activeEngine: VoiceoverBeatsEngine, voice: string, text: string): string {
+    return buildBeatCacheHash({
+      engine: activeEngine,
+      voice,
+      rate: spec.rate ?? "",
+      elModel: activeEngine === "elevenlabs" ? (spec.elevenlabs?.model ?? "eleven_multilingual_v2") : "",
+      paxaModel: activeEngine === "paxa" ? (spec.paxa?.model ?? "paxa-tts-flash-v2") : "",
+      paxaSpeed: activeEngine === "paxa" ? (spec.paxa?.speed ?? "") : "",
+      gemModel: activeEngine === "gemini" ? (spec.gemini?.model ?? process.env.GEMINI_TTS_MODEL?.trim() ?? DEFAULT_GEMINI_TTS_MODEL) : "",
+      gemStyle: activeEngine === "gemini" ? (spec.gemini?.style ?? "") : "",
+      gcpLang: activeEngine === "gcp" ? inferGcpLanguageCode(voice, spec.gcp?.languageCode ?? locale, text) : "",
+      gcpRate: activeEngine === "gcp" ? (spec.gcp?.speakingRate ?? "") : "",
+      oaModel: activeEngine === "openai" ? (spec.openai?.model ?? process.env.OPENAI_TTS_MODEL?.trim() ?? DEFAULT_OPENAI_TTS_MODEL) : "",
+      oaInstr: activeEngine === "openai" ? (spec.openai?.instructions ?? spec.gemini?.style ?? "") : "",
+      localModel: activeEngine === "local" ? (spec.local?.model ?? process.env.LOCAL_TTS_MODEL?.trim() ?? DEFAULT_LOCAL_TTS_MODEL) : "",
+      localRef: activeEngine === "local" ? (spec.local?.refAudio ?? "") : "",
+      text,
+    })
+  }
+
+  async function synthesizeAll(initialEngine: VoiceoverBeatsEngine) {
+    let activeEngine: VoiceoverBeatsEngine = initialEngine
+    const exhaustedEngines = new Set<VoiceoverBeatsEngine>()
+    const sampleText = spec.beats[0]?.text ?? ""
+    let voice = resolveVoiceoverBeatsVoice(activeEngine, spec, locale, flags.voice, sampleText)
     console.log(`[voiceover-beats] ${id}: ${spec.beats.length} beats, engine=${activeEngine}, voice=${voice}`)
     const clips: { file: string; start: number; words: CaptionWord[] }[] = []
     let overruns = 0
+
     for (const [i, beat] of spec.beats.entries()) {
-      const file = join(workDir, `beat-${String(i + 1).padStart(2, "0")}.mp3`)
-      const reported =
-        activeEngine === "elevenlabs"
-          ? await elevenClip(beat.text, file, voice)
-          : activeEngine === "gemini"
-            ? await geminiClip(beat.text, file, voice)
-            : activeEngine === "say"
-              ? await sayClip(beat.text, file, voice)
-              : await edgeClip(beat.text, file, voice)
-      const words: ClipWords = reported.length
-        ? { source: activeEngine === "elevenlabs" ? "elevenlabs" : "edge", words: reported }
-        : { source: "estimate", words: estimateWords(beat.text, file, locale) }
-      writeSidecar(file, words)
+      const beatKey = `beat-${String(i + 1).padStart(2, "0")}`
+      const file = join(workDir, `${beatKey}.mp3`)
+      const hash = hashForBeat(activeEngine, voice, beat.text)
+      const cached = beatCache[beatKey]
+      const canReuse = !force && cached?.hash === hash && isValidClip(file) && Boolean(cached.words)
+
+      let words: ClipWords
+      if (canReuse && cached?.words) {
+        words = cached.words
+      } else {
+        try {
+          const reported = await runEngine(activeEngine, beat.text, file, voice)
+          words = reported.length
+            ? { source: activeEngine === "elevenlabs" ? "elevenlabs" : "edge", words: reported }
+            : { source: "estimate", words: estimateWords(beat.text, file, locale) }
+          beatCache[beatKey] = { hash, words }
+          persistCache()
+        } catch (err) {
+          const shouldFallback =
+            allowFallback &&
+            (activeEngine === "edge" || activeEngine === "local" || isQuotaOrRateLimitError(err))
+          const fallbacks = shouldFallback
+            ? resolveTtsFallbackChain(activeEngine, VALID_BEATS_ENGINES).filter(
+                (e) => e !== "say" && !exhaustedEngines.has(e)
+              )
+            : []
+          if (fallbacks.length === 0) throw err
+
+          exhaustedEngines.add(activeEngine)
+          console.warn(
+            `  [voiceover-beats] beat ${i + 1} hit limit/failure on ${activeEngine} (${err instanceof Error ? err.message : err}). Trying fallback chain: ${fallbacks.join(" -> ")}`
+          )
+          let succeeded = false
+          let lastErr: unknown = err
+          for (const fbEngine of fallbacks) {
+            const fbVoice = resolveVoiceoverBeatsVoice(fbEngine, spec, locale, undefined, beat.text)
+            const fbHash = hashForBeat(fbEngine, fbVoice, beat.text)
+            try {
+              const reported = await runEngine(fbEngine, beat.text, file, fbVoice)
+              activeEngine = fbEngine
+              voice = fbVoice
+              words = reported.length
+                ? { source: fbEngine === "elevenlabs" ? "elevenlabs" : "edge", words: reported }
+                : { source: "estimate", words: estimateWords(beat.text, file, locale) }
+              beatCache[beatKey] = { hash: fbHash, words }
+              persistCache()
+              succeeded = true
+              console.warn(`  [voiceover-beats] switched fallback -> ${fbEngine} (${fbVoice})`)
+              break
+            } catch (fbErr) {
+              lastErr = fbErr
+              if (isQuotaOrRateLimitError(fbErr) || fbEngine === "edge") {
+                exhaustedEngines.add(fbEngine)
+              }
+              console.warn(`  [voiceover-beats] fallback ${fbEngine} failed: ${fbErr instanceof Error ? fbErr.message : fbErr}`)
+            }
+          }
+          if (!succeeded) throw lastErr
+        }
+      }
+
+      writeSidecar(file, words!)
       const len = probe(file)
       const slotEnd = (spec.beats[i + 1]?.start ?? spec.duration) - gap
       const slot = slotEnd - beat.start
       const flag = len > slot ? "  ⚠ OVERRUNS SLOT" : ""
       if (len > slot) overruns++
       console.log(
-        `  beat ${i + 1}: ${beat.start.toFixed(1)}s → ends ${(beat.start + len).toFixed(2)}s (clip ${len.toFixed(2)}s / slot ${slot.toFixed(2)}s), ${words.words.length} words (${words.source})${flag}`
+        `  beat ${i + 1}${canReuse ? " (cached)" : ""}: ${beat.start.toFixed(1)}s → ends ${(beat.start + len).toFixed(2)}s (clip ${len.toFixed(2)}s / slot ${slot.toFixed(2)}s), ${words!.words.length} words (${words!.source})${flag}`
       )
-      clips.push({ file, start: beat.start, words: words.words })
+      clips.push({ file, start: beat.start, words: words!.words })
     }
+    persistCache()
     return { clips, overruns }
   }
 
-  let result: Awaited<ReturnType<typeof synthesizeAll>>
-  try {
-    result = await synthesizeAll(engine, true)
-  } catch (err) {
-    if (engine !== "edge" || flags.engine) {
-      throw err
-    }
-    if (process.env.ELEVENLABS_API_KEY?.trim()) {
-      console.error(`[voiceover-beats] Edge TTS failed (${err instanceof Error ? err.message : err}); falling back to ElevenLabs.`)
-      engine = "elevenlabs"
-      result = await synthesizeAll("elevenlabs", false)
-    } else if (process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()) {
-      console.error(`[voiceover-beats] Edge TTS failed (${err instanceof Error ? err.message : err}); falling back to Gemini TTS.`)
-      engine = "gemini"
-      result = await synthesizeAll("gemini", false)
-    } else {
-      throw err
-    }
-  }
+  const result = await synthesizeAll(engine)
 
   const { clips, overruns } = result
 

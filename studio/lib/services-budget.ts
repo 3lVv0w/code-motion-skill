@@ -27,6 +27,7 @@ const VALID_CYCLES = new Set<ServiceBillingCycle>(["monthly", "total", "daily"])
 export const BUILTIN_SERVICE_ORDER = [
   "elevenlabs",
   "paxa",
+  "gcp",
   "aipass",
   "gemini",
   "anthropic",
@@ -67,6 +68,22 @@ export const DEFAULT_BUILTIN_SERVICES: Record<string, ServiceBudgetConfig> = {
     usedCreditsManualOffset: 0,
     usedUsdManualOffset: 0,
     notes: "Thai & Isan dialect voices (~10 credits per 1K chars)",
+  },
+  gcp: {
+    id: "gcp",
+    name: "Google Cloud TTS (Chirp 3 HD)",
+    category: "tts",
+    enabled: true,
+    isBuiltIn: true,
+    planName: "Free 1M chars/mo · 200 RPM",
+    billingCycle: "monthly",
+    monthlyBudgetUsd: 0,
+    creditUnit: "chars",
+    totalCredits: 1_000_000,
+    creditsPer1kUnits: 1000,
+    usedCreditsManualOffset: 0,
+    usedUsdManualOffset: 0,
+    notes: "1M chars/mo free with GCP billing enabled; $30/1M ($0.03/1K) overage, no 100 RPD cap",
   },
   aipass: {
     id: "aipass",
@@ -315,6 +332,8 @@ function isServiceEnvConfigured(id: string, env: NodeJS.ProcessEnv): boolean {
       return has("ELEVENLABS_API_KEY")
     case "paxa":
       return has("PAXA_API_KEY", "PAXALABS_API_KEY")
+    case "gcp":
+      return has("GOOGLE_CLOUD_TTS_API_KEY", "GCP_TTS_API_KEY", "GOOGLE_CLOUD_ACCESS_TOKEN")
     case "aipass":
       return has("AIPASS_API_KEY", "TH_AI_PASSPORT_API_KEY")
     case "gemini":
@@ -387,6 +406,7 @@ export function buildServiceBudgetSummary(
   const unitDefaults: Record<string, string> = {
     elevenlabs: "chars",
     paxa: "chars",
+    gcp: "chars",
     aipass: "tokens",
     gemini: "tokens/chars",
     anthropic: "tokens",
@@ -411,9 +431,9 @@ export function buildServiceBudgetSummary(
 
       for (const eng of parts) {
         const targetId =
-          eng === "elevenlabs" || eng === "paxa" || eng === "gemini"
+          eng === "elevenlabs" || eng === "paxa" || eng === "gemini" || eng === "gcp" || eng === "openai"
             ? eng
-            : eng === "edge" || eng === "say"
+            : eng === "edge" || eng === "say" || eng === "local"
               ? "edge"
               : null
         if (!targetId) continue
@@ -428,7 +448,7 @@ export function buildServiceBudgetSummary(
         } else if (targetId === "paxa") {
           const ratePer1k = config.services.paxa?.creditsPer1kUnits ?? 10
           acc.credits += (charsPerPart / 1000) * ratePer1k
-        } else if (targetId === "gemini") {
+        } else if (targetId === "gemini" || targetId === "openai") {
           acc.credits += usdPerPart
         } else {
           acc.credits += charsPerPart

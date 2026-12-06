@@ -22,6 +22,20 @@ import { CalendarView } from "./components/CalendarView"
 import { CostRatesModal } from "./components/CostRatesModal"
 import { GrowthLabView } from "./components/GrowthLabView"
 import { MetricModal } from "./components/MetricModal"
+import {
+  IconBarChart,
+  IconCalendar,
+  IconClapper,
+  IconKanban,
+  IconPlus,
+  IconRescan,
+  IconSettings,
+  IconSliders,
+  IconSparkles,
+  IconStop,
+  IconSync,
+  IconWallet,
+} from "./components/NavIcons"
 import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
@@ -564,195 +578,235 @@ export function App() {
     <>
       {/* Top Broadcast Control Rail */}
       <header className="control-rail">
-        <div className="brand-lockup">
+        <div
+          className="brand-lockup has-tip"
+          data-tooltip="Code-Motion Studio · Broadcast Pipeline & Growth Deck"
+          data-tip-align="left"
+        >
           <span className="rec-dot" />
-          <span className="brand-title">CODE-MOTION STUDIO</span>
-          <span className="brand-sub">CORE ENGINE CONTROL DECK</span>
+          <span className="brand-title">CODE-MOTION</span>
         </div>
 
         <nav className="nav-tabs" aria-label="Studio views">
           <button
             type="button"
-            className={`nav-tab ${view === "pipeline" ? "active" : ""}`}
+            className={`nav-tab has-tip ${view === "pipeline" ? "active" : ""}`}
+            aria-label={`Pipeline Board (${s.totalProjects} projects)`}
+            aria-current={view === "pipeline" ? "page" : undefined}
+            data-tooltip={`Pipeline Board · ${s.totalProjects} videos`}
             onClick={() => setView("pipeline")}
           >
-            <span className="tab-num">01</span>
-            <span>Pipeline Board</span>
-            <span className="tab-badge">{s.totalProjects}</span>
+            <IconKanban size={16} />
+            <span className="nav-tab-label">Pipeline</span>
+            <span className="nav-micro-count">{s.totalProjects}</span>
           </button>
 
           <button
             type="button"
-            className={`nav-tab ${view === "calendar" ? "active" : ""}`}
+            className={`nav-tab has-tip ${view === "calendar" ? "active" : ""}`}
+            aria-label={`Content Calendar (${s.countsByStatus.scheduled} scheduled)`}
+            aria-current={view === "calendar" ? "page" : undefined}
+            data-tooltip={
+              overdueScheduledCount > 0
+                ? `Content Calendar · ${s.countsByStatus.scheduled} scheduled (${overdueScheduledCount} overdue)`
+                : `Content Calendar · ${s.countsByStatus.scheduled} scheduled`
+            }
             onClick={() => setView("calendar")}
           >
-            <span className="tab-num">02</span>
-            <span>Calendar</span>
-            <span
-              className={`tab-badge ${
-                overdueScheduledCount > 0
-                  ? "alert"
-                  : s.countsByStatus.scheduled > 0
-                    ? "violet"
-                    : ""
-              }`}
-            >
-              {s.countsByStatus.scheduled}
-            </span>
+            <IconCalendar size={16} />
+            <span className="nav-tab-label">Calendar</span>
+            {(s.countsByStatus.scheduled > 0 || overdueScheduledCount > 0) && (
+              <span
+                className={`nav-micro-count ${
+                  overdueScheduledCount > 0 ? "alert" : "violet"
+                }`}
+              >
+                {s.countsByStatus.scheduled}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
-            className={`nav-tab ${view === "performance" ? "active" : ""}`}
+            className={`nav-tab has-tip ${view === "performance" ? "active" : ""}`}
+            aria-label={`Performance (${formatNumber(s.totalViews)} views)`}
+            aria-current={view === "performance" ? "page" : undefined}
+            data-tooltip={`Performance · ${formatNumber(s.totalViews)} total views`}
             onClick={() => setView("performance")}
           >
-            <span className="tab-num">03</span>
-            <span>Performance</span>
-            <span className="tab-badge">{formatNumber(s.totalViews)}</span>
+            <IconBarChart size={16} />
+            <span className="nav-tab-label">Performance</span>
           </button>
 
           <button
             type="button"
-            className={`nav-tab ${view === "growth" ? "active" : ""}`}
+            className={`nav-tab has-tip ${view === "growth" ? "active" : ""}`}
+            aria-label={`Growth & Ideas (${state.growth.ideas.length} ideas)`}
+            aria-current={view === "growth" ? "page" : undefined}
+            data-tooltip={`Growth & Ideas · ${state.growth.ideas.length} ideas · ${s.readyToShipCount} ready`}
             onClick={() => setView("growth")}
           >
-            <span className="tab-num">04</span>
-            <span>Growth &amp; Ideas</span>
-            <span className={`tab-badge ${s.readyToShipCount > 0 ? "alert" : ""}`}>
-              {state.growth.ideas.length}
-            </span>
+            <IconSparkles size={16} />
+            <span className="nav-tab-label">Growth</span>
+            {s.readyToShipCount > 0 && <span className="nav-status-dot amber" />}
           </button>
 
           <button
             type="button"
-            className={`nav-tab ${view === "budget" ? "active" : ""}`}
+            className={`nav-tab has-tip ${view === "budget" ? "active" : ""}`}
+            aria-label={`Budget & Credits (${formatCost(sb.remainingBudgetUsd, state.costRates)} remaining)`}
+            aria-current={view === "budget" ? "page" : undefined}
+            data-tooltip={`Budget & Credits · ${
+              sb.remainingBudgetUsd < 0
+                ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates)} over`
+                : `${formatCost(sb.remainingBudgetUsd, state.costRates)} left`
+            } (${sb.budgetUsedPct}% used)`}
             onClick={() => setView("budget")}
           >
-            <span className="tab-num">05</span>
-            <span>Budget &amp; Credits</span>
-            <span
-              className={`tab-badge ${
-                sb.overBudget || sb.criticalServicesCount > 0
-                  ? "alert"
-                  : sb.warningServicesCount > 0
-                    ? "alert"
-                    : "live"
-              }`}
-              title={`Spent ${formatCost(sb.totalSpentUsd, state.costRates)} of ${formatCost(sb.totalBudgetUsd, state.costRates)} budget`}
-            >
-              {sb.remainingBudgetUsd < 0
-                ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates, { compact: true })}`
-                : `${formatCost(sb.remainingBudgetUsd, state.costRates, { compact: true })} left`}
-            </span>
+            <IconWallet size={16} />
+            <span className="nav-tab-label">Budget</span>
+            {(sb.overBudget || sb.criticalServicesCount > 0 || sb.warningServicesCount > 0) && (
+              <span
+                className={`nav-status-dot ${
+                  sb.overBudget || sb.criticalServicesCount > 0 ? "signal" : "amber"
+                }`}
+              />
+            )}
           </button>
         </nav>
 
         <div className="rail-actions">
           {runningCount > 0 && (
             <span
-              className="tab-badge live"
-              title={primaryRunningJob?.progress?.label ?? primaryRunningJob?.command}
+              className="tab-badge live has-tip"
+              data-tooltip={primaryRunningJob?.progress?.label ?? primaryRunningJob?.command ?? "Engine job running"}
+              data-tip-align="right"
             >
               ●{" "}
               {primaryRunningJob?.progress
-                ? `${primaryRunningJob.progress.stage.toUpperCase()} ${primaryRunningJob.progress.pct}%`
-                : `${runningCount} ENGINE JOB${runningCount > 1 ? "S" : ""} RUNNING`}
+                ? `${primaryRunningJob.progress.pct}%`
+                : runningCount}
             </span>
           )}
-          {remotionStudio.status === "running" ? (
-            <div style={{ display: "inline-flex", gap: 4 }}>
-              <a
-                className="btn btn-ghost btn-sm"
-                href={remotionStudio.url}
-                target="_blank"
-                rel="noreferrer"
-                title={`Open Remotion Studio (${remotionStudio.url})`}
-              >
-                <span
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: "50%",
-                    background: "var(--accent-lime)",
-                    display: "inline-block",
-                  }}
-                />
-                <span>Remotion :{remotionStudio.port} ↗</span>
-              </a>
-              {!remotionStudio.external && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={remotionStudioBusy}
-                  onClick={() => void handleStopRemotionStudio()}
-                  title="Stop managed Remotion Studio server"
+
+          <div className="rail-icon-group">
+            {remotionStudio.status === "running" ? (
+              <>
+                <a
+                  className="icon-btn has-tip active-lime"
+                  href={remotionStudio.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Open Remotion Studio (${remotionStudio.url})`}
+                  data-tooltip={`Open Remotion Studio (:${remotionStudio.port}) ↗`}
+                  data-tip-align="right"
                 >
-                  ■
-                </button>
-              )}
-            </div>
-          ) : (
+                  <IconClapper size={16} />
+                  <span className="icon-btn-dot lime" />
+                </a>
+                {!remotionStudio.external && (
+                  <button
+                    type="button"
+                    className="icon-btn has-tip"
+                    disabled={remotionStudioBusy}
+                    onClick={() => void handleStopRemotionStudio()}
+                    aria-label="Stop managed Remotion Studio server"
+                    data-tooltip="Stop Remotion Studio"
+                    data-tip-align="right"
+                  >
+                    <IconStop size={14} />
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                className="icon-btn has-tip"
+                disabled={remotionStudioBusy || remotionStudio.status === "starting"}
+                onClick={() => void handleStartRemotionStudio()}
+                aria-label={`Launch Remotion Studio on port ${remotionStudio.port}`}
+                data-tooltip={
+                  remotionStudio.status === "starting" || remotionStudioBusy
+                    ? `Starting Remotion Studio (:${remotionStudio.port})...`
+                    : `Launch Remotion Studio (:${remotionStudio.port})`
+                }
+                data-tip-align="right"
+              >
+                <IconClapper
+                  size={16}
+                  className={
+                    remotionStudio.status === "starting" || remotionStudioBusy ? "icon-pulse" : undefined
+                  }
+                />
+              </button>
+            )}
+
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={remotionStudioBusy || remotionStudio.status === "starting"}
-              onClick={() => void handleStartRemotionStudio()}
-              title={`Launch Remotion Studio on port ${remotionStudio.port}`}
+              className="icon-btn has-tip"
+              onClick={() => setShowCostRatesModal(true)}
+              aria-label="Configure cost rate card"
+              data-tooltip={`Cost Rate Card · ${formatCost(state.growth.costSummary.totalCostUsd, state.costRates)} (${state.costRates.currency})`}
+              data-tip-align="right"
             >
-              {remotionStudio.status === "starting" || remotionStudioBusy
-                ? "Remotion..."
-                : "Remotion Studio"}
+              <IconSliders size={16} />
             </button>
-          )}
+
+            <button
+              type="button"
+              className="icon-btn has-tip"
+              disabled={syncingChannels}
+              onClick={() => void handleSyncAllChannels()}
+              aria-label="Sync all social channels"
+              data-tooltip={syncingChannels ? "Syncing social channels..." : "Sync All Channels (YT · TT · IG · FB)"}
+              data-tip-align="right"
+            >
+              <IconSync size={16} className={syncingChannels ? "icon-pulse" : undefined} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn has-tip"
+              onClick={() => void refresh()}
+              aria-label="Rescan workspace files"
+              data-tooltip="Rescan Workspace"
+              data-tip-align="right"
+            >
+              <IconRescan size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn has-tip"
+              onClick={() => setSettingsModal({ tab: "general" })}
+              aria-label="Studio Settings"
+              data-tooltip={
+                state.cloudSync.configured
+                  ? `Studio Settings · Cloud Sync: ${state.cloudSync.provider.toUpperCase()}`
+                  : "Studio Settings · Channels, Remotion & Cloud Sync"
+              }
+              data-tip-align="right"
+            >
+              <IconSettings size={16} />
+              {state.cloudSync.configured && <span className="icon-btn-dot lime" />}
+            </button>
+          </div>
+
+          <span className="rail-divider" aria-hidden="true" />
+
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowCostRatesModal(true)}
-            title="Configure TTS, music, AI token & render cost rates"
-          >
-            {formatCost(state.growth.costSummary.totalCostUsd, state.costRates)} · {state.costRates.currency}
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={syncingChannels}
-            onClick={() => void handleSyncAllChannels()}
-          >
-            {syncingChannels ? "Syncing..." : "Sync All"}
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void refresh()}>
-            Rescan
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setSettingsModal({ tab: "general" })}
-            title={
-              state.cloudSync.configured
-                ? `Studio Settings · Channels (YT·TT·IG·FB) & Cloud Sync (${state.cloudSync.provider.toUpperCase()})`
-                : "Studio Settings · Channels (YT·TT·IG·FB), Remotion & Cloud Sync"
-            }
-          >
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                background: state.cloudSync.configured ? "var(--accent-lime)" : "var(--ink-muted)",
-                display: "inline-block",
-              }}
-            />
-            <span>Settings</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-primary btn-sm rail-cta has-tip"
+            aria-label="Create new video idea"
+            data-tooltip="New Video Idea / Draft"
+            data-tip-align="right"
             onClick={() => {
               setNewModalInitialDate(undefined)
               setShowNewModal(true)
             }}
           >
-            + New Idea
+            <IconPlus size={14} />
+            <span className="rail-cta-label">New</span>
           </button>
         </div>
       </header>

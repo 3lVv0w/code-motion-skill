@@ -73,4 +73,8 @@ export function syncProjectAssetsToPublic(tutorialRoot: string, projectDir: stri
   if (existsSync(projectMaps)) {
     copyMediaDir(projectMaps, join(publicDir, "maps"), (name) => !name.startsWith("."))
   }
+  const projectClips = join(projectDir, "clips")
+  if (existsSync(projectClips)) {
+    copyMediaDir(projectClips, join(publicDir, "clips"), (name) => !name.startsWith("."))
+  }
 }

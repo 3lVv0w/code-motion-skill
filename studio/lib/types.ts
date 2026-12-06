@@ -259,7 +259,7 @@ export interface ProjectTotals {
 
 export type CostCurrency = "USD" | "THB"
 export type CostMode = "full" | "api-only"
-export type VoiceCostEngine = "auto" | "edge" | "elevenlabs" | "paxa" | "gemini" | "say"
+export type VoiceCostEngine = "auto" | "edge" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local" | "say"
 export type MusicCostProvider =
   | "auto"
   | "procedural"
@@ -280,6 +280,8 @@ export interface CostRates {
   elevenlabsPer1kChars: number
   paxaPer1kChars: number
   geminiPer1kChars: number
+  gcpPer1kChars: number
+  openaiTtsPer1kChars: number
   sayPer1kChars: number
   // Music generation rates (USD)
   proceduralPerTrack: number
@@ -310,11 +312,13 @@ export const COST_RATE_PRESETS: CostRatePreset[] = [
   {
     id: "paid-starter-lean",
     label: "Paid Starter (Lean)",
-    description: "Paxa $0.01 + Gemini TTS $0.015 + ElevenLabs Starter $0.20 + Gemini 2.5 Flash LLM",
+    description: "GCP Chirp 3 (1M free = $0) + Paxa $0.01 + OpenAI/Gemini $0.015 + ElevenLabs $0.20 + Gemini Flash LLM",
     rates: {
       elevenlabsPer1kChars: 0.2,
       paxaPer1kChars: 0.01,
       geminiPer1kChars: 0.015,
+      gcpPer1kChars: 0,
+      openaiTtsPer1kChars: 0.015,
       edgePer1kChars: 0,
       sayPer1kChars: 0,
       sunoPerTrack: 0.05,
@@ -328,11 +332,13 @@ export const COST_RATE_PRESETS: CostRatePreset[] = [
   {
     id: "paid-starter-pro",
     label: "Paid Starter (Pro)",
-    description: "ElevenLabs Starter $0.20 + Paxa $0.01 + Gemini Paid $0.015 + Sonnet/Pro LLM",
+    description: "ElevenLabs $0.20 + GCP Chirp 3 $0.03 + OpenAI/Gemini $0.015 + Paxa $0.01 + Sonnet/Pro LLM",
     rates: {
       elevenlabsPer1kChars: 0.2,
       paxaPer1kChars: 0.01,
       geminiPer1kChars: 0.015,
+      gcpPer1kChars: 0.03,
+      openaiTtsPer1kChars: 0.015,
       edgePer1kChars: 0,
       sayPer1kChars: 0,
       sunoPerTrack: 0.05,
@@ -346,11 +352,13 @@ export const COST_RATE_PRESETS: CostRatePreset[] = [
   {
     id: "free-local",
     label: "Free / Local Tier",
-    description: "Edge/Gemini Free TTS ($0) + Local Procedural Music + Zero Local Render",
+    description: "Edge/Gemini/GCP Free TTS ($0) + Local Procedural Music + Zero Local Render",
     rates: {
       elevenlabsPer1kChars: 0.2,
       paxaPer1kChars: 0,
       geminiPer1kChars: 0,
+      gcpPer1kChars: 0,
+      openaiTtsPer1kChars: 0,
       edgePer1kChars: 0,
       sayPer1kChars: 0,
       sunoPerTrack: 0,

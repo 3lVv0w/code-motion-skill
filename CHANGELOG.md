@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-06
+
+### Added
+
+- **Multi-Engine TTS Expansion — Google Cloud Chirp 3: HD, OpenAI `gpt-4o-mini-tts`, Self-Hosted Local TTS & Smart Fallback Chain (`examples/tutorial/scripts/tts-engines.ts`, `local-tts-server.py`, `setup-local-tts.sh`, `voiceover.ts`, `voiceover-beats.ts`, `narration.ts`, `variant-args.ts`, `examples/tutorial/package.json`)**:
+  - Added `gcp` (Google Cloud Text-to-Speech Chirp 3: HD with auto Thai/English voice detection, API key or OAuth Bearer auth, and Chirp pitch guard), `openai` (OpenAI `gpt-4o-mini-tts` with steerable `instructions` and fast-fail `insufficient_quota` detection), and `local` (self-hosted OpenAI-compatible FastAPI server in `local-tts-server.py` + `setup-local-tts.sh` / `bun run tts:local` / `bun run tts:local:check`, auto-routing Thai text to zero-shot `F5-TTS-TH` and English to Apple Silicon `mlx-audio` Kokoro-82M) alongside `edge`, `elevenlabs`, `paxa`, `gemini`, and `say`.
+  - Added deterministic SHA-256 beat caching (`buildBeatCacheHash`), shared ElevenLabs `429`/`5xx` retry with fast-fail `402` quota detection (`fetchElevenLabsWithRetry`), engine alias normalization (`google-cloud`, `chirp3`, `openai-tts`, `self-hosted`, `f5-tts`, `mlx`), `--force` / `--no-fallback` flags, and configurable `TTS_FALLBACK_CHAIN` failover across configured engines on quota/rate-limit errors.
+  - Added unit tests in `examples/tutorial/tests/core.test.ts` covering GCP/OpenAI/Local request builders, mocked synthesis & quota fast-fail, fallback chain resolution, beat cache hashing, and voiceover CLI flags.
+- **Studio TTS Cost & Services Budget Support (`studio/lib/types.ts`, `studio/lib/cost.ts`, `studio/lib/services-budget.ts`, `studio/src/components/CostRatesModal.tsx`, `studio/src/components/ProjectDrawer.tsx`)**:
+  - Added `gcp`, `openai`, and `local` to `VoiceCostEngine`, added `gcpPer1kChars` (`$0.03/1K`, `$0` in Lean/Free presets) and `openaiTtsPer1kChars` (`$0.015/1K`) to `CostRates` and `CostRatesModal.tsx`, added voice engine options in `ProjectDrawer.tsx`, and added built-in **Google Cloud TTS (Chirp 3 HD)** (`1M chars/mo` free allowance) plus `openai` and `local` (`$0`) usage attribution in `services-budget.ts`.
+  - Expanded `studio/tests/studio.test.ts` to verify GCP/OpenAI/Local cost rates, presets, sanitization, and Services Budget credit/spend attribution.
+- **Project Video Clips Asset Mirroring (`examples/tutorial/scripts/project-paths.ts`, `.gitignore`)**:
+  - Extended `syncProjectAssetsToPublic` to mirror `projects/<id>/clips/` into `examples/tutorial/public/clips/` (excluding dotfiles), ignored `public/clips/` and Python `__pycache__/` in `.gitignore`, and added test coverage in `examples/tutorial/tests/mapcast.test.ts`.
+
+### Changed
+
+- **Compact Studio Broadcast Control Rail & Vector Navigation Icons (`studio/src/components/NavIcons.tsx`, `studio/src/App.tsx`, `studio/src/styles.css`)**:
+  - Redesigned the top Studio control rail with crisp inline SVG icons (`NavIcons.tsx`), instant hover/focus CSS tooltips (`.has-tip`), compact icon-button clusters for Remotion Studio, Cost Rate Card, Sync All, Rescan, and Settings, micro-count badges, and responsive small-screen collapsing.
+
 ## [0.7.5] - 2026-12-06
 
 ### Added

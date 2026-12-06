@@ -10,7 +10,7 @@ import { ASPECT_PRESETS, type AspectRatio, parseAspectRatio } from "../src/confi
 import { detectAiPlatform } from "../src/lib/aiPlatform"
 import { variantName } from "./narration"
 
-const BOOLEAN = new Set(["audio", "estimate", "skip-voice", "square", "vertical", "landscape", "no-normalize", "loop", "srt", "4k", "1080p"])
+const BOOLEAN = new Set(["audio", "estimate", "skip-voice", "square", "vertical", "landscape", "no-normalize", "loop", "srt", "4k", "1080p", "force", "no-fallback"])
 
 export function parseFlags(argv: string[]) {
   const flags: Record<string, string> = {}

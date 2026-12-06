@@ -18,12 +18,13 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { GeminiTtsConfig } from "./gemini-tts"
 import { resolveProjectDir, stripAspectSuffix, syncProjectAssetsToPublic } from "./project-paths"
+import type { GcpTtsConfig, LocalTtsConfig, OpenAiTtsConfig } from "./tts-engines"
 
 export type Beat = { start: number; text: string; chapter?: string }
 export type Hook = { id: string; text: string }
 export type Social = { title?: string; description?: string; tags?: string[] }
 export type NarrationSpec = {
-  engine?: "edge" | "elevenlabs" | "gemini" | "say"
+  engine?: "edge" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local" | "say"
   voice?: string
   locale?: string
   rate?: string
@@ -33,7 +34,11 @@ export type NarrationSpec = {
   hooks?: Hook[]
   social?: Social
   elevenlabs?: { voice?: string; model?: string }
+  paxa?: { voice?: string; model?: string; speed?: number }
   gemini?: GeminiTtsConfig
+  gcp?: GcpTtsConfig
+  openai?: OpenAiTtsConfig
+  local?: LocalTtsConfig
 }
 export type VariantKey = { hook?: string; lang?: string }
 

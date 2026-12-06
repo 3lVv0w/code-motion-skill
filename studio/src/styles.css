@@ -154,24 +154,25 @@ a:hover {
   background: rgba(11, 13, 16, 0.94);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-hairline);
-  padding: 0 20px;
-  height: 58px;
+  padding: 0 18px;
+  height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
 }
 
 .brand-lockup {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   min-width: 0;
+  cursor: default;
 }
 
 .rec-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--accent-signal);
   border: 1px solid rgba(242, 239, 233, 0.35);
@@ -180,65 +181,115 @@ a:hover {
 
 .brand-title {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
 }
 
-.brand-sub {
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-  border-left: 1px solid var(--border-hairline);
-  padding-left: 12px;
-  white-space: nowrap;
-}
-
 .nav-tabs {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
-  height: 100%;
+  background: var(--bg-deck);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 3px;
 }
 
 .nav-tab {
+  position: relative;
   background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--ink-secondary);
-  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--ink-muted);
+  height: 32px;
+  padding: 0 10px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 7px;
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
 .nav-tab:hover {
   color: var(--ink-primary);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nav-tab:focus-visible,
+.icon-btn:focus-visible {
+  outline: 1.5px solid var(--accent-cyan);
+  outline-offset: 1px;
 }
 
 .nav-tab.active {
   color: var(--ink-primary);
-  border-bottom-color: var(--accent-signal);
-  background: rgba(255, 77, 46, 0.06);
+  background: rgba(255, 77, 46, 0.14);
+  border-color: rgba(255, 77, 46, 0.45);
+  padding: 0 12px;
 }
 
-.nav-tab .tab-num {
-  color: var(--ink-muted);
-  font-size: 10px;
-}
-
-.nav-tab.active .tab-num {
+.nav-tab.active svg {
   color: var(--accent-signal);
+}
+
+/* Only show text label on the active view tab; inactive tabs stay clean icon + tooltip */
+.nav-tab .nav-tab-label {
+  display: none;
+  white-space: nowrap;
+}
+
+.nav-tab.active .nav-tab-label {
+  display: inline;
+}
+
+.nav-micro-count {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-micro-count.violet {
+  background: var(--accent-violet-dim);
+  border-color: rgba(167, 139, 250, 0.5);
+  color: var(--accent-violet);
+}
+
+.nav-micro-count.alert {
+  background: var(--accent-signal-dim);
+  border-color: rgba(255, 77, 46, 0.55);
+  color: var(--accent-signal);
+}
+
+.nav-status-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-lime);
+}
+
+.nav-status-dot.amber {
+  background: var(--accent-amber);
+}
+
+.nav-status-dot.signal {
+  background: var(--accent-signal);
 }
 
 .tab-badge {
@@ -272,6 +323,142 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.rail-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.icon-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-panel);
+  text-decoration: none;
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.icon-btn.active-lime {
+  color: var(--accent-lime);
+  border-color: rgba(184, 255, 59, 0.45);
+  background: var(--accent-lime-dim);
+}
+
+.icon-btn-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+
+.icon-btn-dot.lime {
+  background: var(--accent-lime);
+}
+
+.rail-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.rail-cta {
+  height: 34px;
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.icon-pulse {
+  animation: iconPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes iconPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ── Instant Custom Tooltips for Icon Rail ─────────────────── */
+.has-tip {
+  position: relative;
+}
+
+.has-tip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-3px);
+  padding: 5px 9px;
+  border-radius: var(--radius-xs);
+  background: #171d26;
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  white-space: nowrap;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 90;
+}
+
+.has-tip[data-tip-align="left"]::after {
+  left: 0;
+  transform: translateY(-3px);
+}
+
+.has-tip[data-tip-align="right"]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.has-tip:hover::after,
+.has-tip:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.has-tip[data-tip-align="left"]:hover::after,
+.has-tip[data-tip-align="left"]:focus-visible::after,
+.has-tip[data-tip-align="right"]:hover::after,
+.has-tip[data-tip-align="right"]:focus-visible::after {
+  transform: translateY(0);
 }
 
 /* ── Buttons ───────────────────────────────────────────────── */
@@ -2227,8 +2414,14 @@ a:hover {
   .budget-kpi-grid {
     grid-template-columns: 1fr;
   }
-  .brand-sub {
+  .brand-title,
+  .nav-tab.active .nav-tab-label,
+  .rail-cta-label {
     display: none;
+  }
+  .control-rail {
+    padding: 0 10px;
+    gap: 8px;
   }
   .agenda-row {
     flex-wrap: wrap;

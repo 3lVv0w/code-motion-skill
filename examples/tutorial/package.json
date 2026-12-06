@@ -12,6 +12,8 @@
     "thumbnail": "bun scripts/thumbnail.ts",
     "voiceover": "bun scripts/voiceover.ts",
     "voiceover-beats": "bun scripts/voiceover-beats.ts",
+    "tts:local": "bash scripts/setup-local-tts.sh --start",
+    "tts:local:check": "bash scripts/setup-local-tts.sh --check",
     "music": "bun scripts/music.ts",
     "captions": "bun scripts/captions.ts",
     "variants": "bun scripts/variants.ts",

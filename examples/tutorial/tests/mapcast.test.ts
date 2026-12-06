@@ -184,19 +184,22 @@ describe("mapcast integration & video clips", () => {
     })
   })
 
-  test("resolveMapsSpecPath prioritizes vertical/square overrides and syncProjectAssetsToPublic copies maps excluding dotfiles", () => {
+  test("resolveMapsSpecPath prioritizes vertical/square overrides and syncProjectAssetsToPublic copies maps & clips excluding dotfiles", () => {
     const temp = mkdtempSync(join(tmpdir(), "code-motion-mapcast-"))
     try {
       const tutorialRoot = join(temp, "examples/tutorial")
       const projectDir = join(temp, "projects/demo-geo")
       mkdirSync(join(tutorialRoot, "public"), { recursive: true })
       mkdirSync(join(projectDir, "maps/demo-geo"), { recursive: true })
+      mkdirSync(join(projectDir, "clips/demo-geo"), { recursive: true })
 
       writeFileSync(join(projectDir, "maps.json"), JSON.stringify({ clips: [{ name: "a", scene: {} }] }))
       writeFileSync(join(projectDir, "maps-vertical.json"), JSON.stringify({ clips: [{ name: "b", scene: {} }] }))
       writeFileSync(join(projectDir, "maps-square.json"), JSON.stringify({ clips: [{ name: "c", scene: {} }] }))
       writeFileSync(join(projectDir, "maps/demo-geo/intro.mp4"), "fake-mp4")
       writeFileSync(join(projectDir, "maps/demo-geo/.mapcast-cache.json"), "{}")
+      writeFileSync(join(projectDir, "clips/demo-geo/shot-01.mp4"), "fake-clip-mp4")
+      writeFileSync(join(projectDir, "clips/demo-geo/.hidden-clip"), "skip-me")
 
       expect(resolveMapsSpecPath(tutorialRoot, "demo-geo", projectDir)).toBe(join(projectDir, "maps.json"))
       expect(resolveMapsSpecPath(tutorialRoot, "demo-geo-vertical", projectDir)).toBe(
@@ -209,6 +212,8 @@ describe("mapcast integration & video clips", () => {
       syncProjectAssetsToPublic(tutorialRoot, projectDir)
       expect(Bun.file(join(tutorialRoot, "public/maps/demo-geo/intro.mp4")).size).toBeGreaterThan(0)
       expect(Bun.file(join(tutorialRoot, "public/maps/demo-geo/.mapcast-cache.json")).size).toBe(0)
+      expect(Bun.file(join(tutorialRoot, "public/clips/demo-geo/shot-01.mp4")).size).toBeGreaterThan(0)
+      expect(Bun.file(join(tutorialRoot, "public/clips/demo-geo/.hidden-clip")).size).toBe(0)
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }

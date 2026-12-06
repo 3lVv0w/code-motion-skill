@@ -56,6 +56,7 @@ import {
   COST_RATE_PRESETS,
   DEFAULT_COST_RATES,
   formatCurrency,
+  sanitizeCostRates,
 } from "../lib/cost"
 import {
   computeTokenEventCostUsd,
@@ -444,16 +445,24 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(full.costPer1kViewsUsd).toBeCloseTo((full.totalUsd / 10000) * 1000, 4)
     expect(full.costPerFollowerUsd).toBeCloseTo(full.totalUsd / 100, 4)
 
-    // Paid Starter defaults cover Paxa Labs ($0.01/1K) & Gemini Paid TTS ($0.015/1K)
+    // Paid Starter defaults cover Paxa ($0.01/1K), Gemini ($0.015/1K), GCP Chirp 3 ($0.03/1K), & OpenAI TTS ($0.015/1K)
     const paidTts = calculateProjectCost({
       signals: {
         narrationSpecs: [
           {
             engine: "paxa",
-            cast: { gem: { engine: "gemini" } },
+            cast: {
+              gem: { engine: "gemini" },
+              gcp: { engine: "gcp" },
+              oa: { engine: "openai" },
+              loc: { engine: "local" },
+            },
             beats: [
               { text: "ก".repeat(1000) }, // 1000 chars @ $0.01 = $0.01
               { speaker: "gem", text: "a".repeat(1000) }, // 1000 chars @ $0.015 = $0.015
+              { speaker: "gcp", text: "ข".repeat(1000) }, // 1000 chars @ $0.03 = $0.03
+              { speaker: "oa", text: "b".repeat(1000) }, // 1000 chars @ $0.015 = $0.015
+              { speaker: "loc", text: "ค".repeat(1000) }, // 1000 chars @ $0.00 = $0.00
             ],
           },
         ],
@@ -469,13 +478,41 @@ describe("code-motion Studio scanner & analytics", () => {
       totals: emptyTotals,
       rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
     })
-    expect(paidTts.voiceoverUsd).toBeCloseTo(0.025, 4)
-    expect(paidTts.apiOnlyUsd).toBeCloseTo(0.025, 4)
+    expect(paidTts.voiceoverUsd).toBeCloseTo(0.07, 4)
+    expect(paidTts.apiOnlyUsd).toBeCloseTo(0.07, 4)
+
+    // Forced local TTS engine produces $0 voiceover cost even on legacy signal fallback
+    const localLegacy = calculateProjectCost({
+      signals: {
+        narrationSpecs: [],
+        hasVoice: true,
+        hasScore: false,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 0,
+      },
+      durationSec: 30,
+      fps: 60,
+      mp4s: [],
+      totals: emptyTotals,
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+      override: { voiceEngine: "local" },
+    })
+    expect(localLegacy.voiceoverUsd).toBe(0)
+    expect(localLegacy.voiceEngine).toBe("local")
+
+    // sanitizeCostRates preserves & clamps gcpPer1kChars and openaiTtsPer1kChars
+    const sanitizedTtsRates = sanitizeCostRates({ gcpPer1kChars: 0.045, openaiTtsPer1kChars: -5 })
+    expect(sanitizedTtsRates.gcpPer1kChars).toBe(0.045)
+    expect(sanitizedTtsRates.openaiTtsPer1kChars).toBe(DEFAULT_COST_RATES.openaiTtsPer1kChars)
+
     expect(COST_RATE_PRESETS.map((p) => p.id)).toEqual([
       "paid-starter-lean",
       "paid-starter-pro",
       "free-local",
     ])
+    expect(COST_RATE_PRESETS.find((p) => p.id === "paid-starter-lean")?.rates.gcpPer1kChars).toBe(0)
+    expect(COST_RATE_PRESETS.find((p) => p.id === "paid-starter-pro")?.rates.gcpPer1kChars).toBe(0.03)
 
     // Switching to api-only mode excludes estimated AI tokens & local render
     const apiOnly = calculateProjectCost({
@@ -1401,6 +1438,82 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(deleteCustomServiceBudget(data, "kling-ai")).toBe(true)
     expect(sanitizeServiceBudgetSettings(data.serviceBudget).services["kling-ai"]).toBeUndefined()
     expect(DEFAULT_SERVICE_BUDGET_SETTINGS.totalBudgetUsd).toBe(50)
+
+    // Built-in GCP Chirp 3 HD, OpenAI TTS, and Local ($0 -> edge bucket) voiceover attribution
+    const gcpCost = calculateProjectCost({
+      signals: {
+        narrationSpecs: [{ engine: "gcp", beats: [{ text: "ก".repeat(2000) }] }],
+        hasVoice: true,
+        hasScore: false,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 0,
+      },
+      durationSec: 20,
+      fps: 60,
+      mp4s: [],
+      totals: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        saves: 0,
+        followersGained: 0,
+        engagementRate: 0,
+        followersPer1k: 0,
+        avgWatchPercent: null,
+        avgCtrPercent: null,
+        platformsPublished: [],
+      },
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+    const localCost = calculateProjectCost({
+      signals: {
+        narrationSpecs: [{ engine: "local", beats: [{ text: "ข".repeat(1500) }] }],
+        hasVoice: true,
+        hasScore: false,
+        hasMusicMp3: false,
+        hasLyrics: false,
+        authoredChars: 0,
+      },
+      durationSec: 20,
+      fps: 60,
+      mp4s: [],
+      totals: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        saves: 0,
+        followersGained: 0,
+        engagementRate: 0,
+        followersPer1k: 0,
+        avgWatchPercent: null,
+        avgCtrPercent: null,
+        platformsPublished: [],
+      },
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+    const gcpProj = { ...mockProject, id: "gcp-demo", cost: gcpCost }
+    const localProj = { ...mockProject, id: "local-demo", cost: localCost }
+    const ttsSummary = buildServiceBudgetSummary(
+      REPO_ROOT,
+      [gcpProj, localProj],
+      buildCostSummary([gcpProj, localProj]),
+      DEFAULT_COST_RATES,
+      DEFAULT_SERVICE_BUDGET_SETTINGS,
+      { GOOGLE_CLOUD_TTS_API_KEY: "gcp-key" }
+    )
+    const gcpSvc = ttsSummary.services.find((s) => s.id === "gcp")!
+    expect(gcpSvc).toBeDefined()
+    expect(gcpSvc.configured).toBe(true)
+    expect(gcpSvc.usedCredits).toBe(2000)
+    expect(gcpSvc.remainingCredits).toBe(998_000)
+    expect(gcpSvc.totalSpendUsd).toBeCloseTo(0.06, 4)
+
+    const edgeSvc = ttsSummary.services.find((s) => s.id === "edge")!
+    expect(edgeSvc.usedCredits).toBe(1500)
+    expect(edgeSvc.totalSpendUsd).toBe(0)
   })
 
   test("Google Drive sync supports OAuth PKCE helpers, folder URL parsing, and incremental Drive v3 push/pull", async () => {

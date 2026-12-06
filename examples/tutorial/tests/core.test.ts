@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 import { buildTrack, localeOf, parseEdgeMetadata, parseElevenAlignment, tokenize } from "../scripts/captions-lib"
@@ -15,8 +16,27 @@ import { computeInkBounds } from "../scripts/inkbox"
 import { baseLang, hasNarration, loadSpec, variantFiles, variantName } from "../scripts/narration"
 import { stripAspectSuffix } from "../scripts/project-paths"
 import { appendBrandFooter, parseArgs } from "../scripts/social-utils"
-import { parseVariantArgs } from "../scripts/variant-args"
-import { buildMixFilter, resolveBeatVoice, type NarrationSpec } from "../scripts/voiceover"
+import {
+  buildBeatCacheHash,
+  buildGcpTtsRequest,
+  buildLocalTtsRequest,
+  buildOpenAiTtsRequest,
+  DEFAULT_GCP_TTS_VOICE_EN,
+  DEFAULT_GCP_TTS_VOICE_TH,
+  DEFAULT_LOCAL_TTS_MODEL,
+  DEFAULT_LOCAL_TTS_VOICE,
+  DEFAULT_OPENAI_TTS_MODEL,
+  DEFAULT_OPENAI_TTS_VOICE,
+  fetchElevenLabsWithRetry,
+  isQuotaOrRateLimitError,
+  normalizeTtsEngineAlias,
+  resolveTtsFallbackChain,
+  synthesizeGcpClip,
+  synthesizeLocalClip,
+  synthesizeOpenAiClip,
+} from "../scripts/tts-engines"
+import { parseFlags, parseVariantArgs } from "../scripts/variant-args"
+import { buildMixFilter, resolveBeatVoice, VALID_VOICE_ENGINES, type NarrationSpec } from "../scripts/voiceover"
 import { resolveVoiceoverBeatsEngine, resolveVoiceoverBeatsVoice } from "../scripts/voiceover-beats"
 import { ASPECT_PRESETS, parseAspectRatio } from "../src/config"
 import { drawBrandOverlay, resolveBrandOverlay } from "../src/lib/brandOverlay"
@@ -707,6 +727,15 @@ describe("voiceover multi-character cast", () => {
     expect(resolveVoiceoverBeatsEngine({ engine: "gemini" })).toBe("gemini")
     expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
     expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini")).toBe("gemini")
+    expect(resolveVoiceoverBeatsEngine({}, "gcp")).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "google-cloud")).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "chirp3")).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "openai")).toBe("openai")
+    expect(resolveVoiceoverBeatsEngine({}, "paxa")).toBe("paxa")
+    expect(resolveVoiceoverBeatsEngine({}, "local")).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "self-hosted")).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "f5-tts")).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "mlx")).toBe("local")
     expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
 
     expect(
@@ -714,8 +743,220 @@ describe("voiceover multi-character cast", () => {
     ).toBe("custom-voice-id")
     expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
     expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("gcp", {}, "th-TH")).toBe(DEFAULT_GCP_TTS_VOICE_TH)
+    expect(resolveVoiceoverBeatsVoice("gcp", {}, "en-US")).toBe(DEFAULT_GCP_TTS_VOICE_EN)
+    expect(resolveVoiceoverBeatsVoice("paxa", {}, "th-TH")).toBe("khanomkrok")
+    expect(resolveVoiceoverBeatsVoice("paxa", { paxa: { voice: "somchai" } }, "th-TH")).toBe("somchai")
+    expect(resolveVoiceoverBeatsVoice("openai", {}, "en-US")).toBe(DEFAULT_OPENAI_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("local", {}, "th-TH")).toBe(DEFAULT_LOCAL_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("local", { local: { voice: "narrator" } }, "th-TH")).toBe("narrator")
     expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
     expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
+  })
+
+  test("builds GCP Chirp 3 HD & OpenAI TTS requests, quota classifier, cache hash, and smart fallback chain", () => {
+    // GCP Chirp 3 HD auto-selects Thai voice from Thai text and strips unsupported pitch on Chirp voices
+    const gcpTh = buildGcpTtsRequest({
+      text: "สวัสดีสงกรานต์",
+      speakingRate: 1.1,
+      pitch: -2,
+    })
+    expect(gcpTh.voice).toBe(DEFAULT_GCP_TTS_VOICE_TH)
+    expect(gcpTh.languageCode).toBe("th-TH")
+    expect(gcpTh.body.audioConfig.audioEncoding).toBe("MP3")
+    expect(gcpTh.body.audioConfig.speakingRate).toBe(1.1)
+    expect(gcpTh.body.audioConfig.pitch).toBeUndefined()
+
+    const gcpNeural = buildGcpTtsRequest({
+      text: "Hello world",
+      voice: "en-US-Neural2-D",
+      pitch: -2,
+    })
+    expect(gcpNeural.languageCode).toBe("en-US")
+    expect(gcpNeural.body.audioConfig.pitch).toBe(-2)
+
+    // OpenAI gpt-4o-mini-tts attaches instructions; legacy tts-1 omits instructions
+    const oaMini = buildOpenAiTtsRequest({
+      text: "สวัสดีครับ",
+      instructions: "Warm energetic Thai narrator",
+      speed: 1.05,
+    })
+    expect(oaMini.model).toBe(DEFAULT_OPENAI_TTS_MODEL)
+    expect(oaMini.voice).toBe(DEFAULT_OPENAI_TTS_VOICE)
+    expect(oaMini.body.instructions).toBe("Warm energetic Thai narrator")
+    expect(oaMini.body.speed).toBe(1.05)
+
+    const oaLegacy = buildOpenAiTtsRequest({
+      text: "Hello",
+      model: "tts-1",
+      instructions: "Should not be sent on tts-1",
+    })
+    expect(oaLegacy.body.instructions).toBeUndefined()
+
+    // Voiceover beat resolution for gcp & openai
+    const beatGcp = resolveBeatVoice(spec, spec.beats[0], "gcp")
+    expect(beatGcp.engine).toBe("gcp")
+    expect(beatGcp.voice).toBe(DEFAULT_GCP_TTS_VOICE_TH)
+    expect(beatGcp.model).toBe("chirp3-hd")
+    expect(beatGcp.languageCode).toBe("th-TH")
+
+    const beatOa = resolveBeatVoice(spec, spec.beats[0], "openai")
+    expect(beatOa.engine).toBe("openai")
+    expect(beatOa.model).toBe(DEFAULT_OPENAI_TTS_MODEL)
+    expect(beatOa.instructions).toBe("Low, suspenseful Thai storyteller")
+
+    // Self-hosted local TTS request builder, URL normalization, speed clamping & beat resolution
+    const localReq = buildLocalTtsRequest({
+      url: "http://127.0.0.1:8880",
+      text: "สวัสดีปีใหม่ไทย",
+      voice: "narrator",
+      speed: 9.0,
+      refAudio: "/tmp/narrator.wav",
+      refText: "ตัวอย่างเสียง",
+    })
+    expect(localReq.url).toBe("http://127.0.0.1:8880/v1/audio/speech")
+    expect(localReq.model).toBe(DEFAULT_LOCAL_TTS_MODEL)
+    expect(localReq.body.speed).toBe(4.0)
+    expect(localReq.body.ref_audio).toBe("/tmp/narrator.wav")
+    expect(localReq.body.ref_text).toBe("ตัวอย่างเสียง")
+    expect(buildLocalTtsRequest({ url: "http://127.0.0.1:8880/v1/", text: "hi" }).url).toBe(
+      "http://127.0.0.1:8880/v1/audio/speech"
+    )
+    expect(buildLocalTtsRequest({ url: "http://127.0.0.1:8880/v1/audio/speech", text: "hi" }).url).toBe(
+      "http://127.0.0.1:8880/v1/audio/speech"
+    )
+
+    // Engine alias normalization
+    expect(normalizeTtsEngineAlias("google-cloud")).toBe("gcp")
+    expect(normalizeTtsEngineAlias("Chirp3")).toBe("gcp")
+    expect(normalizeTtsEngineAlias("openai-tts")).toBe("openai")
+    expect(normalizeTtsEngineAlias("self-hosted")).toBe("local")
+    expect(normalizeTtsEngineAlias("selfhosted")).toBe("local")
+    expect(normalizeTtsEngineAlias("f5-tts")).toBe("local")
+    expect(normalizeTtsEngineAlias("mlx")).toBe("local")
+
+    const beatLocal = resolveBeatVoice(spec, spec.beats[0], "local")
+    expect(beatLocal.engine).toBe("local")
+    expect(beatLocal.voice).toBe("narrator")
+    expect(beatLocal.model).toBe(DEFAULT_LOCAL_TTS_MODEL)
+
+    // Quota / rate-limit error detection
+    expect(isQuotaOrRateLimitError(new Error("Gemini TTS 429: RESOURCE_EXHAUSTED"))).toBe(true)
+    expect(isQuotaOrRateLimitError(new Error("ElevenLabs 402 (quota/plan limit)"))).toBe(true)
+    expect(isQuotaOrRateLimitError(new Error("HTTP 404 Not Found"))).toBe(false)
+
+    // Smart fallback chain respects TTS_FALLBACK_CHAIN, aliases, and configured credentials
+    const customChain = resolveTtsFallbackChain("paxa", VALID_VOICE_ENGINES, {
+      TTS_FALLBACK_CHAIN: "paxa -> google-cloud -> openai-tts -> f5-tts -> elevenlabs -> edge",
+      GOOGLE_CLOUD_TTS_API_KEY: "gcp-key",
+      OPENAI_API_KEY: "oa-key",
+      LOCAL_TTS_URL: "http://127.0.0.1:8880/v1",
+      // ELEVENLABS_API_KEY intentionally omitted
+    })
+    expect(customChain).toEqual(["gcp", "openai", "local", "edge"])
+
+    const defaultChain = resolveTtsFallbackChain("gemini", VALID_VOICE_ENGINES, {
+      PAXALABS_API_KEY: "px-key",
+      GOOGLE_CLOUD_TTS_API_KEY: "gcp-key",
+      LOCAL_TTS_URL: "http://127.0.0.1:8880/v1",
+    })
+    expect(defaultChain).toEqual(["gcp", "paxa", "local", "edge"])
+
+    // Deterministic SHA-256 beat cache hash independent of key order
+    const h1 = buildBeatCacheHash({ engine: "gcp", voice: "th-TH-Chirp3-HD-Kore", text: "สวัสดี" })
+    const h2 = buildBeatCacheHash({ text: "สวัสดี", voice: "th-TH-Chirp3-HD-Kore", engine: "gcp" })
+    const h3 = buildBeatCacheHash({ engine: "gcp", voice: "th-TH-Chirp3-HD-Kore", text: "เปลี่ยนข้อความ" })
+    expect(h1).toBe(h2)
+    expect(h1).not.toBe(h3)
+  })
+
+  test("synthesizes GCP, OpenAI, Local TTS clips and fails fast on ElevenLabs/OpenAI quota errors", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cm-tts-engines-"))
+    const origFetch = globalThis.fetch
+    try {
+      const seenRequests: Array<{ url: string; headers: Record<string, string>; body: any }> = []
+      const fakeMp3 = Buffer.alloc(256, 0xaa)
+
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined
+        seenRequests.push({ url, headers, body })
+
+        if (url.includes("texttospeech.googleapis.com")) {
+          return new Response(JSON.stringify({ audioContent: fakeMp3.toString("base64") }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        }
+        if (url.includes("api.openai.com")) {
+          if (body?.input === "trigger-quota") {
+            return new Response(JSON.stringify({ error: { code: "insufficient_quota" } }), { status: 429 })
+          }
+          return new Response(fakeMp3, { status: 200, headers: { "Content-Type": "audio/mpeg" } })
+        }
+        if (url.includes("127.0.0.1:8880")) {
+          if (body?.input === "empty-audio") {
+            return new Response(Buffer.from("tiny"), { status: 200, headers: { "Content-Type": "audio/mpeg" } })
+          }
+          return new Response(fakeMp3, { status: 200, headers: { "Content-Type": "audio/mpeg" } })
+        }
+        if (url.includes("api.elevenlabs.io")) {
+          return new Response(JSON.stringify({ detail: { status: "quota_exceeded" } }), { status: 402 })
+        }
+        return new Response("Not found", { status: 404 })
+      }) as unknown as typeof fetch
+
+      // GCP TTS with API key writes decoded MP3 bytes
+      const gcpOut = join(tmp, "gcp.mp3")
+      await synthesizeGcpClip({ text: "สวัสดี", out: gcpOut, apiKey: "gcp-test-key" })
+      expect(readFileSync(gcpOut)).toEqual(fakeMp3)
+      expect(seenRequests.at(-1)?.headers["X-Goog-Api-Key"]).toBe("gcp-test-key")
+
+      // GCP TTS with OAuth access token attaches Bearer + X-Goog-User-Project
+      await synthesizeGcpClip({
+        text: "Hello",
+        out: gcpOut,
+        accessToken: "ya29.token",
+        projectId: "my-proj",
+      })
+      expect(seenRequests.at(-1)?.headers.Authorization).toBe("Bearer ya29.token")
+      expect(seenRequests.at(-1)?.headers["X-Goog-User-Project"]).toBe("my-proj")
+
+      // OpenAI TTS writes MP3 and fails fast on insufficient_quota (1 attempt only)
+      const oaOut = join(tmp, "openai.mp3")
+      await synthesizeOpenAiClip({ text: "Hello world", out: oaOut, apiKey: "sk-test" })
+      expect(readFileSync(oaOut)).toEqual(fakeMp3)
+
+      const countBeforeOaQuota = seenRequests.length
+      await expect(
+        synthesizeOpenAiClip({ text: "trigger-quota", out: oaOut, apiKey: "sk-test" })
+      ).rejects.toThrow(/quota exceeded/i)
+      expect(seenRequests.length - countBeforeOaQuota).toBe(1)
+
+      // Local TTS writes MP3 and rejects empty <128-byte responses
+      const localOut = join(tmp, "local.mp3")
+      await synthesizeLocalClip({
+        url: "http://127.0.0.1:8880",
+        text: "ทดสอบเสียงไทย",
+        out: localOut,
+        voice: "narrator",
+      })
+      expect(readFileSync(localOut)).toEqual(fakeMp3)
+      await expect(
+        synthesizeLocalClip({ url: "http://127.0.0.1:8880", text: "empty-audio", out: localOut })
+      ).rejects.toThrow(/empty audio/i)
+
+      // ElevenLabs helper fails fast on 402 quota_exceeded without sleeping/retrying
+      const countBeforeEl = seenRequests.length
+      await expect(
+        fetchElevenLabsWithRetry("https://api.elevenlabs.io/v1/text-to-speech/abc", "el-key", { text: "hi" })
+      ).rejects.toThrow(/quota\/plan limit/i)
+      expect(seenRequests.length - countBeforeEl).toBe(1)
+    } finally {
+      globalThis.fetch = origFetch
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   test("builds Gemini TTS REST request and parses PCM/quota helpers", () => {
@@ -1094,6 +1335,12 @@ describe("layout.js, sfx.js, variants and captions alignment", () => {
 
     const parsedCustomDims = parseVariantArgs(["tutorial", "--width", "2560", "--height", "1440"])
     expect(parsedCustomDims.dimensions).toEqual({ width: 2560, height: 1440 })
+
+    const parsedVoiceFlags = parseFlags(["--force", "--no-fallback", "--engine", "local", "tutorial"])
+    expect(parsedVoiceFlags.flags.force).toBe("true")
+    expect(parsedVoiceFlags.flags["no-fallback"]).toBe("true")
+    expect(parsedVoiceFlags.flags.engine).toBe("local")
+    expect(parsedVoiceFlags.positional).toEqual(["tutorial"])
 
     expect(() => parseVariantArgs(["tutorial", "--aspect", "4:3"])).toThrow(/Unsupported --aspect/)
 

@@ -1815,6 +1815,9 @@ export function ProjectDrawer({
                       <option value="elevenlabs">ElevenLabs</option>
                       <option value="paxa">Paxa Labs</option>
                       <option value="gemini">Gemini TTS</option>
+                      <option value="gcp">Google Cloud Chirp 3 HD</option>
+                      <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
+                      <option value="local">Local Self-Hosted TTS (Free · $0)</option>
                       <option value="say">macOS Say (Free)</option>
                     </select>
                   </div>

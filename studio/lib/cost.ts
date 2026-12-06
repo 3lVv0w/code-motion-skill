@@ -36,6 +36,8 @@ export const DEFAULT_COST_RATES: CostRates = {
   elevenlabsPer1kChars: 0.2, // ElevenLabs Starter ($6/mo for 30K credits; Flash/Turbo auto-weighted 0.5× = $0.10/1K)
   paxaPer1kChars: 0.01, // Paxa Labs Starter ($6/mo) / Refill ($10 for 10K credits @ 10 credits/1K chars)
   geminiPer1kChars: 0.015, // Google Gemini 3.8 Flash TTS paid tier (~$0.015/1K chars)
+  gcpPer1kChars: 0.03, // Google Cloud TTS Chirp 3: HD ($0 for first 1M chars/mo free tier, $0.03/1K after)
+  openaiTtsPer1kChars: 0.015, // OpenAI gpt-4o-mini-tts (~$0.015/min ≈ $0.015/1K chars)
   sayPer1kChars: 0,
   // Music generation rates (USD)
   proceduralPerTrack: 0,
@@ -53,7 +55,7 @@ export const DEFAULT_COST_RATES: CostRates = {
   renderPer1kFrames: 0.005,
 }
 
-const VALID_VOICE_ENGINES = new Set<VoiceCostEngine>(["auto", "edge", "elevenlabs", "paxa", "gemini", "say"])
+const VALID_VOICE_ENGINES = new Set<VoiceCostEngine>(["auto", "edge", "elevenlabs", "paxa", "gemini", "gcp", "openai", "local", "say"])
 const VALID_MUSIC_PROVIDERS = new Set<MusicCostProvider>([
   "auto",
   "procedural",
@@ -102,6 +104,8 @@ export function sanitizeCostRates(raw?: Partial<CostRates> | null): CostRates {
     elevenlabsPer1kChars: clampNonNeg(raw.elevenlabsPer1kChars, base.elevenlabsPer1kChars, 100),
     paxaPer1kChars: clampNonNeg(raw.paxaPer1kChars, base.paxaPer1kChars, 100),
     geminiPer1kChars: clampNonNeg(raw.geminiPer1kChars, base.geminiPer1kChars, 100),
+    gcpPer1kChars: clampNonNeg(raw.gcpPer1kChars, base.gcpPer1kChars, 100),
+    openaiTtsPer1kChars: clampNonNeg(raw.openaiTtsPer1kChars, base.openaiTtsPer1kChars, 100),
     sayPer1kChars: clampNonNeg(raw.sayPer1kChars, base.sayPer1kChars, 100),
     proceduralPerTrack: clampNonNeg(raw.proceduralPerTrack, base.proceduralPerTrack, 100),
     acestepPerTrack: clampNonNeg(raw.acestepPerTrack, base.acestepPerTrack, 100),
@@ -187,11 +191,17 @@ export interface RawNarrationCostInput {
         elevenlabs?: { voice?: string; model?: string }
         paxa?: { voice?: string; model?: string }
         gemini?: { voice?: string; model?: string; style?: string }
+        gcp?: { voice?: string; languageCode?: string }
+        openai?: { voice?: string; model?: string }
+        local?: { voice?: string; model?: string }
       }
   >
   elevenlabs?: { voice?: string; model?: string }
   paxa?: { voice?: string; model?: string }
   gemini?: { voice?: string; model?: string; style?: string }
+  gcp?: { voice?: string; languageCode?: string }
+  openai?: { voice?: string; model?: string }
+  local?: { voice?: string; model?: string }
   beats?: Array<{
     text?: string
     speaker?: string
@@ -199,6 +209,9 @@ export interface RawNarrationCostInput {
     elevenlabs?: { voice?: string; model?: string }
     paxa?: { voice?: string; model?: string }
     gemini?: { voice?: string; model?: string; style?: string }
+    gcp?: { voice?: string; languageCode?: string }
+    openai?: { voice?: string; model?: string }
+    local?: { voice?: string; model?: string }
   }>
 }
 
@@ -375,6 +388,12 @@ function rateForVoiceEngine(engine: string, model: string, rates: CostRates): nu
       return rates.paxaPer1kChars
     case "gemini":
       return rates.geminiPer1kChars
+    case "gcp":
+      return rates.gcpPer1kChars
+    case "openai":
+      return rates.openaiTtsPer1kChars
+    case "local":
+      return 0
     case "say":
       return rates.sayPer1kChars
     case "edge":
@@ -427,6 +446,21 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
           profile?.gemini?.model ??
           spec.gemini?.model ??
           "gemini-3.8-flash-tts"
+      } else if (engine === "gcp") {
+        const gcpVoice = beat.gcp?.voice ?? profile?.gcp?.voice ?? spec.gcp?.voice ?? "chirp3-hd"
+        model = /chirp3/i.test(gcpVoice) ? "chirp3-hd" : gcpVoice
+      } else if (engine === "openai") {
+        model =
+          beat.openai?.model ??
+          profile?.openai?.model ??
+          spec.openai?.model ??
+          "gpt-4o-mini-tts"
+      } else if (engine === "local") {
+        model =
+          beat.local?.model ??
+          profile?.local?.model ??
+          spec.local?.model ??
+          "local-tts"
       }
       if (model) modelsUsed.add(model)
 
@@ -445,7 +479,7 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
     voiceModel = modelsUsed.size > 0 ? Array.from(modelsUsed).join(", ") : undefined
   } else if (signals.hasVoice) {
     voiceEngine = forcedVoiceEngine ?? "legacy"
-    if (forcedVoiceEngine && forcedVoiceEngine !== "edge" && forcedVoiceEngine !== "say") {
+    if (forcedVoiceEngine && forcedVoiceEngine !== "edge" && forcedVoiceEngine !== "say" && forcedVoiceEngine !== "local") {
       // ~14 chars/sec spoken estimate when user forces a paid TTS engine on legacy audio without narration.json
       const estChars = Math.round((durationSec ?? 45) * 14)
       voiceChars = estChars
@@ -454,7 +488,11 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
           ? "eleven_multilingual_v2"
           : forcedVoiceEngine === "gemini"
             ? "gemini-3.8-flash-tts"
-            : "paxa-tts-flash-v2"
+            : forcedVoiceEngine === "gcp"
+              ? "chirp3-hd"
+              : forcedVoiceEngine === "openai"
+                ? "gpt-4o-mini-tts"
+                : "paxa-tts-flash-v2"
       voiceModel = model
       voiceoverUsd = (estChars / 1000) * rateForVoiceEngine(forcedVoiceEngine, model, rates) * voiceRuns
     }
@@ -466,6 +504,8 @@ export function calculateProjectCost(input: CalculateProjectCostInput): ProjectC
   const voiceIsApi =
     voiceEngine.includes("elevenlabs") ||
     voiceEngine.includes("paxa") ||
+    voiceEngine.includes("openai") ||
+    (voiceEngine.includes("gcp") && voiceoverUsd > 0) ||
     (voiceEngine.includes("gemini") && voiceoverUsd > 0) ||
     voiceoverUsd > 0
 
