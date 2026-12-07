@@ -15,8 +15,9 @@ import type {
 } from "../../lib/types"
 import { api } from "../api"
 import { ChannelHubModal } from "./ChannelHubModal"
+import { VoiceCloneLab } from "./VoiceCloneLab"
 
-export type SettingsTabId = "general" | "channels" | "remotion" | "cloud" | "integrations"
+export type SettingsTabId = "general" | "channels" | "remotion" | "voices" | "cloud" | "integrations"
 
 interface Props {
   initialTab?: SettingsTabId
@@ -498,17 +499,24 @@ export function SettingsModal({
           </button>
           <button
             type="button"
+            className={`drawer-tab ${tab === "voices" ? "active" : ""}`}
+            onClick={() => setTab("voices")}
+          >
+            04 Voice Clone ({localTts.voices?.length ?? 0})
+          </button>
+          <button
+            type="button"
             className={`drawer-tab ${tab === "cloud" ? "active" : ""}`}
             onClick={() => setTab("cloud")}
           >
-            04 Cloud Storage Sync
+            05 Cloud Storage Sync
           </button>
           <button
             type="button"
             className={`drawer-tab ${tab === "integrations" ? "active" : ""}`}
             onClick={() => setTab("integrations")}
           >
-            05 Integrations ({integrations.filter((i) => i.configured).length}/{integrations.length})
+            06 Integrations ({integrations.filter((i) => i.configured).length}/{integrations.length})
           </button>
         </div>
 
@@ -927,6 +935,15 @@ export function SettingsModal({
                     </>
                   )}
                 </div>
+                <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-lime btn-sm"
+                    onClick={() => setTab("voices")}
+                  >
+                    ● Record / Clone Your Voice →
+                  </button>
+                </div>
                 {localTts.error && (
                   <div className="pill signal" style={{ marginTop: 8, padding: "6px 10px" }}>
                     {localTts.error}
@@ -941,7 +958,18 @@ export function SettingsModal({
             </>
           )}
 
-          {/* PANEL 3: Cloud Storage Sync */}
+          {/* PANEL 4: Voice Clone Studio */}
+          {tab === "voices" && (
+            <VoiceCloneLab
+              localTts={localTts}
+              localTtsBusy={localTtsBusy}
+              onStartLocalTts={onStartLocalTts}
+              onStopLocalTts={onStopLocalTts}
+              onRefreshState={onRefreshState}
+            />
+          )}
+
+          {/* PANEL 5: Cloud Storage Sync */}
           {tab === "cloud" && (
             <>
               <div className="section-card" style={{ padding: 14 }}>
@@ -1567,7 +1595,7 @@ export function SettingsModal({
             </>
           )}
 
-          {tab !== "channels" && (
+          {tab !== "channels" && tab !== "voices" && (
             <div
               style={{
                 display: "flex",

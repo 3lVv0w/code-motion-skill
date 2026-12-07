@@ -1005,6 +1005,16 @@ export interface RemotionStudioStatus {
   logs: string[]
 }
 
+export interface LocalTtsVoiceRecord {
+  name: string
+  fileName: string
+  transcript: string
+  sizeBytes: number
+  durationSec?: number
+  updatedAt: string
+  audioUrl: string
+}
+
 export interface LocalTtsServerStatus {
   status: "stopped" | "starting" | "running" | "error"
   port: number
@@ -1017,7 +1027,9 @@ export interface LocalTtsServerStatus {
   backends?: {
     f5_thai: boolean
     mlx_audio: boolean
+    en_clone?: boolean
   }
+  enCloneModel?: string
   voices?: string[]
   logs: string[]
 }

@@ -1,7 +1,23 @@
-import { existsSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
-import type { LocalTtsServerStatus } from "./types"
+import { execFileSync } from "node:child_process"
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { basename, extname, join, resolve } from "node:path"
+import type { LocalTtsServerStatus, LocalTtsVoiceRecord } from "./types"
 
 const FALLBACK_PORT = 8880
 const MAX_LOG_LINES = 120
@@ -86,7 +102,8 @@ export function buildLocalTtsChildEnv(port: number, voicesDir: string): Record<s
 
 export interface LocalTtsHealthResponse {
   ok: true
-  backends: { f5_thai?: boolean; mlx_audio?: boolean }
+  backends: { f5_thai?: boolean; mlx_audio?: boolean; en_clone?: boolean }
+  en_clone_model?: string
   voices: string[]
 }
 
@@ -195,6 +212,10 @@ function applyHealth(health: LocalTtsHealthResponse) {
   activeState.backends = {
     f5_thai: Boolean(health.backends.f5_thai),
     mlx_audio: Boolean(health.backends.mlx_audio),
+    en_clone: Boolean(health.backends.en_clone ?? health.backends.mlx_audio),
+  }
+  if (typeof health.en_clone_model === "string" && health.en_clone_model.trim()) {
+    activeState.enCloneModel = health.en_clone_model.trim()
   }
   activeState.voices = health.voices.map((v) => String(v))
 }
@@ -208,13 +229,18 @@ export function getLocalTtsStatusSync(
       ? preferredPort
       : activeState.port || resolveDefaultLocalTtsPort()
   const resolvedUrl = buildLocalTtsBaseUrl(resolvedPort)
+  const voices = activeState.voices
+    ? [...activeState.voices]
+    : repoRoot
+      ? listLocalTtsVoiceNamesFast(repoRoot)
+      : undefined
   return {
     ...activeState,
     port: resolvedPort,
     url: resolvedUrl,
     installed: repoRoot ? isLocalTtsInstalled(repoRoot) : activeState.installed,
     logs: [...activeState.logs],
-    ...(activeState.voices ? { voices: [...activeState.voices] } : {}),
+    ...(voices ? { voices } : {}),
     ...(activeState.backends ? { backends: { ...activeState.backends } } : {}),
   }
 }
@@ -554,4 +580,449 @@ export async function stopLocalTtsServerAsync(timeoutMs = 2000): Promise<LocalTt
   }
 
   return getLocalTtsStatusSync()
+}
+
+// ---------------------------------------------------------------------------
+// Voice sample library management ($LOCAL_TTS_VOICES_DIR)
+// ---------------------------------------------------------------------------
+
+const VOICE_AUDIO_EXTS = [".wav", ".mp3", ".m4a", ".flac"] as const
+const SAFE_VOICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/
+const SAFE_PREVIEW_MODEL_ALIASES = new Set(["auto", "f5-tts-th", "qwen3-tts", "kokoro"])
+const SAFE_MLX_REPO_RE = /^mlx-community\/[a-zA-Z0-9._-]+$/
+export const MAX_VOICE_UPLOAD_BYTES = 25 * 1024 * 1024 // 25 MB
+
+export function isValidLocalTtsVoiceName(name: unknown): name is string {
+  return (
+    typeof name === "string" &&
+    SAFE_VOICE_NAME_RE.test(name.trim()) &&
+    !name.includes("..") &&
+    name.trim() !== "." &&
+    name.trim() !== ".."
+  )
+}
+
+export function isAllowedLocalTtsPreviewModel(model: string, enCloneModel?: string): boolean {
+  const trimmed = model.trim()
+  if (!trimmed) return false
+  const lower = trimmed.toLowerCase()
+  if (SAFE_PREVIEW_MODEL_ALIASES.has(lower)) return true
+  if (enCloneModel && trimmed === enCloneModel.trim()) return true
+  return SAFE_MLX_REPO_RE.test(trimmed) && !trimmed.includes("..")
+}
+
+export function sanitizeLocalTtsVoiceName(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 48)
+  return cleaned
+}
+
+function isSafeTargetInVoicesDir(voicesDir: string, candidatePath: string): boolean {
+  const resolvedDir = resolve(voicesDir)
+  const resolvedCandidate = resolve(candidatePath)
+  if (!resolvedCandidate.startsWith(`${resolvedDir}/`)) return false
+  try {
+    const realDir = existsSync(resolvedDir) ? realpathSync(resolvedDir) : resolvedDir
+    if (existsSync(resolvedCandidate)) {
+      const lst = lstatSync(resolvedCandidate)
+      if (lst.isSymbolicLink()) return false
+      const realCandidate = realpathSync(resolvedCandidate)
+      return realCandidate.startsWith(`${realDir}/`)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function writeFileAtomic(destPath: string, data: Uint8Array | string): void {
+  const tmpPath = `${destPath}.${process.pid}.${Date.now()}.tmp`
+  if (typeof data === "string") {
+    writeFileSync(tmpPath, data, "utf8")
+  } else {
+    writeFileSync(tmpPath, data)
+  }
+  renameSync(tmpPath, destPath)
+}
+
+function listLocalTtsVoiceNamesFast(repoRoot: string): string[] {
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  if (!existsSync(voicesDir)) return []
+  const seen = new Set<string>()
+  const names: string[] = []
+  try {
+    for (const entry of readdirSync(voicesDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      if (!entry.isFile()) continue
+      const ext = extname(entry.name).toLowerCase()
+      if (!(VOICE_AUDIO_EXTS as readonly string[]).includes(ext)) continue
+      const stem = entry.name.slice(0, entry.name.length - ext.length)
+      if (!isValidLocalTtsVoiceName(stem) || seen.has(stem)) continue
+      seen.add(stem)
+      names.push(stem)
+    }
+  } catch {
+    return []
+  }
+  return names
+}
+
+function parseWavDurationSec(filePath: string): number | undefined {
+  let fd: number | null = null
+  try {
+    fd = openSync(filePath, "r")
+    const headerBuf = Buffer.alloc(4096)
+    const bytesRead = readSync(fd, headerBuf, 0, headerBuf.length, 0)
+    if (bytesRead < 44) return undefined
+    const buf = headerBuf.subarray(0, bytesRead)
+    if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+      return undefined
+    }
+    let offset = 12
+    let byteRate = 0
+    let dataSize = 0
+    while (offset + 8 <= buf.length) {
+      const chunkId = buf.toString("ascii", offset, offset + 4)
+      const chunkSize = buf.readUInt32LE(offset + 4)
+      const dataStart = offset + 8
+      if (chunkId === "fmt " && dataStart + 12 <= buf.length) {
+        byteRate = buf.readUInt32LE(dataStart + 8)
+      } else if (chunkId === "data") {
+        dataSize = chunkSize
+        break
+      }
+      offset = dataStart + chunkSize + (chunkSize % 2)
+    }
+    if (byteRate > 0 && dataSize > 0) {
+      return Math.round((dataSize / byteRate) * 10) / 10
+    }
+  } catch {
+    // Ignore parse errors
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+  return undefined
+}
+
+function probeDurationSec(filePath: string): number | undefined {
+  if (extname(filePath).toLowerCase() === ".wav") {
+    const wavDur = parseWavDurationSec(filePath)
+    if (wavDur !== undefined) return wavDur
+  }
+  try {
+    const out = execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        filePath,
+      ],
+      { encoding: "utf8", timeout: 3000 }
+    ).trim()
+    const num = Number(out)
+    if (Number.isFinite(num) && num > 0) {
+      return Math.round(num * 10) / 10
+    }
+  } catch {
+    // ffprobe optional
+  }
+  return undefined
+}
+
+function buildVoiceRecord(voicesDir: string, filePath: string): LocalTtsVoiceRecord {
+  const fileName = basename(filePath)
+  const ext = extname(fileName)
+  const name = fileName.slice(0, fileName.length - ext.length)
+  const stat = statSync(filePath)
+  const txtPath = join(voicesDir, `${name}.txt`)
+  let transcript = ""
+  if (existsSync(txtPath)) {
+    try {
+      transcript = readFileSync(txtPath, "utf8").trim()
+    } catch {
+      transcript = ""
+    }
+  }
+  const durationSec = probeDurationSec(filePath)
+  return {
+    name,
+    fileName,
+    transcript,
+    sizeBytes: stat.size,
+    ...(durationSec !== undefined ? { durationSec } : {}),
+    updatedAt: stat.mtime.toISOString(),
+    audioUrl: `/api/local-tts/voices/${encodeURIComponent(name)}/audio?v=${Math.floor(stat.mtimeMs)}`,
+  }
+}
+
+function syncCachedVoiceList(voices: LocalTtsVoiceRecord[]) {
+  activeState.voices = voices.map((v) => v.name)
+}
+
+export function listLocalTtsVoices(repoRoot: string): {
+  voicesDir: string
+  voices: LocalTtsVoiceRecord[]
+} {
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  if (!existsSync(voicesDir)) {
+    return { voicesDir, voices: [] }
+  }
+  const seen = new Set<string>()
+  const records: LocalTtsVoiceRecord[] = []
+  const entries = readdirSync(voicesDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const ext = extname(entry.name).toLowerCase()
+    if (!(VOICE_AUDIO_EXTS as readonly string[]).includes(ext)) continue
+    const stem = entry.name.slice(0, entry.name.length - ext.length)
+    if (!isValidLocalTtsVoiceName(stem) || seen.has(stem)) continue
+    seen.add(stem)
+    const full = join(voicesDir, entry.name)
+    records.push(buildVoiceRecord(voicesDir, full))
+  }
+  syncCachedVoiceList(records)
+  return { voicesDir, voices: records }
+}
+
+export function resolveLocalTtsVoiceAudio(
+  repoRoot: string,
+  voiceName: string
+): { path: string; contentType: string } | null {
+  const name = voiceName.trim()
+  if (!isValidLocalTtsVoiceName(name)) return null
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  const resolvedDir = resolve(voicesDir)
+  for (const ext of VOICE_AUDIO_EXTS) {
+    const candidate = resolve(resolvedDir, `${name}${ext}`)
+    if (!isSafeTargetInVoicesDir(resolvedDir, candidate)) continue
+    if (existsSync(candidate)) {
+      const contentType =
+        ext === ".wav"
+          ? "audio/wav"
+          : ext === ".mp3"
+            ? "audio/mpeg"
+            : ext === ".m4a"
+              ? "audio/mp4"
+              : "audio/flac"
+      return { path: candidate, contentType }
+    }
+  }
+  return null
+}
+
+function prepareVoiceUploadWorkdir(
+  repoRoot: string,
+  opts: {
+    name: string
+    audioBytes: Uint8Array
+    sourceExt?: string
+    transcript?: string
+  }
+) {
+  const name = opts.name.trim()
+  if (!isValidLocalTtsVoiceName(name)) {
+    throw new Error(
+      "Invalid voice name. Use 1-48 letters, numbers, hyphens, underscores, or dots (e.g. my-voice)."
+    )
+  }
+  if (!opts.audioBytes || opts.audioBytes.byteLength === 0) {
+    throw new Error("Audio recording is empty.")
+  }
+  if (opts.audioBytes.byteLength > MAX_VOICE_UPLOAD_BYTES) {
+    throw new Error("Audio file is too large (max 25 MB).")
+  }
+
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  mkdirSync(voicesDir, { recursive: true })
+  const resolvedDir = resolve(voicesDir)
+  const destWav = resolve(resolvedDir, `${name}.wav`)
+  const destTxt = resolve(resolvedDir, `${name}.txt`)
+  if (!isSafeTargetInVoicesDir(resolvedDir, destWav) || !isSafeTargetInVoicesDir(resolvedDir, destTxt)) {
+    throw new Error("Invalid voice target path.")
+  }
+
+  const safeExt =
+    opts.sourceExt && /^\.[a-z0-9]{1,8}$/i.test(opts.sourceExt) ? opts.sourceExt.toLowerCase() : ".webm"
+  const workDir = join(tmpdir(), `cm-voice-upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  mkdirSync(workDir, { recursive: true })
+  const tmpIn = join(workDir, `input${safeExt}`)
+  const tmpOut = join(workDir, "normalized.wav")
+  const ffmpegArgs = [
+    "-y",
+    "-v",
+    "error",
+    "-i",
+    tmpIn,
+    "-ac",
+    "1",
+    "-ar",
+    "24000",
+    "-c:a",
+    "pcm_s16le",
+    "-af",
+    "highpass=f=65",
+    tmpOut,
+  ]
+  return { name, voicesDir, resolvedDir, destWav, destTxt, workDir, tmpIn, tmpOut, ffmpegArgs }
+}
+
+function finalizeVoiceUpload(
+  repoRoot: string,
+  ctx: ReturnType<typeof prepareVoiceUploadWorkdir>,
+  transcript?: string
+): LocalTtsVoiceRecord {
+  const wavBytes = readFileSync(ctx.tmpOut)
+  if (wavBytes.byteLength <= 44) {
+    throw new Error("Converted audio contained no sound samples.")
+  }
+
+  for (const ext of VOICE_AUDIO_EXTS) {
+    if (ext === ".wav") continue
+    const oldPath = resolve(ctx.resolvedDir, `${ctx.name}${ext}`)
+    if (isSafeTargetInVoicesDir(ctx.resolvedDir, oldPath) && existsSync(oldPath)) {
+      try {
+        unlinkSync(oldPath)
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  writeFileAtomic(ctx.destWav, wavBytes)
+  writeFileAtomic(ctx.destTxt, `${(transcript ?? "").trim()}\n`)
+  const record = buildVoiceRecord(ctx.voicesDir, ctx.destWav)
+  listLocalTtsVoices(repoRoot)
+  return record
+}
+
+export function saveLocalTtsVoice(
+  repoRoot: string,
+  opts: {
+    name: string
+    audioBytes: Uint8Array
+    sourceExt?: string
+    transcript?: string
+  }
+): LocalTtsVoiceRecord {
+  const ctx = prepareVoiceUploadWorkdir(repoRoot, opts)
+  try {
+    writeFileSync(ctx.tmpIn, opts.audioBytes)
+    execFileSync("ffmpeg", ctx.ffmpegArgs, { timeout: 30_000 })
+    return finalizeVoiceUpload(repoRoot, ctx, opts.transcript)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(`Failed to normalize voice recording with ffmpeg: ${msg}`)
+  } finally {
+    try {
+      rmSync(ctx.workDir, { recursive: true, force: true })
+    } catch {
+      // Ignore temp cleanup failure
+    }
+  }
+}
+
+export async function saveLocalTtsVoiceAsync(
+  repoRoot: string,
+  opts: {
+    name: string
+    audioBytes: Uint8Array
+    sourceExt?: string
+    transcript?: string
+  }
+): Promise<LocalTtsVoiceRecord> {
+  const ctx = prepareVoiceUploadWorkdir(repoRoot, opts)
+  try {
+    writeFileSync(ctx.tmpIn, opts.audioBytes)
+    const proc = Bun.spawn(["ffmpeg", ...ctx.ffmpegArgs], {
+      stdout: "ignore",
+      stderr: "pipe",
+    })
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        proc.kill("SIGKILL")
+      } catch {
+        // Ignore
+      }
+    }, 30_000)
+    const [stderrText, exitCode] = await Promise.all([
+      new Response(proc.stderr).text().catch(() => ""),
+      proc.exited,
+    ]).finally(() => clearTimeout(timer))
+
+    if (timedOut) {
+      throw new Error("ffmpeg timed out after 30s")
+    }
+    if (exitCode !== 0) {
+      throw new Error(stderrText.trim() || `ffmpeg exited with code ${exitCode}`)
+    }
+    return finalizeVoiceUpload(repoRoot, ctx, opts.transcript)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(`Failed to normalize voice recording with ffmpeg: ${msg}`)
+  } finally {
+    try {
+      rmSync(ctx.workDir, { recursive: true, force: true })
+    } catch {
+      // Ignore temp cleanup failure
+    }
+  }
+}
+
+export function updateLocalTtsVoiceTranscript(
+  repoRoot: string,
+  voiceName: string,
+  transcript: string
+): LocalTtsVoiceRecord {
+  const name = voiceName.trim()
+  const existing = resolveLocalTtsVoiceAudio(repoRoot, name)
+  if (!existing) {
+    throw new Error(`Voice "${name}" not found.`)
+  }
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  const resolvedDir = resolve(voicesDir)
+  const txtPath = resolve(resolvedDir, `${name}.txt`)
+  if (!isSafeTargetInVoicesDir(resolvedDir, txtPath)) {
+    throw new Error("Invalid voice path.")
+  }
+  writeFileAtomic(txtPath, `${transcript.trim()}\n`)
+  return buildVoiceRecord(voicesDir, existing.path)
+}
+
+export function deleteLocalTtsVoice(repoRoot: string, voiceName: string): boolean {
+  const name = voiceName.trim()
+  if (!isValidLocalTtsVoiceName(name)) {
+    throw new Error("Invalid voice name.")
+  }
+  const { voicesDir } = resolveLocalTtsPaths(repoRoot)
+  const resolvedDir = resolve(voicesDir)
+  let deleted = false
+  for (const ext of [...VOICE_AUDIO_EXTS, ".txt"]) {
+    const candidate = resolve(resolvedDir, `${name}${ext}`)
+    if (isSafeTargetInVoicesDir(resolvedDir, candidate) && existsSync(candidate)) {
+      unlinkSync(candidate)
+      deleted = true
+    }
+  }
+  listLocalTtsVoices(repoRoot)
+  return deleted
 }

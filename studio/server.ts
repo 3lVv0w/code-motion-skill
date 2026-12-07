@@ -40,13 +40,22 @@ import {
 import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
 import {
+  deleteLocalTtsVoice,
   getLocalTtsStatus,
   getLocalTtsStatusSync,
+  isAllowedLocalTtsPreviewModel,
   isLocalTtsInstalled,
   isValidLocalTtsPort,
+  isValidLocalTtsVoiceName,
+  listLocalTtsVoices,
+  MAX_VOICE_UPLOAD_BYTES,
+  resolveLocalTtsVoiceAudio,
+  sanitizeLocalTtsVoiceName,
+  saveLocalTtsVoiceAsync,
   startLocalTtsServer,
   stopLocalTtsServer,
   stopLocalTtsServerAsync,
+  updateLocalTtsVoiceTranscript,
 } from "./lib/local-tts"
 import {
   getRemotionStudioStatus,
@@ -86,6 +95,7 @@ import {
   syncLiveServiceCredits,
 } from "./lib/services-budget"
 import {
+  applySyncedPostStatus,
   deleteCustomServiceBudget,
   deleteDraftProject,
   getStudioDataPath,
@@ -395,10 +405,7 @@ function mergeChannelSyncResult(
       const { platform: _p, ...metrics } = syncedPerf
       upsertPlatformPerformance(target, projId, platform, metrics)
     }
-    const existingStatus = target.overrides[projId]?.status
-    if (!existingStatus || existingStatus === "ready-to-review" || existingStatus === "scheduled") {
-      upsertProjectOverride(target, projId, { status: "published" })
-    }
+    applySyncedPostStatus(target, projId, platform, syncedPerf?.publishedAt)
   }
 }
 
@@ -615,6 +622,295 @@ const server = Bun.serve({
       if (pathname === "/api/local-tts/stop" && req.method === "POST") {
         const localTts = stopLocalTtsServer()
         return jsonResponse({ localTts })
+      }
+
+      if (pathname === "/api/local-tts/voices" && req.method === "GET") {
+        const studioData = loadStudioData(DATA_PATH)
+        const { voicesDir, voices } = listLocalTtsVoices(REPO_ROOT)
+        const localTts = await getLocalTtsStatus(REPO_ROOT, studioData.settings.localTts.port)
+        return jsonResponse({ voices, voicesDir, localTts })
+      }
+
+      if (pathname === "/api/local-tts/voices" && req.method === "POST") {
+        try {
+          const contentLength = Number(req.headers.get("content-length") || "0")
+          const maxBodyBytes = Math.ceil(MAX_VOICE_UPLOAD_BYTES * 1.4) + 64 * 1024
+          if (Number.isFinite(contentLength) && contentLength > maxBodyBytes) {
+            return jsonResponse({ error: "Audio upload is too large (max 25 MB)." }, 413)
+          }
+
+          const contentType = (req.headers.get("content-type") || "").toLowerCase()
+          let rawName = ""
+          let transcript = ""
+          let audioBytes: Uint8Array | null = null
+          let sourceExt = ".webm"
+
+          if (contentType.includes("multipart/form-data")) {
+            const form = await req.formData()
+            rawName = String(form.get("name") ?? "")
+            transcript = String(form.get("transcript") ?? "")
+            const file = form.get("audio")
+            if (file instanceof Blob) {
+              if (file.size > MAX_VOICE_UPLOAD_BYTES) {
+                return jsonResponse({ error: "Audio file is too large (max 25 MB)." }, 413)
+              }
+              audioBytes = new Uint8Array(await file.arrayBuffer())
+              const fileName = "name" in file && typeof file.name === "string" ? file.name : ""
+              const extMatch = fileName.match(/(\.[a-z0-9]{1,8})$/i)
+              if (extMatch) {
+                sourceExt = extMatch[1].toLowerCase()
+              } else if (file.type.includes("wav")) {
+                sourceExt = ".wav"
+              } else if (file.type.includes("mp4") || file.type.includes("m4a")) {
+                sourceExt = ".m4a"
+              } else if (file.type.includes("mpeg") || file.type.includes("mp3")) {
+                sourceExt = ".mp3"
+              } else if (file.type.includes("ogg")) {
+                sourceExt = ".ogg"
+              } else if (file.type.includes("flac")) {
+                sourceExt = ".flac"
+              }
+            }
+          } else {
+            const body = (await req.json().catch(() => ({}))) as {
+              name?: string
+              transcript?: string
+              audioBase64?: string
+              mimeType?: string
+            }
+            rawName = String(body.name ?? "")
+            transcript = String(body.transcript ?? "")
+            if (typeof body.audioBase64 === "string" && body.audioBase64.trim()) {
+              const stripped = body.audioBase64.replace(/^data:[^;]+;base64,/, "")
+              if (stripped.length > Math.ceil((MAX_VOICE_UPLOAD_BYTES * 4) / 3) + 4) {
+                return jsonResponse({ error: "Audio file is too large (max 25 MB)." }, 413)
+              }
+              audioBytes = new Uint8Array(Buffer.from(stripped, "base64"))
+              const mt = (body.mimeType || "").toLowerCase()
+              if (mt.includes("wav")) sourceExt = ".wav"
+              else if (mt.includes("mp4") || mt.includes("m4a")) sourceExt = ".m4a"
+              else if (mt.includes("mpeg") || mt.includes("mp3")) sourceExt = ".mp3"
+              else if (mt.includes("ogg")) sourceExt = ".ogg"
+              else if (mt.includes("flac")) sourceExt = ".flac"
+            }
+          }
+
+          const cleanName = isValidLocalTtsVoiceName(rawName.trim())
+            ? rawName.trim()
+            : sanitizeLocalTtsVoiceName(rawName)
+          if (!isValidLocalTtsVoiceName(cleanName)) {
+            return jsonResponse(
+              { error: "Invalid voice name. Use letters, numbers, hyphens, or underscores." },
+              400
+            )
+          }
+          if (!audioBytes || audioBytes.byteLength === 0) {
+            return jsonResponse({ error: "Missing audio file or microphone recording." }, 400)
+          }
+
+          const voice = await saveLocalTtsVoiceAsync(REPO_ROOT, {
+            name: cleanName,
+            audioBytes,
+            sourceExt,
+            transcript,
+          })
+          const studioData = loadStudioData(DATA_PATH)
+          const { voicesDir, voices } = listLocalTtsVoices(REPO_ROOT)
+          const localTts = await getLocalTtsStatus(REPO_ROOT, studioData.settings.localTts.port)
+          return jsonResponse({ voice, voices, voicesDir, localTts }, 201)
+        } catch (err) {
+          return jsonResponse(
+            { error: err instanceof Error ? err.message : "Failed to save voice sample." },
+            400
+          )
+        }
+      }
+
+      const voiceAudioMatch = pathname.match(/^\/api\/local-tts\/voices\/([^/]+)\/audio$/)
+      if (voiceAudioMatch && req.method === "GET") {
+        let voiceName = ""
+        try {
+          voiceName = decodeURIComponent(voiceAudioMatch[1])
+        } catch {
+          return jsonResponse({ error: "Invalid voice name." }, 400)
+        }
+        const resolved = resolveLocalTtsVoiceAudio(REPO_ROOT, voiceName)
+        if (!resolved) {
+          return jsonResponse({ error: "Voice audio not found." }, 404)
+        }
+        const file = Bun.file(resolved.path)
+        const total = file.size
+        const rangeHeader = req.headers.get("range")
+        if (rangeHeader) {
+          const parsedRange = parseByteRange(rangeHeader, total)
+          if (!parsedRange || !parsedRange.ok) {
+            return new Response(null, {
+              status: 416,
+              headers: { "Content-Range": `bytes */${total}` },
+            })
+          }
+          const { start, end } = parsedRange
+          return new Response(file.slice(start, end + 1), {
+            status: 206,
+            headers: {
+              "Content-Type": resolved.contentType,
+              "Accept-Ranges": "bytes",
+              "Content-Range": `bytes ${start}-${end}/${total}`,
+              "Content-Length": String(end - start + 1),
+              "Cache-Control": "no-store",
+            },
+          })
+        }
+        return new Response(file, {
+          headers: {
+            "Content-Type": resolved.contentType,
+            "Accept-Ranges": "bytes",
+            "Content-Length": String(total),
+            "Cache-Control": "no-store",
+          },
+        })
+      }
+
+      const voiceItemMatch = pathname.match(/^\/api\/local-tts\/voices\/([^/]+)$/)
+      if (voiceItemMatch && req.method === "PATCH") {
+        let voiceName = ""
+        try {
+          voiceName = decodeURIComponent(voiceItemMatch[1])
+        } catch {
+          return jsonResponse({ error: "Invalid voice name." }, 400)
+        }
+        const body = (await req.json().catch(() => ({}))) as { transcript?: unknown }
+        if (typeof body.transcript !== "string") {
+          return jsonResponse({ error: "Missing transcript string." }, 400)
+        }
+        try {
+          const voice = updateLocalTtsVoiceTranscript(REPO_ROOT, voiceName, body.transcript)
+          const { voicesDir, voices } = listLocalTtsVoices(REPO_ROOT)
+          return jsonResponse({ voice, voices, voicesDir })
+        } catch (err) {
+          return jsonResponse(
+            { error: err instanceof Error ? err.message : "Failed to update voice." },
+            400
+          )
+        }
+      }
+
+      if (voiceItemMatch && req.method === "DELETE") {
+        let voiceName = ""
+        try {
+          voiceName = decodeURIComponent(voiceItemMatch[1])
+        } catch {
+          return jsonResponse({ error: "Invalid voice name." }, 400)
+        }
+        try {
+          const deleted = deleteLocalTtsVoice(REPO_ROOT, voiceName)
+          const studioData = loadStudioData(DATA_PATH)
+          const { voicesDir, voices } = listLocalTtsVoices(REPO_ROOT)
+          const localTts = await getLocalTtsStatus(REPO_ROOT, studioData.settings.localTts.port)
+          return jsonResponse({ deleted, voices, voicesDir, localTts })
+        } catch (err) {
+          return jsonResponse(
+            { error: err instanceof Error ? err.message : "Failed to delete voice." },
+            400
+          )
+        }
+      }
+
+      if (pathname === "/api/local-tts/preview" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as {
+          text?: unknown
+          voice?: unknown
+          model?: unknown
+          speed?: unknown
+        }
+        const text = typeof body.text === "string" ? body.text.trim() : ""
+        if (!text) {
+          return jsonResponse({ error: "Preview text is required." }, 400)
+        }
+        if (text.length > 2000) {
+          return jsonResponse({ error: "Preview text must be 2000 characters or fewer." }, 400)
+        }
+        const voice = typeof body.voice === "string" && body.voice.trim() ? body.voice.trim() : "default"
+        if (!isValidLocalTtsVoiceName(voice)) {
+          return jsonResponse({ error: "Invalid voice name." }, 400)
+        }
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "auto"
+        const speedRaw = Number(body.speed)
+        const speed = Number.isFinite(speedRaw) ? Math.max(0.5, Math.min(2.0, speedRaw)) : 1.0
+
+        const studioData = loadStudioData(DATA_PATH)
+        const port = studioData.settings.localTts.port || 8880
+        let ttsStatus = await getLocalTtsStatus(REPO_ROOT, port)
+        if (!isAllowedLocalTtsPreviewModel(model, ttsStatus.enCloneModel)) {
+          return jsonResponse(
+            { error: `Unsupported Local TTS model "${model}". Use auto, f5-tts-th, qwen3-tts, or kokoro.` },
+            400
+          )
+        }
+        if (ttsStatus.status !== "running") {
+          if (isLocalTtsInstalled(REPO_ROOT)) {
+            ttsStatus = await startLocalTtsServer(REPO_ROOT, { port })
+          }
+          if (ttsStatus.status !== "running") {
+            return jsonResponse(
+              {
+                error:
+                  ttsStatus.error ||
+                  "Local TTS server is not running. Launch it first from Settings → Remotion & Render.",
+              },
+              503
+            )
+          }
+        }
+
+        try {
+          const upstream = await fetch(`${ttsStatus.url}/audio/speech`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer local",
+            },
+            body: JSON.stringify({
+              model,
+              input: text,
+              voice,
+              speed,
+              response_format: "mp3",
+            }),
+            signal: AbortSignal.timeout(240_000),
+          })
+          if (!upstream.ok) {
+            const errText = await upstream.text().catch(() => "")
+            let detail = errText
+            try {
+              const parsed = JSON.parse(errText) as { detail?: string; error?: string }
+              detail = parsed.detail || parsed.error || errText
+            } catch {
+              // Keep raw text
+            }
+            return jsonResponse(
+              { error: detail || `Local TTS synthesis failed (${upstream.status})` },
+              upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+            )
+          }
+          const audioBuf = await upstream.arrayBuffer()
+          return new Response(audioBuf, {
+            headers: {
+              "Content-Type": upstream.headers.get("content-type") || "audio/mpeg",
+              "Cache-Control": "no-store",
+            },
+          })
+        } catch (err) {
+          return jsonResponse(
+            {
+              error:
+                err instanceof Error
+                  ? `Local TTS preview failed: ${err.message}`
+                  : "Local TTS preview failed.",
+            },
+            502
+          )
+        }
       }
 
       if (pathname === "/api/settings" && req.method === "GET") {

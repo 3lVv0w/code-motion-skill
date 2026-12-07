@@ -9,20 +9,26 @@ Exposes:
 
 Auto-routing (when model == "auto"):
   - Thai text ([\u0E00-\u0E7F]) -> F5-TTS-TH (`f5-tts-th`, zero-shot Thai voice cloning)
-  - English / non-Thai text     -> `mlx-audio` (Kokoro-82M / Qwen3-TTS on Apple Silicon)
-                                   with automatic fallback to F5-TTS-TH if mlx-audio is absent.
+  - English / non-Thai text:
+      * If `ref_audio` is provided OR `voice` matches a recorded sample in $LOCAL_TTS_VOICES_DIR
+        (e.g. `vivek`, `my-voice`, `narrator` — any non-Kokoro named voice):
+        -> `mlx-audio` zero-shot voice cloning (Qwen3-TTS-12Hz-1.7B-Base-8bit on Apple Silicon)
+      * Otherwise (preset Kokoro voice like `af_heart` or `default`):
+        -> `mlx-audio` Kokoro-82M (fast preset narration)
+        with automatic fallback to F5-TTS-TH if mlx-audio is absent.
 
-Voice cloning files (for F5-TTS-TH):
+Voice cloning files (shared by Thai F5-TTS-TH & English Qwen3-TTS):
   Drop a 4-10s mono 24kHz WAV + matching transcript TXT inside:
     $LOCAL_TTS_VOICES_DIR/<voice>.wav
     $LOCAL_TTS_VOICES_DIR/<voice>.txt
-  Example: default.wav + default.txt (or narrator.wav, ghost.wav per character).
+  Example: default.wav + default.txt (or vivek.wav + vivek.txt, narrator.wav + narrator.txt).
 """
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import os
 import re
 import subprocess
@@ -44,12 +50,22 @@ VOICES_DIR = Path(
 ).expanduser().resolve()
 THAI_MODEL_VERSION = os.environ.get("LOCAL_TTS_THAI_MODEL", "v2")
 EN_MODEL_ID = os.environ.get("LOCAL_TTS_EN_MODEL", "mlx-community/Kokoro-82M-bf16")
+EN_CLONE_MODEL_ID = os.environ.get(
+    "LOCAL_TTS_EN_CLONE_MODEL", "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+)
 EN_DEFAULT_VOICE = os.environ.get("LOCAL_TTS_EN_VOICE", "af_heart")
 F5_STEPS = int(os.environ.get("LOCAL_TTS_F5_STEPS", "32"))
 F5_CFG = float(os.environ.get("LOCAL_TTS_F5_CFG", "2.0"))
 
 THAI_RE = re.compile(r"[\u0E00-\u0E7F]")
 SAFE_VOICE_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+SAFE_HF_REPO_RE = re.compile(r"^mlx-community/[a-zA-Z0-9._-]+$")
+KOKORO_VOICE_RE = re.compile(r"^[abefhijpz][fm]_[a-z0-9_]+$", re.IGNORECASE)
+ALLOW_CUSTOM_MODELS = os.environ.get("LOCAL_TTS_ALLOW_CUSTOM_MODELS", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 HAS_F5_THAI = importlib.util.find_spec("f5_tts_th") is not None
 HAS_MLX_AUDIO = importlib.util.find_spec("mlx_audio") is not None
@@ -73,11 +89,29 @@ class SpeechRequest(BaseModel):
 def _list_voice_stems() -> list[str]:
     if not VOICES_DIR.exists():
         return []
+    seen: set[str] = set()
     stems: list[str] = []
     for p in sorted(VOICES_DIR.iterdir()):
         if p.is_file() and p.suffix.lower() in {".wav", ".mp3", ".m4a", ".flac"}:
-            stems.append(p.stem)
+            if p.stem not in seen:
+                seen.add(p.stem)
+                stems.append(p.stem)
     return stems
+
+
+def _find_exact_voice_file(voice: str) -> Optional[Path]:
+    cleaned = voice.strip()
+    if not cleaned or not SAFE_VOICE_RE.match(cleaned) or cleaned in (".", ".."):
+        return None
+    for ext in (".wav", ".mp3", ".m4a", ".flac"):
+        p = (VOICES_DIR / f"{cleaned}{ext}").resolve()
+        if p.parent == VOICES_DIR and p.is_file():
+            return p
+    return None
+
+
+def _is_kokoro_preset_voice(voice: str) -> bool:
+    return bool(KOKORO_VOICE_RE.match(voice.strip()))
 
 
 def _resolve_reference_voice(
@@ -97,10 +131,13 @@ def _resolve_reference_voice(
                 txt = sidecar.read_text(encoding="utf-8").strip()
         return candidate, txt
 
-    safe_name = voice.strip() if SAFE_VOICE_RE.match(voice.strip()) else "default"
-    search_names = [safe_name]
-    if safe_name != "default":
-        search_names.append("default")
+    raw_voice = voice.strip()
+    is_explicit_named = bool(raw_voice) and raw_voice != "default"
+    safe_name = raw_voice if SAFE_VOICE_RE.match(raw_voice) and raw_voice not in (".", "..") and ".." not in raw_voice else "default"
+    if is_explicit_named and safe_name == "default":
+        raise HTTPException(status_code=400, detail=f"Invalid voice name: {raw_voice!r}")
+
+    search_names = [safe_name] if is_explicit_named else ["default"]
 
     for stem in search_names:
         for ext in (".wav", ".mp3", ".m4a", ".flac"):
@@ -113,13 +150,22 @@ def _resolve_reference_voice(
                         txt = sidecar.read_text(encoding="utf-8").strip()
                 return p, txt
 
-    # Fall back to the first available reference audio in VOICES_DIR
+    if is_explicit_named:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Reference voice '{safe_name}' not found in {VOICES_DIR}. "
+                f"Available voices: {', '.join(_list_voice_stems()) or 'none'}."
+            ),
+        )
+
+    # Fall back to the first available reference audio in VOICES_DIR only when voice == "default"
     stems = _list_voice_stems()
     if stems:
         first_stem = stems[0]
         for ext in (".wav", ".mp3", ".m4a", ".flac"):
             p = (VOICES_DIR / f"{first_stem}{ext}").resolve()
-            if p.is_file():
+            if p.parent == VOICES_DIR and p.is_file():
                 sidecar = p.with_suffix(".txt")
                 txt = (ref_text or "").strip() or (
                     sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else ""
@@ -129,8 +175,8 @@ def _resolve_reference_voice(
     raise HTTPException(
         status_code=400,
         detail=(
-            f"No Thai reference voice sample found in {VOICES_DIR}. "
-            f"Drop a 4-8s WAV file at {VOICES_DIR / 'default.wav'} "
+            f"No reference voice sample found in {VOICES_DIR}. "
+            f"Record or drop a 4-8s WAV file at {VOICES_DIR / 'default.wav'} "
             f"(plus optional matching transcript at {VOICES_DIR / 'default.txt'}) "
             "or pass ref_audio in narration.json."
         ),
@@ -257,21 +303,107 @@ def _synth_mlx_audio(req: SpeechRequest, model_id: str, wav_out: Path) -> None:
     sf.write(str(wav_out), full, sample_rate)
 
 
+def _synth_mlx_clone(req: SpeechRequest, model_id: str, wav_out: Path) -> None:
+    import numpy as np  # type: ignore
+    import soundfile as sf  # type: ignore
+
+    ref_path, ref_text = _resolve_reference_voice(req.voice, req.ref_audio, req.ref_text)
+    model = _get_mlx_model(model_id)
+
+    gen_sig = inspect.signature(model.generate)
+    params = gen_sig.parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    gen_kwargs: dict[str, Any] = {"text": req.input.strip()}
+    if "ref_audio" in params or has_var_kw:
+        gen_kwargs["ref_audio"] = str(ref_path)
+    if "ref_text" in params or has_var_kw:
+        gen_kwargs["ref_text"] = ref_text if ref_text else None
+    if "voice" in params:
+        # Qwen3-TTS Base models reject unknown preset speaker names; pass None for cloning
+        gen_kwargs["voice"] = None
+    if "lang_code" in params:
+        gen_kwargs["lang_code"] = "auto"
+    if "speed" in params or has_var_kw:
+        gen_kwargs["speed"] = req.speed
+
+    chunks: list[Any] = []
+    sample_rate = getattr(model, "sample_rate", 24000) or 24000
+    for result in model.generate(**gen_kwargs):
+        audio = getattr(result, "audio", result)
+        arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if arr.size > 0:
+            chunks.append(arr)
+        sr = getattr(result, "sample_rate", None)
+        if isinstance(sr, int) and sr > 0:
+            sample_rate = sr
+
+    if not chunks:
+        raise RuntimeError(f"mlx-audio voice clone ({model_id}) returned no audio samples")
+    full = np.concatenate(chunks, axis=0)
+    sf.write(str(wav_out), full, sample_rate)
+
+
+def _should_auto_clone_en(req: SpeechRequest) -> bool:
+    if req.ref_audio:
+        return True
+    v = req.voice.strip()
+    if not v or v == "default" or _is_kokoro_preset_voice(v):
+        return False
+    return _find_exact_voice_file(v) is not None
+
+
 def _choose_backend(req: SpeechRequest) -> tuple[str, str]:
     m = req.model.strip()
     m_low = m.lower()
     if m_low in ("f5-tts-th", "f5-tts", "thai"):
         return "f5-thai", THAI_MODEL_VERSION
-    if m_low.startswith("mlx-community/") or "kokoro" in m_low or "qwen3-tts" in m_low:
-        return "mlx-audio", m
-    # Auto-route based on script
+    if m_low in ("clone", "en-clone", "qwen3-tts", "qwen3-tts-clone"):
+        if HAS_MLX_AUDIO:
+            return "mlx-clone", EN_CLONE_MODEL_ID
+        if HAS_F5_THAI:
+            return "f5-thai", THAI_MODEL_VERSION
+    if m_low in ("kokoro", "en-preset"):
+        if HAS_MLX_AUDIO:
+            return "mlx-audio", EN_MODEL_ID
+    if m == EN_MODEL_ID or m == EN_CLONE_MODEL_ID:
+        if HAS_MLX_AUDIO:
+            if m == EN_CLONE_MODEL_ID or "base" in m_low or req.ref_audio or _should_auto_clone_en(req):
+                return "mlx-clone", m
+            return "mlx-audio", m
+    if m_low.startswith("mlx-community/"):
+        if not SAFE_HF_REPO_RE.match(m) or ".." in m:
+            raise HTTPException(status_code=400, detail=f"Invalid mlx-community model ID: {m!r}")
+        if HAS_MLX_AUDIO:
+            if "kokoro" in m_low or "customvoice" in m_low or "voicedesign" in m_low:
+                return "mlx-audio", m
+            if "base" in m_low or "chatterbox" in m_low or req.ref_audio or _should_auto_clone_en(req):
+                return "mlx-clone", m
+            return "mlx-audio", m
+    if ALLOW_CUSTOM_MODELS and ("kokoro" in m_low or "qwen3-tts" in m_low or "chatterbox" in m_low):
+        if HAS_MLX_AUDIO:
+            if "kokoro" in m_low or "customvoice" in m_low or "voicedesign" in m_low:
+                return "mlx-audio", m
+            if "base" in m_low or "chatterbox" in m_low or req.ref_audio or _should_auto_clone_en(req):
+                return "mlx-clone", m
+            return "mlx-audio", m
+    if m_low not in ("", "auto"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported model {m!r}. Allowed: 'auto', 'f5-tts-th', 'qwen3-tts', 'kokoro', "
+                f"or a valid 'mlx-community/<repo>' model ID."
+            ),
+        )
+    # Auto-route based on script & voice
     if THAI_RE.search(req.input):
         if HAS_F5_THAI:
             return "f5-thai", THAI_MODEL_VERSION
         if HAS_MLX_AUDIO:
-            return "mlx-audio", EN_MODEL_ID
+            return "mlx-clone", EN_CLONE_MODEL_ID
     else:
         if HAS_MLX_AUDIO:
+            if _should_auto_clone_en(req):
+                return "mlx-clone", EN_CLONE_MODEL_ID
             return "mlx-audio", EN_MODEL_ID
         if HAS_F5_THAI:
             return "f5-thai", THAI_MODEL_VERSION
@@ -292,9 +424,11 @@ def health() -> dict[str, Any]:
         "backends": {
             "f5_thai": HAS_F5_THAI,
             "mlx_audio": HAS_MLX_AUDIO,
+            "en_clone": HAS_MLX_AUDIO,
         },
         "thai_model": THAI_MODEL_VERSION,
         "en_model": EN_MODEL_ID,
+        "en_clone_model": EN_CLONE_MODEL_ID,
         "voices_dir": str(VOICES_DIR),
         "voices": _list_voice_stems(),
     }
@@ -306,6 +440,8 @@ def list_models() -> dict[str, Any]:
     if HAS_F5_THAI:
         models.append({"id": "f5-tts-th", "object": "model", "owned_by": "local"})
     if HAS_MLX_AUDIO:
+        models.append({"id": "qwen3-tts", "object": "model", "owned_by": "local"})
+        models.append({"id": EN_CLONE_MODEL_ID, "object": "model", "owned_by": "local"})
         models.append({"id": EN_MODEL_ID, "object": "model", "owned_by": "local"})
     return {"object": "list", "data": models}
 
@@ -319,6 +455,8 @@ async def create_speech(req: SpeechRequest) -> Response:
             try:
                 if backend == "f5-thai":
                     await asyncio.to_thread(_synth_f5_thai, req, wav_out)
+                elif backend == "mlx-clone":
+                    await asyncio.to_thread(_synth_mlx_clone, req, model_id, wav_out)
                 else:
                     await asyncio.to_thread(_synth_mlx_audio, req, model_id, wav_out)
                 data, media_type = await asyncio.to_thread(

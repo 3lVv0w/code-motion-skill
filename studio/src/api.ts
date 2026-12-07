@@ -10,6 +10,7 @@ import type {
   IdeaSuggestion,
   IntegrationCheckItem,
   LocalTtsServerStatus,
+  LocalTtsVoiceRecord,
   PlatformCode,
   PreviewAssetsInfo,
   ProjectCostOverride,
@@ -89,6 +90,82 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  listLocalTtsVoices: () =>
+    requestJson<{
+      voices: LocalTtsVoiceRecord[]
+      voicesDir: string
+      localTts: LocalTtsServerStatus
+    }>("/api/local-tts/voices"),
+  saveLocalTtsVoice: async (payload: {
+    name: string
+    transcript: string
+    audio: Blob
+    fileName?: string
+  }) => {
+    const form = new FormData()
+    form.set("name", payload.name)
+    form.set("transcript", payload.transcript)
+    form.set("audio", payload.audio, payload.fileName || `${payload.name}.webm`)
+    const res = await fetch("/api/local-tts/voices", {
+      method: "POST",
+      headers: {
+        "X-Studio-Request": "1",
+      },
+      body: form,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Upload failed (${res.status})`)
+    }
+    return data as {
+      voice: LocalTtsVoiceRecord
+      voices: LocalTtsVoiceRecord[]
+      voicesDir: string
+      localTts: LocalTtsServerStatus
+    }
+  },
+  updateLocalTtsVoiceTranscript: (name: string, transcript: string) =>
+    requestJson<{
+      voice: LocalTtsVoiceRecord
+      voices: LocalTtsVoiceRecord[]
+      voicesDir: string
+    }>(`/api/local-tts/voices/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ transcript }),
+    }),
+  deleteLocalTtsVoice: (name: string) =>
+    requestJson<{
+      deleted: boolean
+      voices: LocalTtsVoiceRecord[]
+      voicesDir: string
+      localTts: LocalTtsServerStatus
+    }>(`/api/local-tts/voices/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  previewLocalTts: async (
+    payload: {
+      text: string
+      voice: string
+      model?: string
+      speed?: number
+    },
+    signal?: AbortSignal
+  ): Promise<Blob> => {
+    const res = await fetch("/api/local-tts/preview", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Request": "1",
+      },
+      body: JSON.stringify(payload),
+      signal,
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error((data as { error?: string }).error || `Preview failed (${res.status})`)
+    }
+    return await res.blob()
+  },
   getPreviewAssets: (id: string, files: string[] = []) => {
     const qs = files.length > 0 ? `?${files.map((f) => `file=${encodeURIComponent(f)}`).join("&")}` : ""
     return requestJson<PreviewAssetsInfo>(

@@ -1,5 +1,5 @@
 import { getYouTubeApiAuth, loadWorkspaceEnv } from "./metrics"
-import { upsertPlatformPerformance, upsertProjectOverride } from "./store"
+import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
   DetectedYouTubeVideo,
   ProjectRecord,
@@ -753,11 +753,9 @@ export async function syncYouTubeChannel(
       notes: existingYt?.notes,
       source: syncMode === "youtube-api" ? "youtube-api" : "youtube-auto",
     })
-    // Auto-move matched projects to Published if they weren't manually moved elsewhere
-    const ov = studioData.overrides[projId]
-    if (!ov?.status || ov.status === "ready-to-review" || ov.status === "scheduled") {
-      upsertProjectOverride(studioData, projId, { status: "published" })
-    }
+    // Auto-move matched projects to Scheduled (if future publishAt) or Published
+    const effectivePubAt = video.publishedAt ?? existingYt?.publishedAt
+    applySyncedPostStatus(studioData, projId, "yt", effectivePubAt)
     updatedProjects.push(projId)
   }
 

@@ -9,7 +9,7 @@ import {
 } from "../../examples/tutorial/scripts/tiktok-auth"
 import { loadWorkspaceEnv } from "./metrics"
 import { isSafeHttpUrl } from "./server-helpers"
-import { upsertPlatformPerformance, upsertProjectOverride } from "./store"
+import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
   DetectedChannelPost,
   ProjectRecord,
@@ -377,10 +377,8 @@ function applyMatchedPostsToStore(
       source: perfSource,
     })
 
-    const ov = studioData.overrides[projId]
-    if (!ov?.status || ov.status === "ready-to-review" || ov.status === "scheduled") {
-      upsertProjectOverride(studioData, projId, { status: "published" })
-    }
+    const effectivePubAt = post.publishedAt ?? prev?.publishedAt
+    applySyncedPostStatus(studioData, projId, platform, effectivePubAt)
     updated.push(projId)
   }
   return updated

@@ -17,14 +17,23 @@ import {
   buildLocalTtsBaseUrl,
   buildLocalTtsChildEnv,
   getLocalTtsStatus,
+  deleteLocalTtsVoice,
   getLocalTtsStatusSync,
+  isAllowedLocalTtsPreviewModel,
   isLocalTtsInstalled,
+  isValidLocalTtsVoiceName,
+  listLocalTtsVoices,
   probeLocalTtsHealth,
   resolveDefaultLocalTtsPort,
   resolveLocalTtsPaths,
+  resolveLocalTtsVoiceAudio,
+  sanitizeLocalTtsVoiceName,
+  saveLocalTtsVoice,
+  saveLocalTtsVoiceAsync,
   startLocalTtsServer,
   stopLocalTtsServer,
   stopLocalTtsServerAsync,
+  updateLocalTtsVoiceTranscript,
 } from "../lib/local-tts"
 import {
   buildMonthGrid,
@@ -110,6 +119,7 @@ import {
   syncLiveServiceCredits,
 } from "../lib/services-budget"
 import {
+  applySyncedPostStatus,
   DEFAULT_CLOUD_SYNC_CONFIG,
   DEFAULT_STUDIO_DATA,
   deleteCustomServiceBudget,
@@ -2108,5 +2118,191 @@ process.on("SIGTERM", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  test("Local TTS voice library validates names, normalizes uploads via ffmpeg, edits transcripts, and deletes cleanly", () => {
+    expect(isValidLocalTtsVoiceName("my-voice-th")).toBe(true)
+    expect(isValidLocalTtsVoiceName("vivek_en.v1")).toBe(true)
+    expect(isValidLocalTtsVoiceName("../escape")).toBe(false)
+    expect(isValidLocalTtsVoiceName(".hidden")).toBe(false)
+    expect(isValidLocalTtsVoiceName("")).toBe(false)
+    expect(sanitizeLocalTtsVoiceName("  My Voice (TH)! ")).toBe("my-voice-th")
+
+    const tmp = mkdtempSync(join(tmpdir(), "cm-voice-lib-"))
+    const prevVoicesDir = process.env.LOCAL_TTS_VOICES_DIR
+    try {
+      const voicesDir = join(tmp, "voices")
+      process.env.LOCAL_TTS_VOICES_DIR = voicesDir
+
+      // Build a valid 1-second 44.1kHz stereo PCM WAV in memory so ffmpeg normalizes it to 24kHz mono
+      const sampleRate = 44100
+      const numChannels = 2
+      const numSamples = sampleRate
+      const dataSize = numSamples * numChannels * 2
+      const wav = Buffer.alloc(44 + dataSize)
+      wav.write("RIFF", 0, "ascii")
+      wav.writeUInt32LE(36 + dataSize, 4)
+      wav.write("WAVE", 8, "ascii")
+      wav.write("fmt ", 12, "ascii")
+      wav.writeUInt32LE(16, 16)
+      wav.writeUInt16LE(1, 20)
+      wav.writeUInt16LE(numChannels, 22)
+      wav.writeUInt32LE(sampleRate, 24)
+      wav.writeUInt32LE(sampleRate * numChannels * 2, 28)
+      wav.writeUInt16LE(numChannels * 2, 32)
+      wav.writeUInt16LE(16, 34)
+      wav.write("data", 36, "ascii")
+      wav.writeUInt32LE(dataSize, 40)
+      for (let i = 0; i < numSamples; i++) {
+        const val = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 12000)
+        wav.writeInt16LE(val, 44 + i * 4)
+        wav.writeInt16LE(val, 44 + i * 4 + 2)
+      }
+
+      const saved = saveLocalTtsVoice(tmp, {
+        name: "vivek-test",
+        audioBytes: new Uint8Array(wav),
+        sourceExt: ".wav",
+        transcript: "Hello local voice cloning",
+      })
+      expect(saved.name).toBe("vivek-test")
+      expect(saved.fileName).toBe("vivek-test.wav")
+      expect(saved.transcript).toBe("Hello local voice cloning")
+      expect(saved.durationSec).toBeCloseTo(1.0, 1)
+
+      const listed = listLocalTtsVoices(tmp)
+      expect(listed.voices.map((v) => v.name)).toEqual(["vivek-test"])
+
+      const audio = resolveLocalTtsVoiceAudio(tmp, "vivek-test")
+      expect(audio?.contentType).toBe("audio/wav")
+      expect(resolveLocalTtsVoiceAudio(tmp, "../etc/passwd")).toBeNull()
+
+      const updated = updateLocalTtsVoiceTranscript(tmp, "vivek-test", "Updated transcript line")
+      expect(updated.transcript).toBe("Updated transcript line")
+
+      expect(deleteLocalTtsVoice(tmp, "vivek-test")).toBe(true)
+      expect(listLocalTtsVoices(tmp).voices).toEqual([])
+    } finally {
+      if (prevVoicesDir === undefined) delete process.env.LOCAL_TTS_VOICES_DIR
+      else process.env.LOCAL_TTS_VOICES_DIR = prevVoicesDir
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("Local TTS preview model allowlist, async voice save, symlink rejection, and multi-platform scheduled/published status guard", async () => {
+    // 1. Preview model allowlist blocks arbitrary repos and local paths
+    expect(isAllowedLocalTtsPreviewModel("auto")).toBe(true)
+    expect(isAllowedLocalTtsPreviewModel("f5-tts-th")).toBe(true)
+    expect(isAllowedLocalTtsPreviewModel("qwen3-tts")).toBe(true)
+    expect(isAllowedLocalTtsPreviewModel("kokoro")).toBe(true)
+    expect(isAllowedLocalTtsPreviewModel("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit")).toBe(true)
+    expect(isAllowedLocalTtsPreviewModel("evil-org/qwen3-tts-backdoor")).toBe(false)
+    expect(isAllowedLocalTtsPreviewModel("/tmp/qwen3-tts")).toBe(false)
+    expect(isAllowedLocalTtsPreviewModel("mlx-community/../escape")).toBe(false)
+    expect(sanitizeLocalTtsVoiceName("..")).toBe("")
+
+    // 2. Async voice normalization + symlink escape rejection
+    const tmp = mkdtempSync(join(tmpdir(), "cm-voice-async-"))
+    const prevVoicesDir = process.env.LOCAL_TTS_VOICES_DIR
+    try {
+      const voicesDir = join(tmp, "voices")
+      const outsideSecret = join(tmp, "outside.wav")
+      writeFileSync(outsideSecret, "RIFFfake")
+      mkdirSync(voicesDir, { recursive: true })
+      symlinkSync(outsideSecret, join(voicesDir, "escaped.wav"))
+      process.env.LOCAL_TTS_VOICES_DIR = voicesDir
+
+      // Symlink pointing outside voicesDir must be rejected
+      expect(resolveLocalTtsVoiceAudio(tmp, "escaped")).toBeNull()
+
+      const sampleRate = 24000
+      const dataSize = sampleRate * 2
+      const wav = Buffer.alloc(44 + dataSize)
+      wav.write("RIFF", 0, "ascii")
+      wav.writeUInt32LE(36 + dataSize, 4)
+      wav.write("WAVE", 8, "ascii")
+      wav.write("fmt ", 12, "ascii")
+      wav.writeUInt32LE(16, 16)
+      wav.writeUInt16LE(1, 20)
+      wav.writeUInt16LE(1, 22)
+      wav.writeUInt32LE(sampleRate, 24)
+      wav.writeUInt32LE(sampleRate * 2, 28)
+      wav.writeUInt16LE(2, 32)
+      wav.writeUInt16LE(16, 34)
+      wav.write("data", 36, "ascii")
+      wav.writeUInt32LE(dataSize, 40)
+      for (let i = 0; i < sampleRate; i++) {
+        wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 330 * i) / sampleRate) * 10000), 44 + i * 2)
+      }
+
+      const saved = await saveLocalTtsVoiceAsync(tmp, {
+        name: "async-voice",
+        audioBytes: new Uint8Array(wav),
+        sourceExt: ".wav",
+        transcript: "Async normalized voice",
+      })
+      expect(saved.name).toBe("async-voice")
+      expect(saved.durationSec).toBeCloseTo(1.0, 1)
+    } finally {
+      if (prevVoicesDir === undefined) delete process.env.LOCAL_TTS_VOICES_DIR
+      else process.env.LOCAL_TTS_VOICES_DIR = prevVoicesDir
+      rmSync(tmp, { recursive: true, force: true })
+    }
+
+    // 3. applySyncedPostStatus prevents multi-platform published <-> scheduled ping-pong
+    const nowMs = Date.parse("2026-12-07T12:00:00.000Z")
+    const pastIso = "2026-12-05T10:00:00.000Z"
+    const futureIso1 = "2026-12-10T10:00:00.000Z"
+    const futureIso2 = "2026-12-12T10:00:00.000Z"
+    const store = structuredClone(DEFAULT_STUDIO_DATA)
+
+    // Case A: single future YouTube upload mistakenly marked published -> corrected to scheduled
+    upsertProjectOverride(store, "single-sched", { status: "published" })
+    upsertPlatformPerformance(store, "single-sched", "yt", {
+      views: 0,
+      likes: 0,
+      comments: 0,
+      shares: 0,
+      saves: 0,
+      followersGained: 0,
+      publishedAt: futureIso1,
+    })
+    applySyncedPostStatus(store, "single-sched", "yt", futureIso1, nowMs)
+    expect(store.overrides["single-sched"]?.status).toBe("scheduled")
+    expect(store.overrides["single-sched"]?.scheduledAt).toBe(futureIso1)
+
+    // Rescheduled to a later date -> updates scheduledAt
+    applySyncedPostStatus(store, "single-sched", "yt", futureIso2, nowMs)
+    expect(store.overrides["single-sched"]?.status).toBe("scheduled")
+    expect(store.overrides["single-sched"]?.scheduledAt).toBe(futureIso2)
+
+    // Case B: already live on YouTube (past publishedAt), then scheduled on TikTok (future)
+    // MUST remain published (no ping-pong), while still tracking TikTok in scheduledPlatforms
+    upsertPlatformPerformance(store, "multi-live", "yt", {
+      views: 500,
+      likes: 20,
+      comments: 3,
+      shares: 2,
+      saves: 5,
+      followersGained: 1,
+      publishedAt: pastIso,
+      url: "https://youtu.be/abc12345678",
+    })
+    applySyncedPostStatus(store, "multi-live", "yt", pastIso, nowMs)
+    expect(store.overrides["multi-live"]?.status).toBe("published")
+
+    upsertPlatformPerformance(store, "multi-live", "tt", {
+      views: 0,
+      likes: 0,
+      comments: 0,
+      shares: 0,
+      saves: 0,
+      followersGained: 0,
+      publishedAt: futureIso1,
+    })
+    applySyncedPostStatus(store, "multi-live", "tt", futureIso1, nowMs)
+    expect(store.overrides["multi-live"]?.status).toBe("published")
+    expect(store.overrides["multi-live"]?.scheduledPlatforms).toContain("tt")
+    expect(store.overrides["multi-live"]?.scheduledAt).toBe(futureIso1)
   })
 })

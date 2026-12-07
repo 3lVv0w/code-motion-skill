@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-07
+
+### Added
+
+- **Voice Clone Studio & Saved Voice Library (`studio/src/components/VoiceCloneLab.tsx`, `studio/lib/local-tts.ts`, `studio/server.ts`, `studio/src/api.ts`, `studio/src/components/SettingsModal.tsx`, `studio/src/App.tsx`, `studio/lib/types.ts`)**:
+  - Added the **04 Voice Clone** tab in Studio Settings (and direct topbar mic-button navigation) with browser microphone recording + live waveform canvas, audio file upload (`.wav`, `.mp3`, `.m4a`, `.webm`, `.ogg`, `.flac`), Thai/English/Custom recording script presets, saved voice library with inline transcript editing, overwrite indicator, 2-step delete confirmation, CLI copy, and live Thai/English clone preview with cancellation (`AbortController`).
+  - Added Local TTS voice management APIs: `GET/POST /api/local-tts/voices`, `GET /api/local-tts/voices/:name/audio` (with HTTP `Range` / `206 Partial Content` support), `PATCH/DELETE /api/local-tts/voices/:name`, and `POST /api/local-tts/preview`.
+  - Added non-blocking async `ffmpeg` normalization (`saveLocalTtsVoiceAsync`, 24 kHz mono PCM + 65 Hz high-pass), atomic file writes, symlink containment checks, 4 KB header-only WAV duration probing, pre-buffer 25 MB upload limits (`413`), and preview model/voice allowlisting.
+- **English Zero-Shot Voice Cloning via Qwen3-TTS (`examples/tutorial/scripts/local-tts-server.py`)**:
+  - Added `_synth_mlx_clone` routing English/multilingual requests with `ref_audio` or a recorded voice sample in `$LOCAL_TTS_VOICES_DIR` to `mlx-audio` (`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` by default, alongside Kokoro-82M for preset voices and `F5-TTS-TH` for Thai), advertising `backends.en_clone` and `en_clone_model` in `/health` and `qwen3-tts` in `/v1/models`.
+
+### Fixed
+
+- **Scheduled vs. Published Multi-Platform Sync (`studio/lib/store.ts`, `studio/lib/youtube.ts`, `studio/lib/social-sync.ts`, `studio/server.ts`)**:
+  - Added shared `applySyncedPostStatus` so future-scheduled posts map to `scheduled` (with `scheduledAt` updates on reschedule) without demoting projects that are already live on another platform back from `published` to `scheduled`.
+- **Voice Server Security, Lifecycle & Repo Hygiene (`examples/tutorial/scripts/local-tts-server.py`, `studio/src/components/VoiceCloneLab.tsx`, `.gitignore`, `studio/tests/studio.test.ts`)**:
+  - Restricted dynamic MLX model IDs in `local-tts-server.py` to configured models or strict `mlx-community/<repo>` IDs, supported `**kwargs` signatures in `_synth_mlx_clone`, returned HTTP 404 for missing explicit named voices, hardened `VoiceCloneLab` against unmount mic/Blob URL leaks, ignored `.yt-thumbnails/` in `.gitignore`, and added Studio regression tests for voice library management, symlink rejection, preview model allowlisting, and multi-platform sync status guards.
+
 ## [0.7.7] - 2026-12-07
 
 ### Added

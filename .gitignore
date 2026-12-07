@@ -30,6 +30,7 @@ out/
 *.png.temp
 public/maps/
 public/clips/
+.yt-thumbnails/
 .mapcast-cache.json
 .music-cache.json
 .remotion/

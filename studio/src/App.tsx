@@ -837,23 +837,9 @@ export function App() {
                 type="button"
                 className="icon-btn has-tip active-lime"
                 disabled={localTtsBusy}
-                onClick={() => {
-                  if (localTts.external) {
-                    setSettingsModal({ tab: "remotion" })
-                  } else {
-                    void handleStopLocalTts()
-                  }
-                }}
-                aria-label={
-                  localTts.external
-                    ? `Local TTS running externally on port ${localTts.port} — open settings`
-                    : `Stop Local TTS server on port ${localTts.port}`
-                }
-                data-tooltip={
-                  localTts.external
-                    ? `Local TTS Running (:${localTts.port} external · $0) — Open Settings`
-                    : `Local TTS Running (:${localTts.port} · $0) — Click to Stop`
-                }
+                onClick={() => setSettingsModal({ tab: "voices" })}
+                aria-label={`Voice Clone Studio · Local TTS running on port ${localTts.port}`}
+                data-tooltip={`Voice Clone Studio · Local TTS Running (:${localTts.port}${localTts.external ? " ext" : ""} · $0)`}
                 data-tip-align="right"
               >
                 <IconMic size={16} />

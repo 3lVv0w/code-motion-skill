@@ -527,8 +527,10 @@ export function upsertPlatformPerformance(
 
   const snapshots = [...(existing.snapshots ?? []), snapshot].slice(-60)
 
+  const pubMs = entry.publishedAt ? Date.parse(entry.publishedAt) : NaN
+  const isFutureScheduled = Number.isFinite(pubMs) && pubMs > Date.now()
   const shouldPromoteToPublished =
-    !existing.status && (entry.views > 0 || Boolean(entry.url?.trim()))
+    !existing.status && !isFutureScheduled && (entry.views > 0 || Boolean(entry.url?.trim()))
 
   const merged: ProjectOverride = {
     ...existing,
@@ -544,6 +546,63 @@ export function upsertPlatformPerformance(
   }
   data.overrides[projectId] = merged
   return merged
+}
+
+/**
+ * Updates a project's workflow status (`scheduled` vs `published`) after syncing a platform post.
+ * Prevents multi-platform ping-pong: a future-scheduled post on Platform B will record its schedule
+ * without demoting a project that is already live on Platform A, while still correcting a project
+ * mistakenly marked `published` when its only synced posts are in the future.
+ */
+export function applySyncedPostStatus(
+  data: StudioDataFile,
+  projectId: string,
+  platform: PlatformCode,
+  effectivePubAt?: string,
+  nowMs = Date.now()
+): void {
+  const ov = data.overrides[projectId]
+  const pubMs = effectivePubAt ? Date.parse(effectivePubAt) : NaN
+  const isFutureScheduled = Number.isFinite(pubMs) && pubMs > nowMs
+
+  if (isFutureScheduled) {
+    const hasAlreadyLivePlatform = Object.entries(ov?.performance ?? {}).some(([plat, perf]) => {
+      if (plat === platform || !perf) return false
+      const ts = perf.publishedAt ? Date.parse(perf.publishedAt) : NaN
+      if (Number.isFinite(ts)) return ts <= nowMs
+      return Boolean(perf.url || perf.externalId)
+    })
+
+    const nextPlatforms = Array.from(new Set([...(ov?.scheduledPlatforms ?? []), platform]))
+    const prevSchedMs = ov?.scheduledAt ? Date.parse(ov.scheduledAt) : NaN
+    const shouldUpdateScheduledAt =
+      !ov?.scheduledAt ||
+      !Number.isFinite(prevSchedMs) ||
+      prevSchedMs <= nowMs ||
+      nextPlatforms.length === 1 ||
+      pubMs < prevSchedMs
+
+    const nextScheduledAt = shouldUpdateScheduledAt ? effectivePubAt : ov?.scheduledAt
+
+    if (
+      !hasAlreadyLivePlatform &&
+      (!ov?.status || ov.status === "ready-to-review" || ov.status === "scheduled" || ov.status === "published")
+    ) {
+      upsertProjectOverride(data, projectId, {
+        status: "scheduled",
+        scheduledAt: nextScheduledAt,
+        scheduledPlatforms: nextPlatforms,
+      })
+    } else if (ov?.status === "published" && hasAlreadyLivePlatform) {
+      // Keep published status intact while recording the upcoming cross-platform schedule
+      upsertProjectOverride(data, projectId, {
+        scheduledAt: nextScheduledAt,
+        scheduledPlatforms: nextPlatforms,
+      })
+    }
+  } else if (!ov?.status || ov.status === "ready-to-review" || ov.status === "scheduled") {
+    upsertProjectOverride(data, projectId, { status: "published" })
+  }
 }
 
 export function deleteDraftProject(data: StudioDataFile, id: string): boolean {
