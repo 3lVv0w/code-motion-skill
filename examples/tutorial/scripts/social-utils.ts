@@ -3,6 +3,8 @@ import { join } from "node:path"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
 import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
 import {
+  looksLikeLanguageCode,
+  normalizeCaptionLanguage,
   resolveYouTubeChannelProfile,
   type YouTubeCaptionInput,
   type YouTubeSectionInput,
@@ -34,6 +36,10 @@ export interface SocialConfig {
     privacyStatus?: "public" | "private" | "unlisted"
     publishAt?: string // ISO 8601 string
     selfDeclaredMadeForKids?: boolean
+    /** Official YouTube Data API v3 `status.containsSyntheticMedia` disclosure boolean (true for realistic altered/synthetic media) */
+    containsSyntheticMedia?: boolean
+    /** Human-authorship provenance footer in description (true/false or custom line; defaults to true on @kmvsd.motion) */
+    provenance?: boolean | string
     /** Optional automatic first/pinned engagement comment posted right after YouTube upload */
     pinnedComment?: string
     /** Optional YouTube video sections / chapters (auto-formatted and injected into description) */
@@ -44,15 +50,25 @@ export interface SocialConfig {
     sectionsHeading?: string
     /** Multi-language Closed Captions (CC) tracks to upload (.srt, .vtt, or -captions.json) */
     captions?: YouTubeCaptionInput[]
+    /** Multi-language localized titles & descriptions pushed via YouTube Data API v3 `localizations` (e.g. { es: { title, description }, ja: { ... } }) */
+    localizations?: Record<string, { title: string; description: string }>
   }
   instagram?: {
     caption: string
     scheduledPublishTime?: string // ISO 8601 string
     thumbOffsetMs?: number
+    /** True when video contains realistic AI-generated visuals/voices requiring Meta "AI Info" label */
+    containsSyntheticMedia?: boolean
+    /** True when promoting a brand/sponsor/product requiring Paid Partnership disclosure */
+    isCommercial?: boolean
   }
   facebook?: {
     description: string
     scheduledPublishTime?: string // ISO 8601 string
+    /** True when video contains realistic AI-generated visuals/voices requiring Meta "AI Info" label */
+    containsSyntheticMedia?: boolean
+    /** True when promoting a brand/sponsor/product requiring Branded Content disclosure */
+    isCommercial?: boolean
   }
   tiktok?: {
     caption: string
@@ -60,6 +76,12 @@ export interface SocialConfig {
     disableComment?: boolean
     disableDuet?: boolean
     disableStitch?: boolean
+    /** TikTok Content Posting API v2 `post_info.is_aigc` flag for realistic AI-generated content */
+    isAigc?: boolean
+    /** TikTok Content Posting API v2 `post_info.brand_organic_toggle` (promoting your own product/brand) */
+    brandOrganicToggle?: boolean
+    /** TikTok Content Posting API v2 `post_info.brand_content_toggle` (paid partnership with a third party) */
+    brandContentToggle?: boolean
   }
   x?: {
     text: string
@@ -229,6 +251,22 @@ export function detectContentLanguage(text: string, explicit?: string): "en" | "
   return THAI_SCRIPT_RE.test(text) ? "th" : "en"
 }
 
+/**
+ * Resolves a BCP-47 content language, preserving explicit non-en/th tags (e.g. "ja", "es", "ko", "zh-Hans")
+ * while falling back to automatic Thai/English detection when no explicit language is provided.
+ */
+export function resolveContentLanguage(text: string, explicit?: string): string {
+  const trimmed = explicit?.trim()
+  if (trimmed) {
+    const normalized = normalizeCaptionLanguage(trimmed)
+    const primary = normalized.toLowerCase().split("-")[0]!
+    if (looksLikeLanguageCode(normalized) || looksLikeLanguageCode(primary)) {
+      return normalized
+    }
+  }
+  return detectContentLanguage(text)
+}
+
 export function formatSocialFooter(
   lang: "en" | "th",
   opts: Omit<Required<Omit<SocialBrandOptions, "aiPlatform" | "youtubeChannel">>, "lang">,
@@ -248,24 +286,27 @@ export function formatSocialFooter(
         : "🔔 Subscribe & follow on social media for more videos:"
     const links = opts.socialAccounts.map((a) => `• ${a.platform}: ${a.url || a.handle}`)
     ctaLine = [header, ...links].join("\n")
-  } else if (useStructured) {
-    const header =
+  } else if (useStructured && (platform === "tiktok" || platform === "instagram" || platform === "facebook")) {
+    // Platform-native footer only: omit competitor platform names/handles to avoid Meta/TikTok cross-platform demotion
+    const targetShort = platform === "tiktok" ? "TT" : platform === "instagram" ? "IG" : "FB"
+    const nativeAcc = opts.socialAccounts.find((a) => a.short.toUpperCase() === targetShort)
+    const nativeHandle = nativeAcc?.handle || opts.socialHandle || "@kmvsd.motion"
+    ctaLine =
       lang === "th"
-        ? "🔔 กดติดตาม (Follow & Subscribe) เพื่อไม่พลาดคลิปใหม่ทุกตอน:"
-        : "🔔 Follow & subscribe for more videos:"
-    const summary = opts.socialAccounts.map((a) => `${a.short}: ${a.handle}`).join(" | ")
-    ctaLine = `${header}\n${summary}`
+        ? `🔔 กดติดตาม ${nativeHandle} เพื่อไม่พลาดคลิปใหม่ทุกตอน`
+        : `🔔 Follow ${nativeHandle} for more videos`
   } else {
-    const channels = opts.platforms.join(" · ")
+    const isShortFeed = platform === "tiktok" || platform === "instagram" || platform === "facebook"
+    const channels = isShortFeed ? "" : opts.platforms.join(" · ")
     const handleAndChannels = [opts.socialHandle, channels].filter(Boolean).join(" | ")
     ctaLine =
       lang === "th"
         ? platform === "youtube"
           ? `🔔 กดติดตาม (Subscribe) และติดตามเราบนโซเชียลมีเดียเพื่อไม่พลาดวิดีโอใหม่: ${handleAndChannels}`
-          : `🔔 กดติดตาม (Follow) เพื่อไม่พลาดคลิปใหม่ทุกตอน: ${handleAndChannels}`
+          : `🔔 กดติดตาม ${handleAndChannels} เพื่อไม่พลาดคลิปใหม่ทุกตอน`
         : platform === "youtube"
           ? `🔔 Subscribe & follow on social media for more videos: ${handleAndChannels}`
-          : `🔔 Follow for more videos on social media: ${handleAndChannels}`
+          : `🔔 Follow ${handleAndChannels} for more videos`
   }
 
   const copyrightLine =
@@ -357,6 +398,7 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
         description?: string
         tags?: string[]
         locale?: string
+        containsSyntheticMedia?: boolean
       }
       if (!config.youtube) {
         config.youtube = {
@@ -365,7 +407,10 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
           tags: gen.tags?.length ? gen.tags : [cleanId, "shorts", "educational", "animation"],
           categoryId: "27",
           privacyStatus: "private",
-          defaultLanguage: gen.locale ? detectContentLanguage("", gen.locale) : undefined,
+          defaultLanguage: gen.locale ? resolveContentLanguage("", gen.locale) : undefined,
+          ...(typeof gen.containsSyntheticMedia === "boolean"
+            ? { containsSyntheticMedia: gen.containsSyntheticMedia }
+            : {}),
         }
       } else {
         if (!config.youtube.title && gen.title) config.youtube.title = gen.title
@@ -374,7 +419,13 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
           config.youtube.tags = gen.tags
         }
         if (!config.youtube.defaultLanguage && gen.locale) {
-          config.youtube.defaultLanguage = detectContentLanguage("", gen.locale)
+          config.youtube.defaultLanguage = resolveContentLanguage("", gen.locale)
+        }
+        if (
+          typeof config.youtube.containsSyntheticMedia !== "boolean" &&
+          typeof gen.containsSyntheticMedia === "boolean"
+        ) {
+          config.youtube.containsSyntheticMedia = gen.containsSyntheticMedia
         }
       }
     } catch (err) {
@@ -418,7 +469,7 @@ export function loadSocialConfig(tutorialRoot: string, id: string): { config: So
     const tags = (config.youtube.tags || [])
       .filter((t) => !/^shorts$/i.test(t))
       .slice(0, 3)
-      .map((t) => `#${t.replace(/[^\p{L}\p{N}]/gu, "")}`)
+      .map((t) => `#${t.replace(/[^\p{L}\p{M}\p{N}]/gu, "")}`)
       .filter((t) => t.length > 1)
       .join(" ")
     config.x = {
@@ -474,6 +525,24 @@ const DEFAULT_BOOLEAN_FLAGS = new Set([
   "export-kit",
   "inbox",
   "non-interactive",
+  "aigc",
+  "no-aigc",
+  "brand-organic",
+  "brand-content",
+  "synthetic",
+  "no-synthetic",
+  "no-provenance",
+  "no-localizations",
+  "allow-duplicate",
+  "backfill-ledger",
+  "no-oembed",
+  "with-srt",
+  "no-fallback",
+  "skip-policy",
+  "strict",
+  "all",
+  "tv",
+  "4k",
   "no-srt",
   "no-cc",
   "no-sections",

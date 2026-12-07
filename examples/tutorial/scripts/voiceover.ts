@@ -38,6 +38,7 @@ import {
   type GeminiTtsConfig,
   synthesizeGeminiClip,
 } from "./gemini-tts"
+import { validatePathSlug } from "./narration"
 import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 import {
@@ -53,6 +54,7 @@ import {
   type LocalTtsConfig,
   normalizeTtsEngineAlias,
   type OpenAiTtsConfig,
+  resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
@@ -105,8 +107,9 @@ export interface NarrationBeat {
 }
 
 export interface NarrationSpec {
-  engine?: VoiceEngine
+  engine?: VoiceEngine | "creator"
   voice?: string
+  locale?: string
   rate?: string
   pitch?: string
   volume?: string
@@ -182,7 +185,7 @@ export function resolveBeatVoice(
       DEFAULT_GEMINI_TTS_VOICE
   } else if (engine === "gcp") {
     const langHint =
-      beat.gcp?.languageCode ?? profile.gcp?.languageCode ?? spec.gcp?.languageCode ?? spec.voice
+      beat.gcp?.languageCode ?? profile.gcp?.languageCode ?? spec.gcp?.languageCode ?? spec.locale ?? spec.voice
     voice =
       overrides?.voice ??
       beat.gcp?.voice ??
@@ -279,10 +282,11 @@ async function main() {
   const id = positional[0]
   if (!id || flags.help || flags.h) {
     console.log(
-      "Usage: bun run voiceover <id> [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local] [--voice <name or id>] [--model <model>] [--force] [--captions] [--no-fallback]"
+      "Usage: bun run voiceover <id> [--preset creator] [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local|creator] [--voice <name or id>] [--model <model>] [--force] [--captions] [--no-fallback]"
     )
     process.exit(id ? 0 : 1)
   }
+  validatePathSlug(id, "video id")
 
   const root = join(import.meta.dir, "..")
   loadSocialEnv(root)
@@ -312,13 +316,62 @@ async function main() {
   }
 
   const gap = spec.gap ?? 0.4
+  const presetFlag = typeof flags.preset === "string" ? flags.preset.trim().toLowerCase() : undefined
   const forcedRaw = typeof flags.engine === "string" ? flags.engine.trim().toLowerCase() : undefined
+  const specRaw = typeof spec.engine === "string" ? spec.engine.trim().toLowerCase() : undefined
+  const useCreatorPreset =
+    presetFlag === "creator" ||
+    forcedRaw === "creator" ||
+    (!forcedRaw && specRaw === "creator")
+
+  const explicitVoiceFlag = typeof flags.voice === "string" ? flags.voice : undefined
+  const explicitModelFlag = typeof flags.model === "string" ? flags.model : undefined
+
+  let creatorPreset: ReturnType<typeof resolveCreatorVoicePreset> | undefined
+  if (useCreatorPreset) {
+    const allBeatText = spec.beats.map((b) => b.text).join(" ")
+    creatorPreset = resolveCreatorVoicePreset({
+      locale: spec.locale ?? spec.voice?.slice(0, 5),
+      sampleText: allBeatText,
+    })
+    console.log(
+      `[voiceover] 🎙️ Creator voice preset active: engine=${creatorPreset.engine}, voice=${explicitVoiceFlag ?? creatorPreset.voice} (${creatorPreset.source})`
+    )
+    if (creatorPreset.engine === "local") {
+      spec.local = {
+        ...spec.local,
+        url: creatorPreset.localUrl ?? spec.local?.url,
+        voice: explicitVoiceFlag ?? creatorPreset.voice ?? spec.local?.voice,
+        model: explicitModelFlag ?? creatorPreset.model ?? spec.local?.model,
+        refAudio: creatorPreset.refAudio ?? spec.local?.refAudio,
+        refText: creatorPreset.refText ?? spec.local?.refText,
+      }
+    } else if (creatorPreset.engine === "elevenlabs") {
+      spec.elevenlabs = {
+        ...spec.elevenlabs,
+        voice: explicitVoiceFlag ?? creatorPreset.voice ?? spec.elevenlabs?.voice,
+        model: explicitModelFlag ?? creatorPreset.model ?? spec.elevenlabs?.model,
+      }
+    } else if (creatorPreset.engine === "gcp") {
+      spec.gcp = {
+        ...spec.gcp,
+        voice: explicitVoiceFlag ?? creatorPreset.voice ?? spec.gcp?.voice,
+      }
+    } else if (creatorPreset.engine === "openai") {
+      spec.openai = {
+        ...spec.openai,
+        voice: explicitVoiceFlag ?? creatorPreset.voice ?? spec.openai?.voice,
+        model: explicitModelFlag ?? creatorPreset.model ?? spec.openai?.model,
+      }
+    }
+  }
+
   const normalizeEngine = (e?: string): VoiceEngine | undefined => {
     if (!e) return undefined
     return normalizeTtsEngineAlias(e) as VoiceEngine
   }
-  const forced = normalizeEngine(forcedRaw)
-  const specEngine = normalizeEngine(spec.engine)
+  const forced = useCreatorPreset ? creatorPreset!.engine : normalizeEngine(forcedRaw)
+  const specEngine = specRaw === "creator" ? undefined : normalizeEngine(spec.engine)
   if (forced && !VALID_VOICE_ENGINES.includes(forced)) {
     throw new Error(`Unsupported --engine "${forced}". Expected ${VALID_VOICE_ENGINES.join(", ")}.`)
   }
@@ -327,8 +380,11 @@ async function main() {
   }
 
   let defaultEngine: VoiceEngine = forced ?? specEngine ?? "edge"
-  const voiceFlag = typeof flags.voice === "string" ? flags.voice : undefined
-  const modelFlag = typeof flags.model === "string" ? flags.model : undefined
+  const voiceFlag = explicitVoiceFlag ?? creatorPreset?.voice
+  const modelFlag = explicitModelFlag ?? creatorPreset?.model
+  if (defaultEngine === "edge") {
+    console.log(`[voiceover] ℹ️ Tip: Using stock Edge TTS. For monetized YouTube uploads, consider \`--preset creator\` (your own voice clone).`)
+  }
   const force = Boolean(flags.force)
   const emitCaptions = Boolean(flags.captions)
   const allowFallback = !Boolean(flags["no-fallback"])

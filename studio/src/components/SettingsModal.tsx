@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import type { StyleMeta } from "../../lib/scanner"
 import type {
   CloudStorageProvider,
   CloudSyncConfig,
   CloudSyncStatusPayload,
   IntegrationCheckItem,
+  LocalTtsServerStatus,
   ProjectRecord,
   RemotionStudioStatus,
   SocialChannelPlatform,
@@ -30,10 +31,13 @@ interface Props {
   integrations: IntegrationCheckItem[]
   remotionStudio: RemotionStudioStatus
   remotionStudioBusy: boolean
+  localTts: LocalTtsServerStatus
+  localTtsBusy: boolean
   onClose: () => void
   onSaveSettings: (payload: {
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
+    localTts?: Partial<StudioSettings["localTts"]>
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
@@ -56,6 +60,8 @@ interface Props {
   }>
   onStartRemotionStudio: () => Promise<void>
   onStopRemotionStudio: () => Promise<void>
+  onStartLocalTts: (port?: number) => Promise<void>
+  onStopLocalTts: () => Promise<void>
   onOpenCostRates: () => void
   onSyncChannel: (platform: SocialChannelPlatform, handleOrUrl?: string) => Promise<void>
   onSyncAllChannels: () => Promise<void>
@@ -155,12 +161,16 @@ export function SettingsModal({
   integrations,
   remotionStudio,
   remotionStudioBusy,
+  localTts,
+  localTtsBusy,
   onClose,
   onSaveSettings,
   onPushCloudSync,
   onPullCloudSync,
   onStartRemotionStudio,
   onStopRemotionStudio,
+  onStartLocalTts,
+  onStopLocalTts,
   onOpenCostRates,
   onSyncChannel,
   onSyncAllChannels,
@@ -174,8 +184,11 @@ export function SettingsModal({
   const [tab, setTab] = useState<SettingsTabId>(initialTab)
   const [general, setGeneral] = useState({ ...settings.general })
   const [remotion, setRemotion] = useState({ ...settings.remotion })
+  const [localTtsCfg, setLocalTtsCfg] = useState({ ...settings.localTts })
+  const [localTtsPortInput, setLocalTtsPortInput] = useState(String(settings.localTts.port))
   const [cloud, setCloud] = useState<CloudSyncConfig>({ ...settings.cloudSync })
   const [goalForm, setGoalForm] = useState({ ...goals })
+  const pendingResetSyncRef = useRef(false)
   const [accessKeyInput, setAccessKeyInput] = useState("")
   const [secretKeyInput, setSecretKeyInput] = useState("")
   const [gdriveClientIdInput, setGdriveClientIdInput] = useState("")
@@ -208,6 +221,25 @@ export function SettingsModal({
 
   const providerMeta = PROVIDER_META[cloud.provider]
 
+  useEffect(() => {
+    if (!pendingResetSyncRef.current) return
+    pendingResetSyncRef.current = false
+    setGeneral({ ...settings.general })
+    setRemotion({ ...settings.remotion })
+    setLocalTtsCfg({ ...settings.localTts })
+    setLocalTtsPortInput(String(settings.localTts.port))
+    setCloud({ ...settings.cloudSync })
+    setGoalForm({ ...goals })
+  }, [settings, goals])
+
+  const resolveValidLocalTtsPort = (raw: string, fallback: number): number => {
+    const trimmed = raw.trim()
+    if (!trimmed) return fallback
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) return fallback
+    return Math.max(1024, Math.min(65535, Math.round(parsed)))
+  }
+
   const persistCurrentSettings = async (extra?: {
     clearCredentials?: boolean
     clearGoogleDriveCredentials?: boolean
@@ -216,6 +248,24 @@ export function SettingsModal({
     setSaving(true)
     setErr(null)
     try {
+      if (extra?.reset) {
+        pendingResetSyncRef.current = true
+        await onSaveSettings({ reset: true })
+        setAccessKeyInput("")
+        setSecretKeyInput("")
+        setGdriveClientIdInput("")
+        setGdriveClientSecretInput("")
+        return true
+      }
+
+      const validLocalTtsPort = resolveValidLocalTtsPort(
+        localTtsPortInput,
+        settings.localTts.port || 8880
+      )
+      const nextLocalTtsCfg = { ...localTtsCfg, port: validLocalTtsPort }
+      setLocalTtsCfg(nextLocalTtsCfg)
+      setLocalTtsPortInput(String(validLocalTtsPort))
+
       const hasNewCreds = Boolean(accessKeyInput.trim() || secretKeyInput.trim())
       const hasNewGdriveCreds = Boolean(
         gdriveClientIdInput.trim() || gdriveClientSecretInput.trim()
@@ -223,6 +273,7 @@ export function SettingsModal({
       await onSaveSettings({
         general,
         remotion,
+        localTts: nextLocalTtsCfg,
         cloudSync: cloud,
         goals: goalForm,
         ...(extra?.clearCredentials
@@ -245,7 +296,6 @@ export function SettingsModal({
                 },
               }
             : {}),
-        ...(extra?.reset ? { reset: true } : {}),
       })
       setAccessKeyInput("")
       setSecretKeyInput("")
@@ -253,6 +303,7 @@ export function SettingsModal({
       setGdriveClientSecretInput("")
       return true
     } catch (e) {
+      pendingResetSyncRef.current = false
       setErr(e instanceof Error ? e.message : String(e))
       return false
     } finally {
@@ -759,6 +810,133 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
+              </div>
+
+              <div className="section-card" style={{ padding: 14 }}>
+                <div className="section-heading">
+                  <span>Self-Hosted Local TTS Server ($0 Unlimited)</span>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <span
+                      className={`pill ${
+                        localTts.status === "running"
+                          ? "lime"
+                          : localTts.status === "starting"
+                            ? "wave-d"
+                            : localTts.status === "error"
+                              ? "signal"
+                              : ""
+                      }`}
+                    >
+                      {localTts.status.toUpperCase()} :{localTts.port}
+                      {localTts.external ? " (EXT)" : ""}
+                    </span>
+                    {localTts.status === "running" ? (
+                      !localTts.external && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={localTtsBusy}
+                          onClick={() => void onStopLocalTts()}
+                        >
+                          Stop
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-lime btn-sm"
+                        disabled={localTtsBusy || localTts.status === "starting"}
+                        onClick={() => {
+                          const validPort = resolveValidLocalTtsPort(
+                            localTtsPortInput,
+                            settings.localTts.port || 8880
+                          )
+                          setLocalTtsCfg((p) => ({ ...p, port: validPort }))
+                          setLocalTtsPortInput(String(validPort))
+                          void onStartLocalTts(validPort)
+                        }}
+                      >
+                        Launch
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="form-grid">
+                  <div className="field">
+                    <label className="settings-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={localTtsCfg.autoStartWithStudio}
+                        onChange={(e) =>
+                          setLocalTtsCfg((p) => ({ ...p, autoStartWithStudio: e.target.checked }))
+                        }
+                      />
+                      <span>Auto-start Local TTS when Studio starts (and stop on Studio exit)</span>
+                    </label>
+                  </div>
+                  <div className="field">
+                    <label>Local TTS Port</label>
+                    <input
+                      className="input"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="8880"
+                      value={localTtsPortInput}
+                      onChange={(e) => {
+                        const nextRaw = e.target.value
+                        setLocalTtsPortInput(nextRaw)
+                        const parsed = Number(nextRaw.trim())
+                        if (Number.isInteger(parsed) && parsed >= 1024 && parsed <= 65535) {
+                          setLocalTtsCfg((p) => ({ ...p, port: parsed }))
+                        }
+                      }}
+                      onBlur={() => {
+                        const validPort = resolveValidLocalTtsPort(
+                          localTtsPortInput,
+                          settings.localTts.port || 8880
+                        )
+                        setLocalTtsCfg((p) => ({ ...p, port: validPort }))
+                        setLocalTtsPortInput(String(validPort))
+                      }}
+                    />
+                  </div>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 8 }}>
+                  {localTts.installed ? (
+                    <>
+                      Endpoint: <code>{localTts.url}</code>
+                      {localTts.backends && (
+                        <>
+                          {" · "}Backends:{" "}
+                          {[
+                            localTts.backends.f5_thai ? "F5-TTS-TH" : null,
+                            localTts.backends.mlx_audio ? "MLX Kokoro/Qwen3" : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" + ") || "none"}
+                        </>
+                      )}
+                      {localTts.voices && localTts.voices.length > 0 && (
+                        <> · Voices: {localTts.voices.join(", ")}</>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      Not installed yet — run{" "}
+                      <code>cd examples/tutorial &amp;&amp; bash scripts/setup-local-tts.sh</code>
+                    </>
+                  )}
+                </div>
+                {localTts.error && (
+                  <div className="pill signal" style={{ marginTop: 8, padding: "6px 10px" }}>
+                    {localTts.error}
+                  </div>
+                )}
+                {localTts.logs.length > 0 && localTts.status !== "running" && (
+                  <div className="terminal-box" style={{ marginTop: 8 }}>
+                    {localTts.logs.slice(-10).join("\n")}
+                  </div>
+                )}
               </div>
             </>
           )}

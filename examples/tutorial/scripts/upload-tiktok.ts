@@ -3,6 +3,9 @@
 // OR packages a ready-to-post Creator Kit (`--export-kit`) with normalized MP4, 9:16 cover, SRT & caption.
 import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { inspectProjectForPolicy } from "./lint-policy"
+import { auditTikTokPolicy, detectCommercialPromo, formatPlatformAuditReport } from "./social-policy"
+import { safeSlice } from "./youtube-meta"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 import {
   getTikTokTokenPath,
@@ -53,6 +56,37 @@ export function planTikTokUploadChunks(
   return { chunkSize, totalChunkCount, chunks }
 }
 
+export interface TikTokPostInfoInput {
+  caption: string
+  privacyLevel: string
+  disableComment?: boolean
+  disableDuet?: boolean
+  disableStitch?: boolean
+  isAigc?: boolean
+  brandOrganicToggle?: boolean
+  brandContentToggle?: boolean
+}
+
+export function buildTikTokPostInfo(input: TikTokPostInfoInput): Record<string, unknown> {
+  const postInfo: Record<string, unknown> = {
+    title: safeSlice(input.caption, 2200),
+    privacy_level: input.privacyLevel,
+    disable_comment: Boolean(input.disableComment),
+    disable_duet: Boolean(input.disableDuet),
+    disable_stitch: Boolean(input.disableStitch),
+  }
+  if (input.isAigc) {
+    postInfo.is_aigc = true
+  }
+  if (input.brandOrganicToggle) {
+    postInfo.brand_organic_toggle = true
+  }
+  if (input.brandContentToggle) {
+    postInfo.brand_content_toggle = true
+  }
+  return postInfo
+}
+
 export function parseTikTokInitResponse(
   status: number,
   ok: boolean,
@@ -92,6 +126,10 @@ Options:
   --publish               Publish directly to TikTok feed (instead of Creator Inbox draft / kit)
   --export-kit            Package MP4 + 9:16 cover + .srt + caption.txt into out/<id>-tiktok-kit/
                           (automatic fallback in safe mode when TikTok OAuth token is unset)
+  --aigc / --no-aigc      Set TikTok post_info.is_aigc (auto-detected for realistic AI video/audio)
+  --brand-organic         Set TikTok post_info.brand_organic_toggle=true (promoting your own brand/tool)
+  --brand-content         Set TikTok post_info.brand_content_toggle=true (paid partnership / sponsor)
+  --skip-policy           Skip pre-flight TikTok policy guardrails check
   --auth-only             Run TikTok Login Kit for Desktop (PKCE) OAuth flow and save .tiktok-token.json
   --non-interactive       Fail fast instead of opening a browser OAuth flow when token is missing/expired
   --scopes "<s1,s2>"      Override TikTok OAuth scopes for --auth-only (default: user.info.basic,video.upload)
@@ -129,11 +167,13 @@ Examples:
   const hasDesktopCreds = Boolean(clientCfg.clientKey && clientCfg.clientSecret)
 
   const relativeVideo = config.files?.verticalVideo || `out/${id}-vertical.mp4`
-  const videoPath = join(projectDir, relativeVideo)
+  const primaryVideoPath = join(projectDir, relativeVideo)
+  const fallbackVideoPath = join(projectDir, `out/${id}.mp4`)
+  const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath
 
   if (!existsSync(videoPath)) {
     throw new Error(
-      `Vertical video file not found at: ${videoPath}\n` +
+      `Vertical video file not found at: ${primaryVideoPath}\n` +
         `TikTok requires a 9:16 vertical MP4.\n` +
         `Render it first using: bun run render ${id}-vertical`
     )
@@ -149,6 +189,52 @@ Examples:
     Boolean(flags["export-kit"]) ||
     (!flags["dry-run"] && !isPublish && !explicitInbox && !tiktokToken)
   const recommendedScheduleAt = typeof flags.schedule === "string" ? flags.schedule : undefined
+
+  // Resolve TikTok policy flags (AIGC + commercial toggles) & run pre-flight policy check
+  const policyInspection = inspectProjectForPolicy(id, {
+    platforms: ["tt"],
+    videoPathOverride: videoPath,
+  })
+  const sig = policyInspection.signals
+  const explicitNoAigc = Boolean(flags["no-aigc"]) || config.tiktok?.isAigc === false
+  const isAigc = flags["no-aigc"]
+    ? false
+    : flags.aigc
+      ? true
+      : typeof config.tiktok?.isAigc === "boolean"
+        ? config.tiktok.isAigc
+        : policyInspection.synthetic.containsSyntheticMedia
+  const containsSyntheticMedia = explicitNoAigc
+    ? false
+    : Boolean(isAigc || policyInspection.synthetic.containsSyntheticMedia)
+  const brandOrganicToggle = Boolean(flags["brand-organic"] || config.tiktok?.brandOrganicToggle)
+  const brandContentToggle = Boolean(flags["brand-content"] || config.tiktok?.brandContentToggle)
+  const isCommercial =
+    sig.isCommercial ||
+    detectCommercialPromo({
+      projectId: id,
+      caption,
+      visualsCode: sig.visualsCode,
+    })
+
+  const ttPolicy = auditTikTokPolicy({
+    projectId: id,
+    caption,
+    durationSec: policyInspection.durationSec,
+    containsSyntheticMedia,
+    isAigcConfigured: isAigc,
+    brandOrganicToggle,
+    brandContentToggle,
+    privacyLevel: isInbox || autoExportKit ? undefined : privacyLevel,
+    isCommercial,
+    hasCompetitorWatermarkOverlay: sig.hasExplicitMultiPlatformCta,
+    hasEngagementPrompts: sig.hasEngagementPrompts,
+    hasVerticalVideoPath: existsSync(primaryVideoPath),
+    isStandaloneAiMusic: sig.isStandaloneAiMusic,
+    isTrademarkSpecAd: sig.isTrademarkSpecAd,
+    hasLegacyUntrackedVoice: sig.hasLegacyVoiceFile && !sig.narration,
+    scriptText: sig.scriptText,
+  })
 
   // Locate optional 9:16 cover & .srt for export kit
   const coverCandidates = [
@@ -169,9 +255,27 @@ Examples:
   console.log(`======================================================`)
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
   console.log(`📝 Caption Length: ${caption.length} chars`)
+  console.log(
+    `🔖 Disclosure: is_aigc=${isAigc} · brand_organic=${brandOrganicToggle} · brand_content=${brandContentToggle}`
+  )
+  if (isInbox && isAigc) {
+    console.log(
+      `   ⚠️ Inbox draft mode does not send post_info.is_aigc — remember to enable the "AI-generated content" toggle in the TikTok app before posting!`
+    )
+  }
   if (recommendedScheduleAt) console.log(`⏰ Optimal Post Slot: ${recommendedScheduleAt}`)
   if (coverPath) console.log(`🖼️ 9:16 Cover: ${coverPath}`)
   if (srtPath) console.log(`💬 Subtitles: ${srtPath}`)
+
+  if (!flags["skip-policy"]) {
+    console.log(`\n${formatPlatformAuditReport(ttPolicy, id)}`)
+    if (!ttPolicy.ok && isPublish && !flags["dry-run"]) {
+      throw new Error(
+        `TikTok policy guardrails blocked Direct Post (${ttPolicy.errors.map((e) => e.code).join(", ")}). ` +
+          `Fix the issues above or pass --aigc / --skip-policy if intentional.`
+      )
+    }
+  }
 
   if (autoExportKit) {
     const kitDir = join(projectDir, "out", `${id}-tiktok-kit`)
@@ -190,6 +294,12 @@ Examples:
           cover: coverPath ? `${id}-cover-vertical.png` : null,
           srt: srtPath ? `${id}.srt` : null,
           privacyLevel,
+          isAigc,
+          brandOrganicToggle,
+          brandContentToggle,
+          policyWarnings: ttPolicy.findings
+            .filter((f) => f.severity !== "info")
+            .map((w) => `[${w.code}] ${w.message}`),
           caption,
           ...(recommendedScheduleAt ? { recommendedScheduleAt } : {}),
         },
@@ -199,6 +309,9 @@ Examples:
     )
     console.log(`\n📦 TikTok Creator Kit ready at: ${kitDir}`)
     console.log(`   Upload ${id}-vertical.mp4 + paste caption.txt on TikTok Studio or mobile app!`)
+    if (isAigc) {
+      console.log(`   ⚠️ Remember to enable the "AI-generated content" toggle in the TikTok app before posting!`)
+    }
     return
   }
 
@@ -218,13 +331,16 @@ Examples:
         },
       }
     : {
-        post_info: {
-          title: caption.slice(0, 2200),
-          privacy_level: privacyLevel,
-          disable_comment: Boolean(config.tiktok?.disableComment),
-          disable_duet: Boolean(config.tiktok?.disableDuet),
-          disable_stitch: Boolean(config.tiktok?.disableStitch),
-        },
+        post_info: buildTikTokPostInfo({
+          caption,
+          privacyLevel,
+          disableComment: Boolean(config.tiktok?.disableComment),
+          disableDuet: Boolean(config.tiktok?.disableDuet),
+          disableStitch: Boolean(config.tiktok?.disableStitch),
+          isAigc,
+          brandOrganicToggle,
+          brandContentToggle,
+        }),
         source_info: {
           source: "FILE_UPLOAD",
           video_size: fileSize,

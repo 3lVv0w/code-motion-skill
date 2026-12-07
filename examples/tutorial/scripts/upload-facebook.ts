@@ -2,6 +2,8 @@
 // Uploads or schedules a 9:16 vertical Reel to a Facebook Page via Meta Graph API v21.0.
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { inspectProjectForPolicy } from "./lint-policy"
+import { auditMetaPolicy, detectCommercialPromo, formatPlatformAuditReport } from "./social-policy"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
 const root = join(import.meta.dir, "..")
@@ -17,6 +19,9 @@ Usage: bun run upload:fb <projectId> [options]
 Options:
   --caption "<text>"      Override Reel description & hashtags
   --schedule <time>       Schedule publish time (ISO 8601, 10m to 29d in the future)
+  --synthetic             Mark video as realistic AI media (adds Meta "AI Info" label warning/reminder)
+  --no-synthetic          Override auto-detected realistic AI media flag
+  --skip-policy           Skip pre-flight Facebook Reels policy guardrails check
   --publish               Publish live immediately when no --schedule is set (default safe mode exports draft)
   --dry-run               Validate credentials, files, and payload without uploading
 
@@ -51,11 +56,13 @@ async function parseFacebookJson<T>(res: Response, step: string): Promise<T> {
 
 async function run() {
   const relativeVideo = config.files?.verticalVideo || `out/${id}-vertical.mp4`
-  const videoPath = join(projectDir, relativeVideo)
+  const primaryVideoPath = join(projectDir, relativeVideo)
+  const fallbackVideoPath = join(projectDir, `out/${id}.mp4`)
+  const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath
 
   if (!existsSync(videoPath)) {
     throw new Error(
-      `Vertical video file not found at: ${videoPath}\n` +
+      `Vertical video file not found at: ${primaryVideoPath}\n` +
         `Facebook Reels requires a 9:16 vertical MP4.\n` +
         `Render it first using: bun run render ${id}-vertical`
     )
@@ -64,6 +71,34 @@ async function run() {
   const fileSize = statSync(videoPath).size
   const description = (typeof flags.caption === "string" && flags.caption) || config.facebook?.description || ""
   const scheduleTime = (typeof flags.schedule === "string" && flags.schedule) || config.facebook?.scheduledPublishTime
+
+  const policyInspection = inspectProjectForPolicy(id, {
+    platforms: ["fb"],
+    videoPathOverride: videoPath,
+  })
+  const sig = policyInspection.signals
+  const containsSyntheticMedia = flags["no-synthetic"]
+    ? false
+    : flags.synthetic
+      ? true
+      : (config.facebook?.containsSyntheticMedia ?? policyInspection.synthetic.containsSyntheticMedia)
+  const fbPolicy = auditMetaPolicy({
+    platform: "fb",
+    projectId: id,
+    caption: description,
+    durationSec: policyInspection.durationSec,
+    containsSyntheticMedia,
+    isCommercial:
+      config.facebook?.isCommercial ??
+      (sig.isCommercial || detectCommercialPromo({ projectId: id, caption: description, visualsCode: sig.visualsCode })),
+    hasCompetitorWatermarkOverlay: sig.hasExplicitMultiPlatformCta,
+    hasEngagementPrompts: sig.hasEngagementPrompts,
+    hasVerticalVideoPath: existsSync(primaryVideoPath),
+    isTrademarkSpecAd: sig.isTrademarkSpecAd,
+    hasLegacyUntrackedVoice: sig.hasLegacyVoiceFile && !sig.narration,
+    isTemplateRiskSeries: sig.isTemplateRiskSeries,
+    scriptText: sig.scriptText,
+  })
 
   let scheduledUnix: number | undefined
   if (scheduleTime) {
@@ -86,8 +121,19 @@ async function run() {
   console.log(`======================================================`)
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
   console.log(`📝 Description Length: ${description.length} chars`)
+  console.log(`🔖 Meta AI Info Label Required: ${containsSyntheticMedia ? "YES (add in Meta Business Suite / FB app)" : "No (stylized animation)"}`)
   if (scheduledUnix) {
     console.log(`⏰ Scheduled Publish Time: ${new Date(scheduledUnix * 1000).toISOString()}`)
+  }
+
+  if (!flags["skip-policy"]) {
+    console.log(`\n${formatPlatformAuditReport(fbPolicy, id)}`)
+    if (!fbPolicy.ok && (flags.publish || scheduledUnix) && !flags["dry-run"]) {
+      throw new Error(
+        `Facebook Reels policy guardrails blocked upload (${fbPolicy.errors.map((e) => e.code).join(", ")}). ` +
+        `Resolve the issue above, export a draft via safe mode, or pass --skip-policy if intentional.`
+      )
+    }
   }
 
   if (flags["dry-run"]) {
@@ -121,6 +167,8 @@ async function run() {
           videoPath,
           fileSizeBytes: fileSize,
           description,
+          requiresAiInfoLabel: containsSyntheticMedia,
+          policyWarnings: fbPolicy.findings.filter((f) => f.severity !== "info").map((f) => `[${f.code}] ${f.message}`),
           createdAt: new Date().toISOString(),
         },
         null,

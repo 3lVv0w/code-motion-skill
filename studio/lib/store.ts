@@ -7,6 +7,7 @@ import {
   sanitizeProjectCostOverride,
 } from "./cost"
 import { extractGoogleDriveFolderId } from "./google-drive"
+import { isValidLocalTtsPort, resolveDefaultLocalTtsPort } from "./local-tts"
 import {
   DEFAULT_SERVICE_BUDGET_SETTINGS,
   sanitizeServiceBudgetConfig,
@@ -73,6 +74,10 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     normalizeAudio: true,
     targetLufs: -14,
   },
+  localTts: {
+    autoStartWithStudio: true,
+    port: resolveDefaultLocalTtsPort(),
+  },
   cloudSync: { ...DEFAULT_CLOUD_SYNC_CONFIG },
 }
 
@@ -136,15 +141,22 @@ export function sanitizeStudioSettings(
   raw?: Partial<{
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
+    localTts?: Partial<StudioSettings["localTts"]>
     cloudSync?: Partial<CloudSyncConfig>
   }> | null
 ): StudioSettings {
   const src = raw && typeof raw === "object" ? raw : {}
   const gen = src.general && typeof src.general === "object" ? src.general : {}
   const rem = src.remotion && typeof src.remotion === "object" ? src.remotion : {}
+  const ltts = src.localTts && typeof src.localTts === "object" ? src.localTts : {}
 
   const port = Number(rem.studioPort)
   const lufs = Number(rem.targetLufs)
+  const localTtsPort =
+    typeof ltts.port === "number" || typeof ltts.port === "string"
+      ? Number(ltts.port)
+      : Number.NaN
+  const defaultLocalTtsPort = resolveDefaultLocalTtsPort()
 
   return {
     general: {
@@ -187,6 +199,13 @@ export function sanitizeStudioSettings(
           ? Math.round(lufs * 10) / 10
           : DEFAULT_STUDIO_SETTINGS.remotion.targetLufs,
     },
+    localTts: {
+      autoStartWithStudio:
+        typeof ltts.autoStartWithStudio === "boolean"
+          ? ltts.autoStartWithStudio
+          : DEFAULT_STUDIO_SETTINGS.localTts.autoStartWithStudio,
+      port: isValidLocalTtsPort(localTtsPort) ? localTtsPort : defaultLocalTtsPort,
+    },
     cloudSync: sanitizeCloudSyncConfig(src.cloudSync),
   }
 }
@@ -216,7 +235,9 @@ export function getStudioDataPath(repoRoot: string): string {
 
 export function loadStudioData(dataPath: string): StudioDataFile {
   if (!existsSync(dataPath)) {
-    return structuredClone(DEFAULT_STUDIO_DATA)
+    const fresh = structuredClone(DEFAULT_STUDIO_DATA)
+    fresh.settings = sanitizeStudioSettings(undefined)
+    return fresh
   }
   try {
     const raw = JSON.parse(readFileSync(dataPath, "utf8")) as Partial<StudioDataFile>
@@ -398,14 +419,18 @@ export function updateStudioSettings(
   patch: Partial<{
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
+    localTts?: Partial<StudioSettings["localTts"]>
     cloudSync?: Partial<CloudSyncConfig>
   }>,
   reset = false
 ): StudioSettings {
-  const base = reset ? structuredClone(DEFAULT_STUDIO_SETTINGS) : sanitizeStudioSettings(data.settings)
+  const base = reset
+    ? sanitizeStudioSettings(undefined)
+    : sanitizeStudioSettings(data.settings)
   const next = sanitizeStudioSettings({
     general: { ...base.general, ...(patch.general ?? {}) },
     remotion: { ...base.remotion, ...(patch.remotion ?? {}) },
+    localTts: { ...base.localTts, ...(patch.localTts ?? {}) },
     cloudSync: { ...base.cloudSync, ...(patch.cloudSync ?? {}) },
   })
   data.settings = next

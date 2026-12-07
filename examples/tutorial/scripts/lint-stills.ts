@@ -1,4 +1,4 @@
-// bun run lint-stills <id> [t1 t2 ...] [--aspect 16:9|9:16|1:1 | --square] [--hook <id>] [--lang <code>]
+// bun run lint-stills <id> [t1 t2 ...] [--tv] [--4k | --1080p] [--no-captions] [--aspect 16:9|9:16|1:1 | --square] [--hook <id>] [--lang <code>]
 // Renders a still per check time (default: half a second into every beat, and the last frame), records
 // where every piece of canvas text landed, and reports:
 //   error    text running off the canvas
@@ -10,18 +10,18 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@remotion/renderer"
-import { hasNarration, loadSpec, root, variantMedia } from "./narration"
+import { hasNarration, loadSpec, root, validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
 
 type Box = [number, number, number, number]
-type Frame = { frame: number; texts: { text: string; box: Box }[]; captions: Box | null }
+type Frame = { frame: number; texts: { text: string; box: Box; fontSize?: number }[]; captions: Box | null }
 type Issue = { level: "error" | "warning"; rule: string; text: string; times: number[] }
 
 loadSocialEnv(root)
 
-const { flags, positional, variant, suffix, mediaSuffix, dimensions, aiPlatformProp, key } = parseVariantArgs(
+const { flags, positional, variant, suffix, mediaSuffix, dimensions, tvMode, disableCaptions, aiPlatformProp, key } = parseVariantArgs(
   process.argv.slice(2)
 )
 const [id, ...given] = positional
@@ -31,8 +31,9 @@ if (aiPlatformProp && !process.env.REMOTION_AI_PLATFORM) {
 }
 if (!id)
   throw new Error(
-    "Usage: bun run lint-stills <id> [t1 t2 ...] [--aspect 16:9|9:16|1:1 | --square] [--safe-mode organic|ad] [--hook <id>] [--lang <code>]"
+    "Usage: bun run lint-stills <id> [t1 t2 ...] [--tv] [--4k | --1080p] [--no-captions] [--aspect 16:9|9:16|1:1 | --square] [--safe-mode organic|ad] [--hook <id>] [--lang <code>]"
   )
+validatePathSlug(id, "video id")
 
 // Remotion echoes every browser console line to the terminal; the LINT records are for us, not the reader.
 for (const method of ["log", "info", "debug"] as const) {
@@ -60,6 +61,7 @@ const inputProps = {
   withAudio: false,
   variant,
   lint: true,
+  ...(disableCaptions ? { disableCaptions: true } : {}),
   ...(aiPlatformProp ? { aiPlatform: aiPlatformProp } : {}),
   ...(dimensions ?? {}),
   ...(captionsFile ? { captionsFile } : {}),
@@ -128,12 +130,17 @@ try {
     if (!logged) throw new Error(`No LINT record at ${t}s; is the composition rendering through VideoCanvas?`)
     const f = logged as Frame
     frames.push({ ...f, t, png })
-    for (const { text, box } of f.texts) {
+    const minTvFontHeightPx = tvMode ? Math.round(H * 0.022) : 0
+    for (const { text, box, fontSize } of f.texts) {
       const [x0, y0, x1, y1] = box
       if (x0 < -SLACK || y0 < -SLACK || x1 > W + SLACK || y1 > H + SLACK) flag("error", "runs off the canvas", text, t)
       else if (x0 < safe[0] - SLACK || y0 < safe[1] - SLACK || x1 > safe[2] + SLACK || y1 > safe[3] + SLACK)
         flag("warning", "outside the safe area", text, t)
       if (f.captions && overlaps(box, f.captions)) flag("warning", "under the captions", text, t)
+      const measuredHeight = fontSize && fontSize > 0 ? fontSize : y1 - y0
+      if (tvMode && measuredHeight > 0 && measuredHeight < minTvFontHeightPx && text.trim().length > 2) {
+        flag("warning", `too small for 3m TV viewing (<${minTvFontHeightPx}px tall)`, text, t)
+      }
     }
   }
 

@@ -60,6 +60,9 @@ const VALID_CHECKLIST_KEYS: Array<keyof ReviewChecklist> = [
   "captionsSynced",
   "thumbnailReady",
   "ctaAndSeries",
+  "syntheticDisclosureReviewed",
+  "originalVoiceAndScript",
+  "channelUnique",
 ]
 
 function hasHiddenSegment(relPath: string): boolean {

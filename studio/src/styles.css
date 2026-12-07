@@ -365,6 +365,12 @@ a:hover {
   background: var(--accent-lime-dim);
 }
 
+.icon-btn.active-signal {
+  color: var(--accent-signal);
+  border-color: rgba(255, 77, 46, 0.5);
+  background: var(--accent-signal-dim);
+}
+
 .icon-btn-dot {
   position: absolute;
   top: 5px;
@@ -377,6 +383,10 @@ a:hover {
 
 .icon-btn-dot.lime {
   background: var(--accent-lime);
+}
+
+.icon-btn-dot.signal {
+  background: var(--accent-signal);
 }
 
 .rail-divider {

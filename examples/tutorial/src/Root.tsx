@@ -67,6 +67,7 @@ export const Root = () => (
             voiceAudio: video.voice,
             musicAudio: video.music,
             variant: {} as Variant,
+            disableCaptions: false,
             width: undefined as number | undefined,
             height: undefined as number | undefined,
             aiPlatform: undefined as string | undefined,

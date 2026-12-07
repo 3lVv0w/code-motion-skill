@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-07
+
+### Added
+
+- **4-Platform Policy Guardrails — YouTube, TikTok, Instagram Reels & Facebook Reels (`examples/tutorial/scripts/youtube-policy.ts`, `social-policy.ts`, `lint-policy.ts`, `upload-youtube.ts`, `upload-tiktok.ts`, `upload-instagram.ts`, `upload-facebook.ts`, `schedule-social.ts`, `pipeline.ts`, `examples/tutorial/package.json`)**:
+  - Added `youtube-policy.ts` and `social-policy.ts` covering official YouTube Data API v3 `status.containsSyntheticMedia` disclosure (`--synthetic` / `--no-synthetic` + auto-inference for realistic AI cues), human-authorship provenance footers (`--no-provenance`), atomic cross-channel duplicate upload ledger (`projects/.youtube-uploads.json`, `--allow-duplicate`, `--backfill-ledger`, `--no-oembed`), generic Edge TTS / legacy voice detection, YMYL, template-burst spacing (`publishAt`-aware), standalone AI music, trademark spec-ad context, duplicate movie cuts, TikTok `is_aigc` / `brand_organic_toggle` / `brand_content_toggle` / 60s payout checks, and Meta Reels AI Info label / competitor-logo / engagement-bait / 180s ceiling guardrails.
+  - Added standalone CLI `bun run lint:policy` (`lint:policy:all`, `lint:policy:backfill`) wired into `pipeline.ts` step 6b (`--platforms`) and all four platform uploaders, plus comprehensive unit tests in `examples/tutorial/tests/youtube-policy.test.ts` and `examples/tutorial/tests/social-policy.test.ts`.
+- **Multi-Language YouTube Localizations & Connected TV (`--tv`) Preset (`examples/tutorial/scripts/localize-youtube.ts`, `youtube-meta.ts`, `upload-youtube.ts`, `variant-args.ts`, `render.ts`, `lint-stills.ts`, `examples/tutorial/src/VideoCanvas.tsx`, `Root.tsx`)**:
+  - Added `bun run localize:yt` (`localize-youtube.ts`) to translate YouTube titles, descriptions, and batched `.srt` Closed Caption tracks across global languages (`en,th,es,pt,ja,id,ko`) with incremental `social.json` persistence, BCP-47 validation, and AiPASS quota-aware LLM fallback.
+  - Added `resolveYouTubeLocalizations`, `mergeYouTubeLocalizations`, and `upload:yt --update-localizations <videoId>` (`--locales`, `--localize-file`, `--no-localizations`) with `defaultLanguage` exclusion and UTF-16 surrogate-safe truncation (`safeSlice`).
+  - Added `--tv` (16:9 1080p/4K Connected TV master, `--no-captions` clean feed while keeping caption timings loaded for BGM auto-ducking and presenter reactivity) and `auditTvGlobalReadiness` (1080p+, 8-minute mid-roll eligibility, Thai-aware opening spoken keywords via `\p{M}` + `Intl.Segmenter("th")`, localizations, and native CC).
+- **Creator Voice Preset (`--preset creator`) & Voice Engine Validation (`examples/tutorial/scripts/tts-engines.ts`, `voiceover.ts`, `voiceover-beats.ts`, `narration.ts`, `generate-project.ts`, `discover-topics.ts`, `pipeline-lib.ts`)**:
+  - Added `resolveCreatorVoicePreset` supporting zero-shot local voice clones (`CREATOR_VOICE_REF_AUDIO`), ElevenLabs creator voices (`CREATOR_ELEVENLABS_VOICE_ID` + `ELEVENLABS_API_KEY`), GCP Chirp 3 HD (API key or `GOOGLE_CLOUD_ACCESS_TOKEN`), and OpenAI TTS, plus `--voice-engine` validation and `spec.engine: "creator"` support.
+- **Studio Managed Local TTS Server & 9-Point QA Checklist (`studio/lib/local-tts.ts`, `studio/server.ts`, `studio/lib/store.ts`, `studio/lib/scanner.ts`, `studio/lib/types.ts`, `studio/src/App.tsx`, `studio/src/api.ts`, `studio/src/components/SettingsModal.tsx`, `ProjectDrawer.tsx`, `PipelineBoard.tsx`, `CalendarView.tsx`, `NavIcons.tsx`, `studio/src/styles.css`)**:
+  - Added Studio-managed Local TTS server lifecycle (`/api/local-tts`, `/api/local-tts/start`, `/api/local-tts/stop`) with optional auto-start (`settings.localTts`), topbar launch/status button with error/external states, Settings modal controls and log tail, singleflight start mutex, strict `/health` verification, child env secret allowlist, `LOCAL_TTS_URL` restore on stop/crash, and `SIGKILL` shutdown escalation.
+  - Expanded Studio pre-publish QA `ReviewChecklist` from 6 to 9 items (`syntheticDisclosureReviewed`, `originalVoiceAndScript`, `channelUnique`) with channel-normalized `.youtube-uploads.json` scanning and cast/beat-level Edge TTS detection.
+
+### Changed
+
+- **Watermark-Safe 9:16 Portrait CTAs & Platform-Native Footers (`examples/tutorial/src/lib/brandOverlay.ts`, `examples/tutorial/src/config.ts`, `examples/tutorial/scripts/social-utils.ts`)**:
+  - Defaulted `9:16` portrait renders to `ctaMode: "clean"` (no cross-platform competitor icons) and kept TikTok/Instagram/Facebook footers platform-native to avoid cross-platform watermark demotion, with `maxWidth` text clamping, custom `socialHandle` override support, and portrait AI-pill overlap prevention.
+- **Safer Default TTS Fallback (`examples/tutorial/scripts/tts-engines.ts`, `generate-project.ts`, `discover-topics.ts`, `pipeline.ts`)**:
+  - Kept canonical built-in examples on free `"edge"`, defaulted generated projects to `"local"` only when `LOCAL_TTS_URL` is configured, and prioritized free `"edge"` fallback ahead of paid cloud TTS APIs when local TTS is unreachable.
+
+### Fixed
+
+- **Security, CLI Parsing, Unicode & Process-Lifecycle Hardening**:
+  - Restricted `buildLocalTtsRequest` to loopback hosts unless `LOCAL_TTS_ALLOW_REMOTE=1`, prevented `LOCAL_TTS_API_KEY` leakage to overridden origins, added 60s TTS fetch timeouts, and enforced slug validation (`validatePathSlug`) against path traversal across render/voiceover/lint scripts.
+  - Added missing boolean flags (`--no-provenance`, `--no-localizations`, `--allow-duplicate`, `--backfill-ledger`, `--no-oembed`, `--with-srt`, `--no-fallback`) to `parseArgs`, preserved Thai `\p{M}` vowels/tone marks in hashtags and keyword extraction, updated hardcoded `/6` Studio QA denominators to `/9`, fixed keystroke port clamping and Reset Defaults sync in `SettingsModal`, and replaced host-coupled Local TTS Studio tests with deterministic stub-process lifecycle tests.
+
 ## [0.7.6] - 2026-12-06
 
 ### Added

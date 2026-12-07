@@ -1,6 +1,11 @@
 {
+  "engine": "edge",
   "voice": "en-US-AndrewNeural",
   "duration": 27.0,
+  "local": {
+    "model": "auto",
+    "voice": "am_michael"
+  },
   "elevenlabs": {
     "voice": "JBFqnCBsd6RMkjVDRZzb",
     "model": "eleven_multilingual_v2"

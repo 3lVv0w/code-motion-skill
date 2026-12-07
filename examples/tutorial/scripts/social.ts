@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { detectAiPlatform } from "../src/lib/aiPlatform"
 import { baseLang, loadSpec, root, variantFiles, variantName } from "./narration"
-import { loadSocialEnv } from "./social-utils"
+import { detectContentLanguage, loadSocialEnv } from "./social-utils"
 import { parseFlags } from "./variant-args"
+import { injectProvenanceIntoDescription, resolveSyntheticMediaDisclosure } from "./youtube-policy"
 
 loadSocialEnv(root)
 const { flags, positional } = parseFlags(process.argv.slice(2))
@@ -41,18 +42,37 @@ const tags =
   aiPlatform && !baseTags.some((t) => t.toLowerCase() === aiPlatform.tag)
     ? [...baseTags, aiPlatform.tag]
     : baseTags
-const hashtagList = baseTags.slice(0, 3).map((t) => `#${t.replace(/[^\p{L}\p{N}]/gu, "")}`)
+const hashtagList = baseTags
+  .slice(0, 3)
+  .map((t) => `#${t.replace(/[^\p{L}\p{M}\p{N}]/gu, "")}`)
+  .filter((h) => h.length > 1)
 if (aiPlatform && !hashtagList.some((h) => h.toLowerCase() === aiPlatform.hashtag.toLowerCase())) {
   hashtagList.push(aiPlatform.hashtag)
 }
 const hashtags = hashtagList.join(" ")
-const description = [
+const baseDescription = [
   social.description ?? "",
   chapters.length ? chapters.map((c) => `${stamp(c.start)} ${c.title}`).join("\n") : "",
   hashtags,
 ]
   .filter(Boolean)
   .join("\n\n")
+
+const synthetic = resolveSyntheticMediaDisclosure({
+  configValue: social.containsSyntheticMedia,
+  description: baseDescription,
+  tags,
+})
+const detectedLang = detectContentLanguage(
+  `${social.title ?? ""} ${baseDescription} ${spec.beats.map((b) => b.text).join(" ")}`,
+  spec.locale ?? spec.voice
+)
+const provenanceResult = injectProvenanceIntoDescription(baseDescription, {
+  channel: flags.channel ?? social.channel ?? process.env.REMOTION_YOUTUBE_CHANNEL ?? "kmvsd",
+  lang: detectedLang,
+  provenance: social.provenance,
+})
+const description = provenanceResult.description
 
 if (!social.title) warnings.push("no social.title in narration.json")
 if (key.lang && key.lang !== baseLang(base)) {
@@ -75,6 +95,7 @@ const manifest = {
   description,
   tags,
   chapters,
+  containsSyntheticMedia: synthetic.containsSyntheticMedia,
   hook: key.hook ? spec.beats[0]!.text : undefined,
 }
 writeFileSync(out, JSON.stringify(manifest, null, 2))

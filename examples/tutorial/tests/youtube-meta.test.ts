@@ -22,16 +22,24 @@ import {
   formatSectionTimestamp,
   injectSectionsIntoDescription,
   isRawFrameStillPath,
+  mergeYouTubeLocalizations,
   normalizeCaptionLanguage,
   normalizeYouTubeChannelProfile,
   parseCliCaptionSpecs,
   parseSectionTimestamp,
   resolveYouTubeCaptionTracks,
   resolveYouTubeChannelProfile,
+  resolveYouTubeLocalizations,
   resolveYouTubeSections,
   resolveYouTubeThumbnailPath,
   resolveYouTubeTokenPath,
 } from "../scripts/youtube-meta"
+import {
+  buildDefaultTargetLangs,
+  extractJsonObject,
+  parseSrtCues,
+  serializeSrtCues,
+} from "../scripts/localize-youtube"
 import { isEntertainmentProject } from "../src/lib/thumbnailOverlay"
 
 const tempDirs: string[] = []
@@ -426,5 +434,165 @@ describe("High-CTR Thumbnails & Multi-Channel YouTube Routing", () => {
     expect(md).toContain("KMVSD Motion")
     expect(md).toContain("@kmvsd.motion")
     expect(md).toContain("Monetization Eligibility (YPP)")
+  })
+})
+
+describe("YouTube Multi-Language Localizations (Global Audience)", () => {
+  test("buildYouTubeUploadUrl includes localizations part only when present", () => {
+    expect(buildYouTubeUploadUrl()).toContain("part=snippet%2Cstatus")
+    expect(buildYouTubeUploadUrl({ hasLocalizations: false })).not.toContain("localizations")
+    expect(buildYouTubeUploadUrl({ hasLocalizations: true })).toContain("part=snippet%2Cstatus%2Clocalizations")
+    expect(buildYouTubeUploadUrl({ hasLocalizations: true, notifySubscribers: false })).toContain("notifySubscribers=false")
+  })
+
+  test("resolves localizations from narration-<lang>.json, social.json, and --localize-file with clamping & filtering", () => {
+    const dir = makeTempDir()
+    writeFileSync(
+      join(dir, "narration-ja.json"),
+      JSON.stringify({ social: { title: "1台のサーバーで4.4億ドル損失 #shorts", description: "日本語解説" } })
+    )
+    writeFileSync(
+      join(dir, "extra-locs.json"),
+      JSON.stringify({
+        localizations: {
+          pt_br: { title: "O bug de US$ 440M em 45 minutos #shorts", description: "Resumo em português" },
+        },
+      })
+    )
+
+    const longTitle = "A".repeat(120)
+    const res = resolveYouTubeLocalizations({
+      projectDir: dir,
+      defaultLanguage: "en",
+      defaultTitle: "How 1 Server Lost $440M #shorts",
+      defaultDescription: "Default English description",
+      configLocalizations: {
+        en: { title: "How 1 Server Lost $440M #shorts", description: "Default English description" },
+        es: { title: longTitle, description: "Resumen en español" },
+      },
+      localizeFileFlag: "extra-locs.json",
+    })
+
+    expect(res.languages).toEqual(["es", "ja", "pt-BR"])
+    expect(res.localizations["ja"]?.title).toBe("1台のサーバーで4.4億ドル損失 #shorts")
+    expect(res.localizations["pt-BR"]?.title).toBe("O bug de US$ 440M em 45 minutos #shorts")
+    expect(res.localizations["es"]?.title.length).toBeLessThanOrEqual(100)
+    expect(res.warnings.some((w) => w.includes('Localization "es" title exceeded 100'))).toBe(true)
+
+    const filtered = resolveYouTubeLocalizations({
+      projectDir: dir,
+      defaultLanguage: "en",
+      configLocalizations: {
+        es: { title: "Título ES", description: "Desc ES" },
+        th: { title: "ชื่อภาษาไทย", description: "คำอธิบาย" },
+      },
+      filterLocales: ["th"],
+    })
+    expect(filtered.languages).toEqual(["th"])
+  })
+
+  test("mergeYouTubeLocalizations preserves existing languages while updating new ones", () => {
+    const merged = mergeYouTubeLocalizations(
+      {
+        ja: { title: "Old JA", description: "Old JA desc" },
+        fr: { title: "Keep FR", description: "Keep FR desc" },
+      },
+      {
+        ja: { title: "New JA", description: "New JA desc" },
+        es: { title: "Add ES", description: "Add ES desc" },
+      }
+    )
+    expect(Object.keys(merged).sort()).toEqual(["es", "fr", "ja"])
+    expect(merged.fr.title).toBe("Keep FR")
+    expect(merged.ja.title).toBe("New JA")
+    expect(merged.es.title).toBe("Add ES")
+  })
+
+  test("localize-youtube helpers build target languages, round-trip SRT cues, and extract JSON", () => {
+    expect(buildDefaultTargetLangs("en")).toEqual(["th", "es", "pt", "ja", "id", "ko"])
+    expect(buildDefaultTargetLangs("th")).toEqual(["en", "es", "pt", "ja", "id", "ko"])
+    expect(buildDefaultTargetLangs("en", "en,ja,pt_br,ja")).toEqual(["ja", "pt-BR"])
+
+    const srt = "1\n00:00:00,000 --> 00:00:02,500\nOne forgotten server.\n\n2\n00:00:02,600 --> 00:00:05,000\n440 million dollars gone.\n"
+    const cues = parseSrtCues(srt)
+    expect(cues).toHaveLength(2)
+    expect(cues[0]?.timing).toBe("00:00:00,000 --> 00:00:02,500")
+    expect(serializeSrtCues(cues)).toBe(srt)
+
+    expect(extractJsonObject('```json\n{"es":{"title":"Hola"}}\n```')).toEqual({ es: { title: "Hola" } })
+  })
+
+  test("regression: excludes defaultLanguage even when description differs, ignores narration-old.json, validates langs, and parses new boolean flags", () => {
+    const dir = makeTempDir()
+    writeFileSync(
+      join(dir, "narration-old.json"),
+      JSON.stringify({ social: { title: "Old backup", description: "Should be ignored" } })
+    )
+    writeFileSync(
+      join(dir, "narration-en.json"),
+      JSON.stringify({ social: { title: "Different EN title", description: "Different EN desc" } })
+    )
+    const res = resolveYouTubeLocalizations({
+      projectDir: dir,
+      defaultLanguage: "en",
+      defaultTitle: "Primary EN title",
+      defaultDescription: "Primary EN desc + Brand Footer + Provenance",
+      configLocalizations: {
+        en: { title: "Primary EN title", description: "Primary EN desc without footer" },
+        ja: { title: "日本語タイトル", description: "日本語説明" },
+      },
+    })
+    expect(res.languages).toEqual(["ja"])
+    expect(res.localizations["old"]).toBeUndefined()
+    expect(res.localizations["en"]).toBeUndefined()
+
+    // Path traversal or invalid language codes in buildDefaultTargetLangs must throw
+    expect(() => buildDefaultTargetLangs("en", "../evil")).toThrow(/Invalid language code/)
+
+    // extractJsonObject handles triple backticks inside translated description strings
+    expect(
+      extractJsonObject('{"es":{"title":"Código","description":"Ejemplo:\\n```ts\\nconst x = 1\\n```"}}')
+    ).toEqual({
+      es: { title: "Código", description: "Ejemplo:\n```ts\nconst x = 1\n```" },
+    })
+
+    // All new boolean CLI flags placed before <projectId> must NOT swallow <projectId>
+    for (const flag of [
+      "--no-provenance",
+      "--no-localizations",
+      "--allow-duplicate",
+      "--backfill-ledger",
+      "--no-oembed",
+      "--with-srt",
+      "--no-fallback",
+    ]) {
+      const parsed = parseArgs([flag, "my-proj"])
+      expect(parsed.positional).toEqual(["my-proj"])
+      expect(parsed.flags[flag.slice(2)]).toBe(true)
+    }
+
+    // schedule-social forwards new policy, TV, and localization flags
+    const ytArgs = buildPlatformArgs("yt", {
+      tv: true,
+      synthetic: true,
+      noProvenance: true,
+      allowDuplicate: true,
+      skipPolicy: true,
+      locales: "es,ja",
+    })
+    expect(ytArgs).toContain("--tv")
+    expect(ytArgs).toContain("--synthetic")
+    expect(ytArgs).toContain("--no-provenance")
+    expect(ytArgs).toContain("--allow-duplicate")
+    expect(ytArgs).toContain("--skip-policy")
+    expect(ytArgs).toContain("--locales")
+    expect(ytArgs).toContain("es,ja")
+
+    const ttArgs = buildPlatformArgs("tt", {
+      aigc: true,
+      brandOrganic: true,
+      skipPolicy: true,
+    })
+    expect(ttArgs).toEqual(["--aigc", "--brand-organic", "--skip-policy"])
   })
 })

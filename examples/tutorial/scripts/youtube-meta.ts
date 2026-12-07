@@ -94,7 +94,22 @@ const IGNORED_SUFFIX_TOKENS = new Set([
   "720p",
   "draft",
   "final",
+  "old",
+  "bak",
+  "alt",
+  "raw",
+  "tmp",
+  "new",
+  "tv",
 ])
+
+/**
+ * Truncates a string to at most `max` UTF-16 code units without bisecting a surrogate pair (e.g. emoji).
+ */
+export function safeSlice(str: string, max: number): string {
+  if (str.length <= max) return str
+  return str.slice(0, max).replace(/[\uD800-\uDBFF]$/, "")
+}
 
 /**
  * Normalizes a BCP-47 language tag (e.g. "zh_hans" -> "zh-Hans", "TH" -> "th", "en-us" -> "en-US").
@@ -309,7 +324,7 @@ export function injectSectionsIntoDescription(
 
   if (merged.length > 5000) {
     return {
-      description: merged.slice(0, 5000),
+      description: safeSlice(merged, 5000),
       injected: true,
       warning: `Description with sections exceeded YouTube's 5,000-character limit (${merged.length} chars) and was truncated.`,
     }
@@ -465,7 +480,7 @@ function loadCaptionFileContent(filePath: string): { content: string; format: "s
   return { content, format, label: filePath }
 }
 
-function looksLikeLanguageCode(token: string): boolean {
+export function looksLikeLanguageCode(token: string): boolean {
   const lower = token.toLowerCase().replace(/_/g, "-")
   if (!lower || IGNORED_SUFFIX_TOKENS.has(lower)) return false
   if (KNOWN_LANG_TOKENS.has(lower)) return true
@@ -841,14 +856,212 @@ export function resolveYouTubeTokenPath(
 /**
  * Builds the YouTube Data API v3 resumable video upload URL.
  * Passing `notifySubscribers: false` prevents blasting unrelated subscribers on mixed-topic tests.
+ * Passing `hasLocalizations: true` adds `localizations` to the `part` query parameter.
  */
-export function buildYouTubeUploadUrl(opts?: { notifySubscribers?: boolean }): string {
+export function buildYouTubeUploadUrl(opts?: {
+  notifySubscribers?: boolean
+  hasLocalizations?: boolean
+}): string {
+  const parts = ["snippet", "status"]
+  if (opts?.hasLocalizations) parts.push("localizations")
   const params = new URLSearchParams({
     uploadType: "resumable",
-    part: "snippet,status",
+    part: parts.join(","),
   })
   if (opts?.notifySubscribers === false) {
     params.set("notifySubscribers", "false")
   }
   return `https://www.googleapis.com/upload/youtube/v3/videos?${params.toString()}`
+}
+
+// ============================================================================
+// Multi-Language Localizations (YouTube Data API v3 `localizations` resource)
+// ============================================================================
+
+export interface YouTubeLocalizationEntry {
+  title: string
+  description: string
+}
+
+export type YouTubeLocalizationsMap = Record<string, YouTubeLocalizationEntry>
+
+export interface ResolvedYouTubeLocalizations {
+  localizations: YouTubeLocalizationsMap
+  languages: string[]
+  count: number
+  sources: Record<string, string>
+  warnings: string[]
+}
+
+const YOUTUBE_TITLE_MAX = 100
+const YOUTUBE_DESC_MAX = 5000
+
+function clampYouTubeTitle(raw: string): { title: string; truncated: boolean } {
+  const clean = raw.replace(/[\r\n]+/g, " ").trim()
+  if (clean.length <= YOUTUBE_TITLE_MAX) return { title: clean, truncated: false }
+  return { title: `${safeSlice(clean, YOUTUBE_TITLE_MAX - 1).trimEnd()}…`, truncated: true }
+}
+
+function clampYouTubeDescription(raw: string): { description: string; truncated: boolean } {
+  const clean = raw.trim()
+  if (clean.length <= YOUTUBE_DESC_MAX) return { description: clean, truncated: false }
+  return { description: `${safeSlice(clean, YOUTUBE_DESC_MAX - 1).trimEnd()}…`, truncated: true }
+}
+
+/**
+ * Resolves multi-language YouTube titles & descriptions from:
+ * 1) `config.youtube.localizations` in `social.json`
+ * 2) Auto-discovered `narration-<lang>.json` (`social.title` / `social.description`) in `projectDir`
+ * 3) Optional `--localize-file <json>` override
+ */
+export function resolveYouTubeLocalizations(params: {
+  projectDir: string
+  root?: string
+  defaultLanguage: string
+  defaultTitle?: string
+  defaultDescription?: string
+  configLocalizations?: Record<string, { title?: string; description?: string }>
+  localizeFileFlag?: string
+  filterLocales?: string[]
+}): ResolvedYouTubeLocalizations {
+  const localizations: YouTubeLocalizationsMap = {}
+  const sources: Record<string, string> = {}
+  const warnings: string[] = []
+  const defaultNorm = normalizeCaptionLanguage(params.defaultLanguage).toLowerCase()
+  const filterSet = params.filterLocales?.length
+    ? new Set(params.filterLocales.map((l) => normalizeCaptionLanguage(l).toLowerCase()))
+    : null
+
+  const addEntry = (rawLang: string, rawTitle: string | undefined, rawDesc: string | undefined, sourceLabel: string) => {
+    const lang = normalizeCaptionLanguage(rawLang)
+    const langLower = lang.toLowerCase()
+    if (filterSet && !filterSet.has(langLower) && !filterSet.has(langLower.split("-")[0]!)) {
+      return
+    }
+    const titleVal = (rawTitle ?? "").trim()
+    const descVal = (rawDesc ?? params.defaultDescription ?? "").trim()
+    if (!titleVal) {
+      warnings.push(`Skipped localization "${lang}" (${sourceLabel}): missing title.`)
+      return
+    }
+    // YouTube Data API v3 rejects `localizations` entries matching `snippet.defaultLanguage`
+    if (langLower === defaultNorm) {
+      if (params.defaultTitle && titleVal !== params.defaultTitle.trim()) {
+        warnings.push(
+          `Skipped localization "${lang}" (${sourceLabel}): matches defaultLanguage "${params.defaultLanguage}" (update snippet.title/description directly instead).`
+        )
+      }
+      return
+    }
+
+    const clampedTitle = clampYouTubeTitle(titleVal)
+    if (clampedTitle.truncated) {
+      warnings.push(`Localization "${lang}" title exceeded ${YOUTUBE_TITLE_MAX} chars and was trimmed.`)
+    }
+    const clampedDesc = clampYouTubeDescription(descVal)
+    if (clampedDesc.truncated) {
+      warnings.push(`Localization "${lang}" description exceeded ${YOUTUBE_DESC_MAX} chars and was trimmed.`)
+    }
+
+    localizations[lang] = {
+      title: clampedTitle.title,
+      description: clampedDesc.description,
+    }
+    sources[lang] = sourceLabel
+  }
+
+  // 1. Auto-discover translated narration-<lang>.json files (lowest precedence)
+  if (existsSync(params.projectDir)) {
+    try {
+      for (const fname of readdirSync(params.projectDir)) {
+        const m = fname.match(/^narration-([a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)\.json$/i)
+        if (!m) continue
+        const lang = m[1]!
+        if (!looksLikeLanguageCode(lang)) continue
+        try {
+          const parsed = JSON.parse(readFileSync(join(params.projectDir, fname), "utf8")) as {
+            social?: { title?: string; description?: string }
+          }
+          if (parsed.social?.title) {
+            addEntry(lang, parsed.social.title, parsed.social.description, fname)
+          }
+        } catch {
+          warnings.push(`Could not parse ${fname} for localizations.`)
+        }
+      }
+    } catch {}
+  }
+
+  // 2. social.json youtube.localizations (overrides narration-<lang>.json)
+  if (params.configLocalizations) {
+    for (const [lang, entry] of Object.entries(params.configLocalizations)) {
+      if (!entry || typeof entry !== "object") continue
+      addEntry(lang, entry.title, entry.description, "social.json")
+    }
+  }
+
+  // 3. Explicit --localize-file override (highest precedence)
+  if (params.localizeFileFlag?.trim()) {
+    const flagPath = params.localizeFileFlag.trim()
+    const filePath = isAbsolute(flagPath)
+      ? flagPath
+      : existsSync(join(params.projectDir, flagPath))
+        ? join(params.projectDir, flagPath)
+        : params.root
+          ? join(params.root, flagPath)
+          : join(params.projectDir, flagPath)
+    if (!existsSync(filePath)) {
+      throw new Error(`Localization file not found: ${filePath}`)
+    }
+    const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error(`Invalid localization file "${filePath}": expected a JSON object.`)
+    }
+    const obj = raw as Record<string, unknown>
+    const map =
+      "localizations" in obj && obj.localizations && typeof obj.localizations === "object" && !Array.isArray(obj.localizations)
+        ? (obj.localizations as Record<string, { title?: string; description?: string }>)
+        : (obj as Record<string, { title?: string; description?: string }>)
+    for (const [lang, entry] of Object.entries(map)) {
+      if (!entry || typeof entry !== "object") continue
+      addEntry(lang, entry.title, entry.description, flagPath)
+    }
+  }
+
+  const languages = Object.keys(localizations).sort()
+  return {
+    localizations,
+    languages,
+    count: languages.length,
+    sources,
+    warnings,
+  }
+}
+
+/**
+ * Safely merges incoming localizations into existing YouTube video localizations
+ * (prevents YouTube Data API v3's `videos.update` replacement rule from wiping existing languages).
+ */
+export function mergeYouTubeLocalizations(
+  existing: YouTubeLocalizationsMap | undefined,
+  incoming: YouTubeLocalizationsMap
+): YouTubeLocalizationsMap {
+  const merged: YouTubeLocalizationsMap = {}
+  for (const [lang, entry] of Object.entries(existing ?? {})) {
+    if (entry?.title) {
+      merged[normalizeCaptionLanguage(lang)] = {
+        title: entry.title,
+        description: entry.description ?? "",
+      }
+    }
+  }
+  for (const [lang, entry] of Object.entries(incoming)) {
+    if (entry?.title) {
+      merged[normalizeCaptionLanguage(lang)] = {
+        title: entry.title,
+        description: entry.description ?? "",
+      }
+    }
+  }
+  return merged
 }

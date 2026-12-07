@@ -1,22 +1,40 @@
 import { createServer } from "node:http"
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { detectContentLanguage, loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
+import { loadSocialConfig, loadSocialEnv, parseArgs, resolveContentLanguage } from "./social-utils"
+import { inspectProjectForPolicy } from "./lint-policy"
 import {
   buildYouTubeCaptionMultipart,
   buildYouTubeUploadUrl,
   injectSectionsIntoDescription,
+  mergeYouTubeLocalizations,
+  normalizeCaptionLanguage,
   parseCliCaptionSpecs,
   resolveYouTubeCaptionTracks,
   resolveYouTubeChannelProfile,
+  resolveYouTubeLocalizations,
   resolveYouTubeSections,
   resolveYouTubeThumbnailPath,
   resolveYouTubeTokenPath,
 } from "./youtube-meta"
+import {
+  auditTvGlobalReadiness,
+  auditYouTubePolicy,
+  computeFileSha256,
+  formatPolicyAuditReport,
+  formatTvReadinessReport,
+  getUploadLedgerPath,
+  injectProvenanceIntoDescription,
+  loadYouTubeUploadLedger,
+  recordYouTubeUpload,
+  resolveSyntheticMediaDisclosure,
+  saveYouTubeUploadLedger,
+} from "./youtube-policy"
 
 const root = join(import.meta.dir, "..")
+const repoRoot = join(root, "..", "..")
 loadSocialEnv(root)
 
 const { flags, positional } = parseArgs(process.argv.slice(2))
@@ -33,6 +51,7 @@ Options:
   --thumbnail <file>   Override custom thumbnail path (otherwise prefers out/<id>-thumb.png over raw frame stills)
   --vertical           Upload vertical 9:16 video (default: true for Shorts)
   --landscape          Upload 16:9 landscape video
+  --tv                 Upload 16:9 Connected TV master (prefers out/<id>-tv.mp4) and run TV/8m+ readiness checks
   --square             Upload 1:1 square video
   --schedule <time>    Schedule release time (ISO 8601, e.g. 2026-10-26T15:30:00Z)
   --title "<title>"    Override title
@@ -44,7 +63,17 @@ Options:
   --cc <lang:file>     Upload Closed Captions (repeatable or comma-separated, e.g. --cc th:out/a.th.srt,en:out/a.en.srt)
   --cc-langs <list>    Filter auto-discovered CC languages (e.g. --cc-langs th,en,ja)
   --no-cc / --no-srt   Skip uploading native Closed Captions (.srt / .vtt)
+  --locales <list>     Filter multi-language title/description localizations (e.g. --locales en,th,es,ja)
+  --localize-file <f>  Load extra multi-language localizations from a JSON file
+  --no-localizations   Skip sending YouTube multi-language title/description localizations
+  --update-localizations <videoId>
+                       Update/merge localizations on an already-uploaded YouTube video without re-uploading MP4
   --no-comment         Skip posting the automatic first comment
+  --synthetic          Set YouTube Data API status.containsSyntheticMedia=true (realistic altered/synthetic media)
+  --no-synthetic       Explicitly set status.containsSyntheticMedia=false
+  --no-provenance      Skip injecting human-authorship provenance footer in description
+  --allow-duplicate    Allow uploading even if project/MP4 was already uploaded to another YouTube channel
+  --skip-policy        Skip pre-flight YouTube policy guardrails check
   --privacy <status>   private | public | unlisted (must be private if scheduled)
   --publish            Publish as public immediately (default safe mode is private or scheduled)
   --dry-run            Validate credentials, files, and payload without uploading
@@ -300,7 +329,6 @@ async function run() {
   const channelProfile = resolveYouTubeChannelProfile(cliChannel ?? config.youtube?.channel, process.env)
   const tokenPath = resolveYouTubeTokenPath(root, channelProfile.id, process.env)
   const notifySubscribers = flags["no-notify"] ? false : config.youtube?.notifySubscribers !== false
-  const uploadEndpoint = buildYouTubeUploadUrl({ notifySubscribers })
   const resolvedThumb = resolveYouTubeThumbnailPath({
     projectDir,
     id: id!,
@@ -308,25 +336,41 @@ async function run() {
     configThumbnail: config.files?.thumbnail,
   })
 
-  // 1. Resolve Video File Path
+  // 1. Resolve Video File Path (optional when running --update-localizations <videoId>)
+  if (flags["update-localizations"] !== undefined) {
+    if (typeof flags["update-localizations"] !== "string" || !flags["update-localizations"].trim()) {
+      throw new Error(
+        `--update-localizations requires a YouTube <videoId> (e.g. \`bun run upload:yt ${id} --update-localizations dQw4w9WgXcQ\`).`
+      )
+    }
+  }
+  const updateLocalizationsVideoId =
+    typeof flags["update-localizations"] === "string" ? flags["update-localizations"].trim() : undefined
+  const isTvMode = Boolean(flags.tv)
   const isSquare = Boolean(flags.square)
-  const isLandscape = Boolean(flags.landscape)
+  const isLandscape = Boolean(flags.landscape) || isTvMode
   const isVertical = Boolean(flags.vertical) || (!isLandscape && !isSquare)
+  const tvVideoCandidate = `out/${id}-tv.mp4`
   const relativeVideo = isSquare
     ? config.files?.squareVideo || `out/${id}-square.mp4`
     : isVertical
       ? config.files?.verticalVideo || `out/${id}-vertical.mp4`
-      : config.files?.landscapeVideo || `out/${id}.mp4`
+      : isTvMode && existsSync(join(projectDir, tvVideoCandidate))
+        ? tvVideoCandidate
+        : config.files?.landscapeVideo || `out/${id}.mp4`
 
   const videoPath = join(projectDir, relativeVideo)
-  if (!existsSync(videoPath)) {
+  if (!updateLocalizationsVideoId && !existsSync(videoPath)) {
+    const renderHint = isTvMode
+      ? `${id} --tv`
+      : `${id}${isSquare ? "-square" : isVertical ? "-vertical" : ""}`
     throw new Error(
       `Video file not found at: ${videoPath}\n` +
-      `Please render the video first using: bun run render ${id}${isSquare ? "-square" : isVertical ? "-vertical" : ""}`
+      `Please render the video first using: bun run render ${renderHint}`
     )
   }
 
-  const fileSize = statSync(videoPath).size
+  const fileSize = existsSync(videoPath) ? statSync(videoPath).size : 0
 
   // 2. Resolve Metadata, YouTube Sections (Chapters) & Multi-Language CC Captions
   const title = (flags.title as string) || config.youtube?.title || `${id} #shorts`
@@ -334,7 +378,7 @@ async function run() {
   const tags = flags.tags ? (flags.tags as string).split(",").map((s) => s.trim()) : config.youtube?.tags || []
   const categoryId = config.youtube?.categoryId || "27"
   const scheduleTime = (flags.schedule as string) || config.youtube?.publishAt
-  const defaultLanguage = detectContentLanguage(
+  const defaultLanguage = resolveContentLanguage(
     `${title} ${description}`,
     (typeof flags.lang === "string" ? flags.lang : undefined) ?? config.youtube?.defaultLanguage
   )
@@ -343,7 +387,7 @@ async function run() {
       ? undefined
       : (typeof flags.comment === "string" && flags.comment.trim()) || config.youtube?.pinnedComment?.trim()
 
-  // Resolve YouTube Video Sections / Chapters and inject cleanly into description
+  // Resolve YouTube Video Sections / Chapters BEFORE provenance so trailing hashtags stay at the bottom
   const sectionsResult = flags["no-sections"]
     ? { sections: [], formattedBlock: "", warnings: [], validForYouTube: false, source: undefined }
     : resolveYouTubeSections({
@@ -364,6 +408,34 @@ async function run() {
     sectionsInjected = merged.injected
     if (merged.warning) sectionsResult.warnings.push(merged.warning)
   }
+
+  // Inject human-authorship provenance footer (enabled by default on @kmvsd.motion)
+  const provenanceResult = injectProvenanceIntoDescription(description, {
+    channel: channelProfile.id,
+    lang: defaultLanguage,
+    provenance: config.youtube?.provenance,
+    disabledByCli: Boolean(flags["no-provenance"]),
+  })
+  description = provenanceResult.description
+
+  const aspectLabel: "9:16" | "16:9" | "1:1" = isSquare ? "1:1" : isVertical ? "9:16" : "16:9"
+  const projectInspection = inspectProjectForPolicy(id!, {
+    channel: channelProfile.id,
+    aspect: aspectLabel,
+    tv: isTvMode,
+    platforms: [],
+    skipSha256: true,
+  })
+
+  // Resolve YouTube Data API v3 `status.containsSyntheticMedia` disclosure (including shoot*.py / visuals.js cues)
+  const syntheticDisclosure = resolveSyntheticMediaDisclosure({
+    cliSynthetic: Boolean(flags.synthetic),
+    cliNoSynthetic: Boolean(flags["no-synthetic"]),
+    configValue: config.youtube?.containsSyntheticMedia,
+    description,
+    tags,
+    extraContext: projectInspection.signals.extraSyntheticContext,
+  })
 
   // Resolve Multi-Language Closed Captions (CC) tracks
   const skipCaptions = Boolean(flags["no-srt"] || flags["no-cc"])
@@ -386,6 +458,108 @@ async function run() {
         filterLangs,
       })
 
+  const filterLocales =
+    typeof flags.locales === "string"
+      ? flags.locales.split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined
+  const locResult = flags["no-localizations"]
+    ? { localizations: {}, languages: [], count: 0, sources: {}, warnings: [] }
+    : resolveYouTubeLocalizations({
+        projectDir,
+        root,
+        defaultLanguage,
+        defaultTitle: title,
+        defaultDescription: description,
+        configLocalizations: config.youtube?.localizations,
+        localizeFileFlag: typeof flags["localize-file"] === "string" ? flags["localize-file"] : undefined,
+        filterLocales,
+      })
+
+  const uploadEndpoint = buildYouTubeUploadUrl({
+    notifySubscribers,
+    hasLocalizations: locResult.count > 0,
+  })
+
+  // Retroactive localization update mode (--update-localizations <videoId>)
+  if (updateLocalizationsVideoId) {
+    console.log(`\n======================================================`)
+    console.log(`🌍 YouTube Multi-Language Localizations Update: ${id}`)
+    console.log(`======================================================`)
+    console.log(`📺 Channel:  ${channelProfile.handle} (profile: ${channelProfile.id})`)
+    console.log(`🎬 Video ID: ${updateLocalizationsVideoId}`)
+    console.log(`🗣️ Default:  ${defaultLanguage}`)
+    console.log(`🌐 Locales (${locResult.count}): ${locResult.languages.join(", ") || "none"}`)
+    for (const lang of locResult.languages) {
+      console.log(`   • [${lang}] "${locResult.localizations[lang]!.title}" (${locResult.sources[lang]})`)
+    }
+    for (const w of locResult.warnings) {
+      console.warn(`   ⚠️ ${w}`)
+    }
+    if (locResult.count === 0) {
+      throw new Error(
+        `No localizations found for "${id}". Run \`bun run localize:yt ${id}\` first or add youtube.localizations to social.json.`
+      )
+    }
+    if (flags["dry-run"]) {
+      console.log(`\n🔍 [DRY RUN] Would merge & update localizations via videos.update (part=snippet,localizations).`)
+      return
+    }
+    const accessToken = await getValidAccessToken(channelProfile.id)
+    const getRes = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,localizations&id=${encodeURIComponent(updateLocalizationsVideoId)}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    )
+    if (!getRes.ok) {
+      throw new Error(`Failed to fetch existing video ${updateLocalizationsVideoId}: ${getRes.status} ${await getRes.text()}`)
+    }
+    const existingData = (await getRes.json()) as {
+      items?: Array<{ snippet?: Record<string, any>; localizations?: Record<string, { title: string; description: string }> }>
+    }
+    const currentItem = existingData.items?.[0]
+    if (!currentItem?.snippet) {
+      throw new Error(`YouTube video "${updateLocalizationsVideoId}" not found or inaccessible under channel ${channelProfile.handle}.`)
+    }
+    const mergedLocalizations = mergeYouTubeLocalizations(currentItem.localizations, locResult.localizations)
+    const effectiveDefaultLang = currentItem.snippet.defaultLanguage || defaultLanguage
+    const effectiveDefaultNorm = normalizeCaptionLanguage(effectiveDefaultLang).toLowerCase()
+    for (const key of Object.keys(mergedLocalizations)) {
+      if (normalizeCaptionLanguage(key).toLowerCase() === effectiveDefaultNorm) {
+        delete mergedLocalizations[key]
+      }
+    }
+    const updateSnippet: Record<string, unknown> = {
+      title: currentItem.snippet.title || title,
+      description: currentItem.snippet.description ?? description,
+      categoryId: currentItem.snippet.categoryId || categoryId,
+      defaultLanguage: effectiveDefaultLang,
+    }
+    if (Array.isArray(currentItem.snippet.tags) && currentItem.snippet.tags.length > 0) {
+      updateSnippet.tags = currentItem.snippet.tags
+    }
+    if (currentItem.snippet.defaultAudioLanguage) {
+      updateSnippet.defaultAudioLanguage = currentItem.snippet.defaultAudioLanguage
+    }
+    const updRes = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,localizations", {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=UTF-8",
+      },
+      body: JSON.stringify({
+        id: updateLocalizationsVideoId,
+        snippet: updateSnippet,
+        localizations: mergedLocalizations,
+      }),
+    })
+    if (!updRes.ok) {
+      throw new Error(`Failed to update YouTube localizations: ${updRes.status} ${await updRes.text()}`)
+    }
+    console.log(
+      `\n✅ Updated ${Object.keys(mergedLocalizations).length} language localizations on https://youtu.be/${updateLocalizationsVideoId}`
+    )
+    return
+  }
+
   let privacyStatus =
     (flags.privacy as "public" | "private" | "unlisted") ||
     (flags.publish ? "public" : config.youtube?.privacyStatus || "private")
@@ -406,13 +580,47 @@ async function run() {
   const status: Record<string, any> = {
     privacyStatus,
     selfDeclaredMadeForKids: Boolean(config.youtube?.selfDeclaredMadeForKids),
+    containsSyntheticMedia: syntheticDisclosure.containsSyntheticMedia,
   }
 
   if (scheduleTime) {
     status.publishAt = new Date(scheduleTime).toISOString()
   }
 
-  const payload = { snippet, status }
+  // Pre-flight YouTube Policy Guardrails (cross-channel duplicates, generic Edge TTS, YMYL, template bursts, AI music)
+  const ledgerPath = getUploadLedgerPath(repoRoot)
+  const uploadLedger = loadYouTubeUploadLedger(ledgerPath)
+  const videoSha256 = flags["skip-policy"] ? undefined : computeFileSha256(videoPath)
+
+  let policyAudit: ReturnType<typeof auditYouTubePolicy> | null = null
+  if (!flags["skip-policy"]) {
+    const sig = projectInspection.signals
+    policyAudit = auditYouTubePolicy({
+      projectId: id!,
+      channel: channelProfile.id,
+      title,
+      description,
+      style: sig.inferredStyle,
+      lang: defaultLanguage,
+      narration: sig.narration,
+      hasNarration: Boolean(sig.narration),
+      hasLegacyVoiceFile: sig.hasLegacyVoiceFile,
+      hasLyrics: sig.hasLyrics,
+      musicSource: sig.musicSource,
+      storyboardText: sig.storyboardText,
+      multipleFullMovieVariants: sig.multipleFullMovieVariants,
+      containsSyntheticMedia: syntheticDisclosure.containsSyntheticMedia,
+      videoSha256,
+      ledger: uploadLedger,
+      publishAt: status.publishAt,
+    })
+  }
+
+  const payload: Record<string, unknown> = {
+    snippet,
+    status,
+    ...(locResult.count > 0 ? { localizations: locResult.localizations } : {}),
+  }
 
   console.log(`\n======================================================`)
   console.log(`🎬 YouTube Studio Submission & Scheduling: ${id}`)
@@ -431,10 +639,74 @@ async function run() {
     console.warn(`   ⚠️ ${resolvedThumb.warning}`)
   }
   console.log(`🔒 Privacy: ${privacyStatus}`)
+  console.log(
+    `🏷️ Synthetic Disclosure: containsSyntheticMedia=${syntheticDisclosure.containsSyntheticMedia} (${syntheticDisclosure.source}: ${syntheticDisclosure.reason})`
+  )
+  if (provenanceResult.injected) {
+    console.log(`🎨 Provenance Footer: injected into description`)
+  }
   if (status.publishAt) {
     console.log(`⏰ Scheduled Publish Time: ${status.publishAt}`)
     const localDate = new Date(status.publishAt).toLocaleString()
     console.log(`   (Local Time: ${localDate})`)
+  }
+
+  if (policyAudit) {
+    console.log(`\n${formatPolicyAuditReport(policyAudit, id!, channelProfile.handle)}`)
+    const blockingErrors = policyAudit.errors.filter(
+      (e) => !(flags["allow-duplicate"] && e.code === "CROSS_CHANNEL_DUPLICATE")
+    )
+    if (blockingErrors.length > 0 && !flags["dry-run"]) {
+      throw new Error(
+        `Upload blocked by YouTube Policy Guardrails (${blockingErrors.map((e) => e.code).join(", ")}). ` +
+        `Resolve the issue above or pass --allow-duplicate (for duplicate overrides) / --skip-policy.`
+      )
+    }
+  }
+
+  if (isTvMode) {
+    let probedWidth: number | undefined
+    let probedHeight: number | undefined
+    let probedDur: number | undefined
+    try {
+      const probeJson = JSON.parse(
+        execFileSync("ffprobe", [
+          "-v",
+          "error",
+          "-select_streams",
+          "v:0",
+          "-show_entries",
+          "stream=width,height:format=duration",
+          "-of",
+          "json",
+          videoPath,
+        ]).toString()
+      ) as { streams?: Array<{ width?: number; height?: number }>; format?: { duration?: string } }
+      probedWidth = probeJson.streams?.[0]?.width
+      probedHeight = probeJson.streams?.[0]?.height
+      probedDur = probeJson.format?.duration ? Number(probeJson.format.duration) : undefined
+    } catch {}
+    const narrationPath = join(projectDir, "narration.json")
+    const narrationForTv = existsSync(narrationPath)
+      ? (() => {
+          try {
+            return JSON.parse(readFileSync(narrationPath, "utf8"))
+          } catch {
+            return null
+          }
+        })()
+      : null
+    const tvAudit = auditTvGlobalReadiness({
+      projectId: id!,
+      width: probedWidth,
+      height: probedHeight,
+      durationSec: probedDur ?? narrationForTv?.duration,
+      title,
+      narration: narrationForTv,
+      localizationCount: locResult.count,
+      captionTrackCount: captionTracks.length,
+    })
+    console.log(`\n${formatTvReadinessReport(tvAudit, id!)}`)
   }
 
   if (flags["dry-run"]) {
@@ -462,6 +734,17 @@ async function run() {
       }
     } else {
       console.log(`- Closed Captions / CC: ⚠️ None found`)
+    }
+    if (locResult.count > 0) {
+      console.log(`- Multi-Language Localizations (${locResult.count} language${locResult.count > 1 ? "s" : ""}):`)
+      for (const lang of locResult.languages) {
+        console.log(`    🌐 [${lang}] "${locResult.localizations[lang]!.title}" <- ${locResult.sources[lang]}`)
+      }
+      for (const w of locResult.warnings) {
+        console.warn(`    ⚠️ ${w}`)
+      }
+    } else {
+      console.log(`- Multi-Language Localizations: — (run \`bun run localize:yt ${id}\` to unlock global search & CTR)`)
     }
     console.log(`- Upload Endpoint: ${uploadEndpoint}`)
     console.log(`- Auto First Comment: ${firstComment ? `✅ "${firstComment}"` : "— (none configured)"}`)
@@ -521,6 +804,23 @@ async function run() {
   const videoData = await uploadRes.json()
   const videoId = videoData.id
   console.log(`[YouTube] ✅ Video uploaded successfully! Video ID: ${videoId}`)
+
+  // Record upload in cross-channel ledger (re-read fresh to avoid stale read-modify-write races)
+  try {
+    const latestLedger = loadYouTubeUploadLedger(ledgerPath)
+    const updatedLedger = recordYouTubeUpload(latestLedger, {
+      projectId: id!,
+      channel: channelProfile.id,
+      videoId,
+      aspect: aspectLabel,
+      sha256: videoSha256 ?? computeFileSha256(videoPath),
+      title,
+      ...(status.publishAt ? { publishAt: status.publishAt } : {}),
+    })
+    saveYouTubeUploadLedger(ledgerPath, updatedLedger)
+  } catch (ledgerErr) {
+    console.warn(`[YouTube] ⚠️ Failed to update upload ledger (${ledgerPath}):`, ledgerErr)
+  }
 
   // 6. Upload Custom Thumbnail (prefers dedicated `bun run thumbnail` cover over raw frame stills)
   const thumbPath = resolvedThumb.path

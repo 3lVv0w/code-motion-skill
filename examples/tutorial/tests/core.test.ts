@@ -30,6 +30,7 @@ import {
   fetchElevenLabsWithRetry,
   isQuotaOrRateLimitError,
   normalizeTtsEngineAlias,
+  resolveCreatorVoicePreset,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
   synthesizeLocalClip,
@@ -862,6 +863,23 @@ describe("voiceover multi-character cast", () => {
     })
     expect(defaultChain).toEqual(["gcp", "paxa", "local", "edge"])
 
+    // When primary is free self-hosted "local" with no explicit TTS_FALLBACK_CHAIN, free "edge" comes FIRST
+    // so an offline local server never silently bills paid cloud APIs.
+    const localPrimaryChain = resolveTtsFallbackChain("local", VALID_VOICE_ENGINES, {
+      OPENAI_API_KEY: "oa-key",
+      GEMINI_API_KEY: "gm-key",
+      GOOGLE_CLOUD_TTS_API_KEY: "gcp-key",
+    })
+    expect(localPrimaryChain[0]).toBe("edge")
+    expect(localPrimaryChain).toEqual(["edge", "gcp", "openai", "gemini"])
+
+    // Explicit TTS_FALLBACK_CHAIN still overrides the local-primary default order
+    const localExplicitChain = resolveTtsFallbackChain("local", VALID_VOICE_ENGINES, {
+      TTS_FALLBACK_CHAIN: "openai,edge",
+      OPENAI_API_KEY: "oa-key",
+    })
+    expect(localExplicitChain).toEqual(["openai", "edge"])
+
     // Deterministic SHA-256 beat cache hash independent of key order
     const h1 = buildBeatCacheHash({ engine: "gcp", voice: "th-TH-Chirp3-HD-Kore", text: "สวัสดี" })
     const h2 = buildBeatCacheHash({ text: "สวัสดี", voice: "th-TH-Chirp3-HD-Kore", engine: "gcp" })
@@ -947,6 +965,41 @@ describe("voiceover multi-character cast", () => {
         synthesizeLocalClip({ url: "http://127.0.0.1:8880", text: "empty-audio", out: localOut })
       ).rejects.toThrow(/empty audio/i)
 
+      // Local TTS SSRF & credential leak protections
+      expect(() => buildLocalTtsRequest({ url: "http://169.254.169.254/latest", text: "hi", env: {} })).toThrow(
+        /non-loopback/i
+      )
+      expect(() => buildLocalTtsRequest({ url: "https://tts.example.com/v1", text: "hi", env: {} })).toThrow(
+        /non-loopback/i
+      )
+      expect(() => buildLocalTtsRequest({ url: "file:///etc/passwd", text: "hi", env: {} })).toThrow(
+        /Unsupported Local TTS URL protocol/i
+      )
+      expect(
+        buildLocalTtsRequest({
+          url: "https://tts.example.com/v1",
+          text: "hi",
+          env: { LOCAL_TTS_ALLOW_REMOTE: "1" },
+        }).url
+      ).toBe("https://tts.example.com/v1/audio/speech")
+
+      // LOCAL_TTS_API_KEY must only be attached when opts.url is unset or matches LOCAL_TTS_URL origin
+      await synthesizeLocalClip({
+        url: "http://127.0.0.1:8880",
+        text: "same origin",
+        out: localOut,
+        env: { LOCAL_TTS_URL: "http://127.0.0.1:8880/v1", LOCAL_TTS_API_KEY: "secret-local-key" },
+      })
+      expect(seenRequests.at(-1)?.headers.Authorization).toBe("Bearer secret-local-key")
+
+      await synthesizeLocalClip({
+        url: "http://localhost:8880",
+        text: "mismatched origin",
+        out: localOut,
+        env: { LOCAL_TTS_URL: "http://127.0.0.1:8880/v1", LOCAL_TTS_API_KEY: "secret-local-key" },
+      }).catch(() => {})
+      expect(seenRequests.at(-1)?.headers.Authorization).toBe("Bearer local")
+
       // ElevenLabs helper fails fast on 402 quota_exceeded without sleeping/retrying
       const countBeforeEl = seenRequests.length
       await expect(
@@ -999,6 +1052,53 @@ describe("voiceover multi-character cast", () => {
     expect(isDailyQuotaError("GenerateRequestsPerDayPerProjectPerModel")).toBe(true)
     expect(isDailyQuotaError("GenerateRequestsPerMinutePerProjectPerModel")).toBe(false)
   })
+
+  test("resolveCreatorVoicePreset validates credentials, supports GCP OAuth token, and respects injected env", () => {
+    // Requires ELEVENLABS_API_KEY alongside CREATOR_ELEVENLABS_VOICE_ID
+    expect(() =>
+      resolveCreatorVoicePreset({
+        env: { CREATOR_ELEVENLABS_VOICE_ID: "voice-123" },
+      })
+    ).toThrow(/No creator voice preset configured/)
+
+    expect(() =>
+      resolveCreatorVoicePreset({
+        env: { CREATOR_VOICE_ENGINE: "elevenlabs", CREATOR_ELEVENLABS_VOICE_ID: "voice-123" },
+      })
+    ).toThrow(/ELEVENLABS_API_KEY/)
+
+    const elPreset = resolveCreatorVoicePreset({
+      sampleText: "สวัสดีครับ",
+      env: { CREATOR_ELEVENLABS_VOICE_ID: "voice-123", ELEVENLABS_API_KEY: "el-key" },
+    })
+    expect(elPreset.engine).toBe("elevenlabs")
+    expect(elPreset.voice).toBe("voice-123")
+    expect(elPreset.model).toBe("eleven_v3")
+
+    // Supports GOOGLE_CLOUD_ACCESS_TOKEN and respects injected env voice overrides
+    const gcpPreset = resolveCreatorVoicePreset({
+      locale: "en-US",
+      env: {
+        GOOGLE_CLOUD_ACCESS_TOKEN: "ya29.token",
+        GCP_TTS_VOICE_EN: "en-US-Chirp3-HD-Fenrir",
+      },
+    })
+    expect(gcpPreset.engine).toBe("gcp")
+    expect(gcpPreset.voice).toBe("en-US-Chirp3-HD-Fenrir")
+
+    // Throws clear validation error on unsupported CREATOR_VOICE_ENGINE
+    expect(() =>
+      resolveCreatorVoicePreset({
+        env: { CREATOR_VOICE_ENGINE: "edge" },
+      })
+    ).toThrow(/Unsupported CREATOR_VOICE_ENGINE/)
+
+    // Built-in canonical example narration specs default to free "edge" engine
+    for (const id of ["tutorial", "suez-story", "asia-gdp-map"]) {
+      const spec = loadSpec(id)
+      expect(spec.engine).toBe("edge")
+    }
+  })
 })
 
 describe("brandOverlay & social footer", () => {
@@ -1044,8 +1144,24 @@ describe("brandOverlay & social footer", () => {
     expect(thVert.lang).toBe("th")
     expect(thVert.copyrightText).toContain("สงวนลิขสิทธิ์")
     expect(thVert.ctaHeadline).toContain("กดติดตาม")
+    expect(thVert.ctaHeadline).not.toContain("Subscribe")
+    expect(thVert.ctaMode).toBe("clean")
+    expect(thVert.socialAccounts).toHaveLength(0)
     expect(thVert.ctaActive).toBe(true)
     expect(thVert.ctaPosition).toBe("top-center")
+
+    // Custom config.socialHandle overrides default TT socialAccounts handle in clean portrait mode
+    const customClean = resolveBrandOverlay({
+      id: "tutorial-vertical",
+      duration: 30,
+      t: 28,
+      width: 1080,
+      height: 1920,
+      config: { socialHandle: "@customstudio" },
+    })
+    expect(customClean.ctaMode).toBe("clean")
+    expect(customClean.handle).toBe("@customstudio")
+    expect(customClean.ctaSubtext).toBe("@customstudio")
 
     const sqLate = resolveBrandOverlay({
       id: "suez-story-square",
@@ -1132,11 +1248,12 @@ describe("brandOverlay & social footer", () => {
     expect(defaultYt).toContain("https://www.facebook.com/krseisenh.m.vivek/")
     expect(defaultYt).toContain("© 2026 KMVSD")
 
+    // Instagram / TikTok / Facebook footers stay platform-native (no competitor handles)
     const defaultIg = appendBrandFooter("Default accounts check.", "instagram")
-    expect(defaultIg).toContain(`YT: ${expectedYtHandle}`)
-    expect(defaultIg).toContain("TT: @kmvsd.motion")
-    expect(defaultIg).toContain("IG: @krseisenh")
-    expect(defaultIg).toContain("FB: krseisenh.m.vivek")
+    expect(defaultIg).toContain("@krseisenh")
+    expect(defaultIg).not.toContain(`YT: ${expectedYtHandle}`)
+    expect(defaultIg).not.toContain("TT: @kmvsd.motion")
+    expect(defaultIg).not.toContain("FB: krseisenh.m.vivek")
 
     const enDesc = appendBrandFooter("A quick explainer about time zones.", "youtube", {
       copyrightOwner: "Acme Studio",
@@ -1343,6 +1460,25 @@ describe("layout.js, sfx.js, variants and captions alignment", () => {
     expect(parsedVoiceFlags.positional).toEqual(["tutorial"])
 
     expect(() => parseVariantArgs(["tutorial", "--aspect", "4:3"])).toThrow(/Unsupported --aspect/)
+
+    // --tv Connected TV preset enforces 16:9 and rejects vertical/square conflicts
+    const parsedTv = parseVariantArgs(["tutorial", "--tv"])
+    expect(parsedTv.tvMode).toBe(true)
+    expect(parsedTv.aspect).toBe("16:9")
+    expect(parsedTv.disableCaptions).toBe(true)
+    expect(parsedTv.dimensions).toEqual({ width: 1920, height: 1080 })
+    expect(parsedTv.suffix).toBe("tv")
+
+    expect(() => parseVariantArgs(["tutorial", "--tv", "--vertical"])).toThrow(/16:9 Connected TV/)
+    expect(() => parseVariantArgs(["tutorial", "--tv", "--square"])).toThrow(/16:9 Connected TV/)
+    expect(() => parseVariantArgs(["tutorial", "--tv", "--aspect", "9:16"])).toThrow(/16:9 Connected TV/)
+
+    // Path traversal slug validation on id, --hook, --lang, and --suffix
+    expect(() => parseVariantArgs(["../etc/passwd"])).toThrow(/Invalid video id/)
+    expect(() => parseVariantArgs(["foo/bar"])).toThrow(/Invalid video id/)
+    expect(() => parseVariantArgs(["tutorial", "--hook", "../evil"])).toThrow(/Invalid --hook/)
+    expect(() => parseVariantArgs(["tutorial", "--lang", "../../th"])).toThrow(/Invalid --lang/)
+    expect(() => parseVariantArgs(["tutorial", "--suffix", "a..b"])).toThrow(/Invalid --suffix/)
 
     const files = variantFiles("tutorial", "th")
     expect(files.voice).toBe("tutorial-th-voice.mp3")

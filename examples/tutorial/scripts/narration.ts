@@ -22,9 +22,16 @@ import type { GcpTtsConfig, LocalTtsConfig, OpenAiTtsConfig } from "./tts-engine
 
 export type Beat = { start: number; text: string; chapter?: string }
 export type Hook = { id: string; text: string }
-export type Social = { title?: string; description?: string; tags?: string[] }
+export type Social = {
+  title?: string
+  description?: string
+  tags?: string[]
+  channel?: string
+  containsSyntheticMedia?: boolean
+  provenance?: boolean | string
+}
 export type NarrationSpec = {
-  engine?: "edge" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local" | "say"
+  engine?: "edge" | "elevenlabs" | "paxa" | "gemini" | "gcp" | "openai" | "local" | "say" | "creator"
   voice?: string
   locale?: string
   rate?: string
@@ -44,16 +51,30 @@ export type VariantKey = { hook?: string; lang?: string }
 
 export const root = join(import.meta.dir, "..")
 
+const PATH_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
+
+export function validatePathSlug(value: string, label: string): string {
+  const trimmed = value.trim()
+  if (!trimmed || !PATH_SLUG_RE.test(trimmed) || trimmed.includes("..")) {
+    throw new Error(
+      `Invalid ${label} "${value}": must start with a letter or digit and contain only letters, digits, '.', '_' or '-' (no '..' or path separators).`
+    )
+  }
+  return trimmed
+}
+
 function resolveSpecPath(id: string, lang?: string): string {
-  const filename = `narration${lang ? `-${lang}` : ""}.json`
-  const builtIn = join(root, "src/videos", id, filename)
+  const safeId = validatePathSlug(id, "video id")
+  const safeLang = lang ? validatePathSlug(lang, "lang") : undefined
+  const filename = `narration${safeLang ? `-${safeLang}` : ""}.json`
+  const builtIn = join(root, "src/videos", safeId, filename)
   if (existsSync(builtIn)) return builtIn
-  const baseId = stripAspectSuffix(id)
-  if (baseId !== id) {
+  const baseId = stripAspectSuffix(safeId)
+  if (baseId !== safeId) {
     const builtInBase = join(root, "src/videos", baseId, filename)
     if (existsSync(builtInBase)) return builtInBase
   }
-  const projectDir = resolveProjectDir(root, id)
+  const projectDir = resolveProjectDir(root, safeId)
   if (projectDir) {
     const local = join(projectDir, filename)
     if (existsSync(local)) return local
@@ -67,20 +88,23 @@ export const hasNarration = (id: string) => existsSync(resolveSpecPath(id))
 export const baseLang = (spec: NarrationSpec) => (spec.locale ?? spec.voice ?? "").slice(0, 2).toLowerCase() || undefined
 
 export function loadSpec(id: string, key: VariantKey = {}): NarrationSpec {
-  const base = resolveSpecPath(id)
+  const safeId = validatePathSlug(id, "video id")
+  const safeLang = key.lang ? validatePathSlug(key.lang, "lang") : undefined
+  const safeHook = key.hook ? validatePathSlug(key.hook, "hook") : undefined
+  const base = resolveSpecPath(safeId)
   if (!existsSync(base)) throw new Error(`Missing ${base}`)
   const baseSpec = JSON.parse(readFileSync(base, "utf8")) as NarrationSpec
   let spec = baseSpec
-  if (key.lang && key.lang !== baseLang(baseSpec)) {
-    const translated = resolveSpecPath(id, key.lang)
-    if (!existsSync(translated)) throw new Error(`Missing ${translated}: translate narration.json into "${key.lang}" first`)
+  if (safeLang && safeLang !== baseLang(baseSpec)) {
+    const translated = resolveSpecPath(safeId, safeLang)
+    if (!existsSync(translated)) throw new Error(`Missing ${translated}: translate narration.json into "${safeLang}" first`)
     spec = JSON.parse(readFileSync(translated, "utf8")) as NarrationSpec
   }
-  if (!key.hook) return spec
-  const hook = spec.hooks?.find((h) => h.id === key.hook)
+  if (!safeHook) return spec
+  const hook = spec.hooks?.find((h) => h.id === safeHook)
   if (!hook) {
     throw new Error(
-      `No hook "${key.hook}" in ${id}${key.lang ? ` (${key.lang})` : ""}; have: ${spec.hooks?.map((h) => h.id).join(", ") || "none"}`
+      `No hook "${safeHook}" in ${safeId}${safeLang ? ` (${safeLang})` : ""}; have: ${spec.hooks?.map((h) => h.id).join(", ") || "none"}`
     )
   }
   // The hook replaces the opening beat's words; its timing and everything after it stay the same.
@@ -89,8 +113,11 @@ export function loadSpec(id: string, key: VariantKey = {}): NarrationSpec {
 
 // Base language counts as no language, so the base cut keeps its unsuffixed file names.
 export function variantName(id: string, key: VariantKey): string | undefined {
-  const lang = key.lang && hasNarration(id) && key.lang === baseLang(loadSpec(id)) ? undefined : key.lang
-  return [lang, key.hook].filter(Boolean).join("-") || undefined
+  const safeId = validatePathSlug(id, "video id")
+  const safeLang = key.lang ? validatePathSlug(key.lang, "lang") : undefined
+  const safeHook = key.hook ? validatePathSlug(key.hook, "hook") : undefined
+  const lang = safeLang && hasNarration(safeId) && safeLang === baseLang(loadSpec(safeId)) ? undefined : safeLang
+  return [lang, safeHook].filter(Boolean).join("-") || undefined
 }
 
 // inputProps that point VideoCanvas at a hook/lang variant's own voice and captions instead of the base cut's.
@@ -109,8 +136,10 @@ export function variantMedia(id: string, key: VariantKey, name: string | undefin
 }
 
 export function variantFiles(id: string, name: string | undefined) {
-  const stem = name ? `${id}-${name}` : id
-  const projectDir = resolveProjectDir(root, id)
+  const safeId = validatePathSlug(id, "video id")
+  const safeName = name ? validatePathSlug(name, "variant name") : undefined
+  const stem = safeName ? `${safeId}-${safeName}` : safeId
+  const projectDir = resolveProjectDir(root, safeId)
   const outDir = projectDir ? join(projectDir, "out") : join(root, "out")
   return {
     stem,

@@ -8,9 +8,26 @@
 // Everything that isn't a flag is returned as a positional argument.
 import { ASPECT_PRESETS, type AspectRatio, parseAspectRatio } from "../src/config"
 import { detectAiPlatform } from "../src/lib/aiPlatform"
-import { variantName } from "./narration"
+import { validatePathSlug, variantName } from "./narration"
 
-const BOOLEAN = new Set(["audio", "estimate", "skip-voice", "square", "vertical", "landscape", "no-normalize", "loop", "srt", "4k", "1080p", "force", "no-fallback"])
+const BOOLEAN = new Set([
+  "audio",
+  "estimate",
+  "skip-voice",
+  "square",
+  "vertical",
+  "landscape",
+  "tv",
+  "no-captions",
+  "captions",
+  "no-normalize",
+  "loop",
+  "srt",
+  "4k",
+  "1080p",
+  "force",
+  "no-fallback",
+])
 
 export function parseFlags(argv: string[]) {
   const flags: Record<string, string> = {}
@@ -58,15 +75,40 @@ export function parseVariantArgs(argv: string[]) {
       throw new Error(`--props must be a JSON object, got: ${flags.props}`)
     }
   }
-  if (flags.hook) variant.hook = flags.hook
-  if (flags.lang) variant.lang = flags.lang
+  if (flags.hook) {
+    validatePathSlug(flags.hook, "--hook")
+    variant.hook = flags.hook
+  }
+  if (flags.lang) {
+    validatePathSlug(flags.lang, "--lang")
+    variant.lang = flags.lang
+  }
 
   const id = positional[0]
-  const aspect = resolveAspectFlag(flags)
+  if (id) {
+    validatePathSlug(id, "video id")
+  }
+  const tvMode = flags.tv === "true"
+  const explicitAspect = resolveAspectFlag(flags)
+  if (tvMode && (flags.vertical === "true" || flags.square === "true" || (explicitAspect && explicitAspect !== "16:9"))) {
+    throw new Error(
+      `--tv is a 16:9 Connected TV preset and cannot be combined with vertical/square aspect.`
+    )
+  }
+  const aspect = explicitAspect ?? (tvMode ? "16:9" : undefined)
+  const disableCaptions =
+    flags["no-captions"] === "true" || (tvMode && flags.captions !== "true")
+  if (tvMode) {
+    variant.tv = true
+  }
+  if (disableCaptions) {
+    variant.hideCaptions = true
+  }
+
   let dimensions = aspect ? { width: ASPECT_PRESETS[aspect].width, height: ASPECT_PRESETS[aspect].height } : undefined
   if (flags["4k"] === "true") {
     dimensions = { width: 3840, height: 2160 }
-  } else if (flags["1080p"] === "true") {
+  } else if (flags["1080p"] === "true" || tvMode) {
     dimensions = { width: 1920, height: 1080 }
   }
   if (flags.width && flags.height) {
@@ -78,12 +120,14 @@ export function parseVariantArgs(argv: string[]) {
   }
   const mediaSuffix = id && (flags.hook || flags.lang) ? variantName(id, { hook: flags.hook, lang: flags.lang }) : undefined
   const aspectSuffix =
-    aspect && ASPECT_PRESETS[aspect].suffix && (!id || !id.toLowerCase().endsWith(`-${ASPECT_PRESETS[aspect].suffix}`))
-      ? ASPECT_PRESETS[aspect].suffix
-      : undefined
+    tvMode && !flags.square && !flags.vertical
+      ? "tv"
+      : aspect && ASPECT_PRESETS[aspect].suffix && (!id || !id.toLowerCase().endsWith(`-${ASPECT_PRESETS[aspect].suffix}`))
+        ? ASPECT_PRESETS[aspect].suffix
+        : undefined
   const autoSuffix = [mediaSuffix, aspectSuffix].filter(Boolean).join("-") || undefined
   const suffix = flags.suffix ?? autoSuffix
-  if (suffix && !/^[\w.-]+$/.test(suffix)) throw new Error(`--suffix may only use letters, digits, '.', '_' and '-': ${suffix}`)
+  if (suffix) validatePathSlug(suffix, "--suffix")
 
   const rawAiFlag = flags["ai-platform"]
   const detectedAi = detectAiPlatform({ override: rawAiFlag, cwd: process.cwd() })
@@ -99,6 +143,8 @@ export function parseVariantArgs(argv: string[]) {
     suffix,
     mediaSuffix,
     aspect,
+    tvMode,
+    disableCaptions,
     dimensions,
     aiPlatform: detectedAi,
     aiPlatformProp,

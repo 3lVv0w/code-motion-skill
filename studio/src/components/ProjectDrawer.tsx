@@ -77,6 +77,9 @@ const CHECKLIST_LABELS: Array<{ key: keyof ReviewChecklist; label: string }> = [
   { key: "captionsSynced", label: "Kinetic Captions / SRT Verified" },
   { key: "thumbnailReady", label: "Thumbnail & Vertical Cover Ready" },
   { key: "ctaAndSeries", label: "CTA, Poll & Series Cliffhanger" },
+  { key: "syntheticDisclosureReviewed", label: "YT Synthetic Media Disclosure Checked" },
+  { key: "originalVoiceAndScript", label: "Human Script & Non-Generic Voiceover" },
+  { key: "channelUnique", label: "Unique to Target Channel (@KMVSD vs @kmvsd.motion)" },
 ]
 
 export function ProjectDrawer({
@@ -486,7 +489,7 @@ export function ProjectDrawer({
             className={`drawer-tab ${tab === "workflow" ? "active" : ""}`}
             onClick={() => setTab("workflow")}
           >
-            02 Engine &amp; QA ({Object.values(project.checklist).filter(Boolean).length}/6)
+            02 Engine &amp; QA ({Object.values(project.checklist).filter(Boolean).length}/{CHECKLIST_LABELS.length})
           </button>
           <button
             type="button"
@@ -911,12 +914,12 @@ export function ProjectDrawer({
 
           {tab === "workflow" && (
             <>
-              {/* 6-Point QA Checklist */}
+              {/* 9-Point Pre-Publish & YouTube Policy QA Checklist */}
               <div className="section-card">
                 <div className="section-heading">
                   <span>Pre-Publish Quality Gate</span>
                   <span className="pill lime">
-                    {Object.values(project.checklist).filter(Boolean).length} / 6 PASSED
+                    {Object.values(project.checklist).filter(Boolean).length} / {CHECKLIST_LABELS.length} PASSED
                   </span>
                 </div>
                 <div className="checklist-grid">

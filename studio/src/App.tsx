@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   CloudSyncConfig,
   CostRates,
@@ -27,6 +27,7 @@ import {
   IconCalendar,
   IconClapper,
   IconKanban,
+  IconMic,
   IconPlus,
   IconRescan,
   IconSettings,
@@ -66,6 +67,7 @@ export function App() {
   } | null>(null)
   const [syncingChannels, setSyncingChannels] = useState(false)
   const [remotionStudioBusy, setRemotionStudioBusy] = useState(false)
+  const [localTtsBusy, setLocalTtsBusy] = useState(false)
   const [metricTarget, setMetricTarget] = useState<{
     project: ProjectRecord
     platform?: PlatformCode
@@ -165,6 +167,93 @@ export function App() {
       notify(err instanceof Error ? err.message : String(err), true)
     } finally {
       setRemotionStudioBusy(false)
+    }
+  }, [notify])
+
+  const hasLoadedState = state !== null
+  const autoStartLocalTtsCheckedRef = useRef(false)
+  const autoStartLocalTtsEnabled = Boolean(state?.settings?.localTts?.autoStartWithStudio)
+  const localTtsStatus = state?.localTts?.status
+
+  // Catch startup auto-start completion shortly after initial mount
+  useEffect(() => {
+    if (!hasLoadedState || autoStartLocalTtsCheckedRef.current) return
+    autoStartLocalTtsCheckedRef.current = true
+    if (!autoStartLocalTtsEnabled || localTtsStatus !== "stopped") return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const { localTts } = await api.getLocalTts()
+        if (cancelled) return
+        setState((prev) => (prev ? { ...prev, localTts } : prev))
+      } catch {
+        // Ignore transient startup check errors
+      }
+    }, 1200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [hasLoadedState, autoStartLocalTtsEnabled, localTtsStatus])
+
+  useEffect(() => {
+    if (localTtsStatus !== "starting") return
+    let cancelled = false
+    let inFlight = false
+    const timer = window.setInterval(async () => {
+      if (inFlight || cancelled) return
+      inFlight = true
+      try {
+        const { localTts } = await api.getLocalTts()
+        if (cancelled) return
+        setState((prev) => (prev ? { ...prev, localTts } : prev))
+        if (localTts.status === "running") {
+          notify(`Local TTS ready at ${localTts.url}`)
+        } else if (localTts.status === "error") {
+          notify(localTts.error || "Failed to start Local TTS", true)
+        }
+      } catch {
+        // Ignore transient polling failures
+      } finally {
+        inFlight = false
+      }
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [localTtsStatus, notify])
+
+  const handleStartLocalTts = useCallback(async (port?: number) => {
+    setLocalTtsBusy(true)
+    try {
+      const { localTts } = await api.startLocalTts(port)
+      setState((prev) => (prev ? { ...prev, localTts } : prev))
+      notify(
+        localTts.status === "running"
+          ? `Local TTS ready at ${localTts.url}`
+          : localTts.status === "error"
+            ? localTts.error || "Failed to start Local TTS"
+            : `Starting Local TTS on port ${localTts.port}...`,
+        localTts.status === "error"
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setLocalTtsBusy(false)
+    }
+  }, [notify])
+
+  const handleStopLocalTts = useCallback(async () => {
+    setLocalTtsBusy(true)
+    try {
+      const { localTts } = await api.stopLocalTts()
+      setState((prev) => (prev ? { ...prev, localTts } : prev))
+      notify("Stopped Local TTS server")
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setLocalTtsBusy(false)
     }
   }, [notify])
 
@@ -438,6 +527,7 @@ export function App() {
   const handleSaveSettings = async (payload: {
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
+    localTts?: Partial<StudioSettings["localTts"]>
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
@@ -560,6 +650,7 @@ export function App() {
   const runningCount = runningJobs.length
   const primaryRunningJob = runningJobs.find((j) => j.progress) ?? runningJobs[0]
   const remotionStudio = state.remotionStudio
+  const localTts = state.localTts
   const totalCrossPlatformAudience = SOCIAL_CHANNEL_PLATFORMS.reduce(
     (sum, p) => sum + (state.channels[p]?.followerCount ?? 0),
     0
@@ -738,6 +829,63 @@ export function App() {
                     remotionStudio.status === "starting" || remotionStudioBusy ? "icon-pulse" : undefined
                   }
                 />
+              </button>
+            )}
+
+            {localTts.status === "running" ? (
+              <button
+                type="button"
+                className="icon-btn has-tip active-lime"
+                disabled={localTtsBusy}
+                onClick={() => {
+                  if (localTts.external) {
+                    setSettingsModal({ tab: "remotion" })
+                  } else {
+                    void handleStopLocalTts()
+                  }
+                }}
+                aria-label={
+                  localTts.external
+                    ? `Local TTS running externally on port ${localTts.port} — open settings`
+                    : `Stop Local TTS server on port ${localTts.port}`
+                }
+                data-tooltip={
+                  localTts.external
+                    ? `Local TTS Running (:${localTts.port} external · $0) — Open Settings`
+                    : `Local TTS Running (:${localTts.port} · $0) — Click to Stop`
+                }
+                data-tip-align="right"
+              >
+                <IconMic size={16} />
+                <span className="icon-btn-dot lime" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`icon-btn has-tip ${localTts.status === "error" ? "active-signal" : ""}`}
+                disabled={localTtsBusy || localTts.status === "starting"}
+                onClick={() => void handleStartLocalTts()}
+                aria-label={
+                  localTts.status === "error"
+                    ? `Local TTS error on port ${localTts.port}: ${localTts.error || "Failed to start"}`
+                    : `Start Local TTS server on port ${localTts.port}`
+                }
+                data-tooltip={
+                  localTts.status === "starting" || localTtsBusy
+                    ? `Starting Local TTS (:${localTts.port})...`
+                    : localTts.status === "error"
+                      ? `Local TTS Error (:${localTts.port}): ${localTts.error || "Failed to start"} — Click to Retry`
+                      : localTts.installed
+                        ? `Start Self-Hosted Local TTS (:${localTts.port} · $0)`
+                        : "Local TTS not installed · Run bash scripts/setup-local-tts.sh"
+                }
+                data-tip-align="right"
+              >
+                <IconMic
+                  size={16}
+                  className={localTts.status === "starting" || localTtsBusy ? "icon-pulse" : undefined}
+                />
+                {localTts.status === "error" && <span className="icon-btn-dot signal" />}
               </button>
             )}
 
@@ -1094,12 +1242,16 @@ export function App() {
           integrations={state.integrations}
           remotionStudio={state.remotionStudio}
           remotionStudioBusy={remotionStudioBusy}
+          localTts={state.localTts}
+          localTtsBusy={localTtsBusy}
           onClose={() => setSettingsModal(null)}
           onSaveSettings={handleSaveSettings}
           onPushCloudSync={handlePushCloudSync}
           onPullCloudSync={handlePullCloudSync}
           onStartRemotionStudio={handleStartRemotionStudio}
           onStopRemotionStudio={handleStopRemotionStudio}
+          onStartLocalTts={handleStartLocalTts}
+          onStopLocalTts={handleStopLocalTts}
           onOpenCostRates={() => setShowCostRatesModal(true)}
           onSyncChannel={handleSyncChannel}
           onSyncAllChannels={handleSyncAllChannels}

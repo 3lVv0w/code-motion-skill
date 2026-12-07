@@ -13,6 +13,9 @@ export const DEFAULT_OPENAI_TTS_VOICE = "coral"
 export const DEFAULT_LOCAL_TTS_URL = "http://127.0.0.1:8880/v1"
 export const DEFAULT_LOCAL_TTS_MODEL = "auto"
 export const DEFAULT_LOCAL_TTS_VOICE = "default"
+export const DEFAULT_TTS_FETCH_TIMEOUT_MS = 60_000
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 
 export interface GcpTtsConfig {
   voice?: string
@@ -34,6 +37,7 @@ export interface GcpTtsOptions extends GcpTtsConfig {
   apiKey?: string
   accessToken?: string
   projectId?: string
+  timeoutMs?: number
 }
 
 export interface OpenAiTtsOptions extends OpenAiTtsConfig {
@@ -41,6 +45,7 @@ export interface OpenAiTtsOptions extends OpenAiTtsConfig {
   out: string
   apiKey?: string
   baseUrl?: string
+  timeoutMs?: number
 }
 
 export interface LocalTtsConfig {
@@ -56,6 +61,8 @@ export interface LocalTtsOptions extends LocalTtsConfig {
   text: string
   out: string
   apiKey?: string
+  env?: NodeJS.ProcessEnv
+  timeoutMs?: number
 }
 
 export function hasThaiScript(text: string): boolean {
@@ -72,12 +79,16 @@ export function inferGcpLanguageCode(voice?: string, explicitLang?: string, samp
   return "en-US"
 }
 
-export function resolveDefaultGcpVoice(locale?: string, sampleText?: string): string {
+export function resolveDefaultGcpVoice(
+  locale?: string,
+  sampleText?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
   const lc = (locale ?? "").trim().toLowerCase()
   if (lc.startsWith("th") || (sampleText && hasThaiScript(sampleText))) {
-    return process.env.GCP_TTS_VOICE_TH?.trim() || DEFAULT_GCP_TTS_VOICE_TH
+    return env.GCP_TTS_VOICE_TH?.trim() || DEFAULT_GCP_TTS_VOICE_TH
   }
-  return process.env.GCP_TTS_VOICE_EN?.trim() || DEFAULT_GCP_TTS_VOICE_EN
+  return env.GCP_TTS_VOICE_EN?.trim() || DEFAULT_GCP_TTS_VOICE_EN
 }
 
 export function buildGcpTtsRequest(opts: {
@@ -158,15 +169,35 @@ export function buildLocalTtsRequest(opts: {
   speed?: number
   refAudio?: string
   refText?: string
+  env?: NodeJS.ProcessEnv
 }) {
-  const rawBase = (opts.url?.trim() || process.env.LOCAL_TTS_URL?.trim() || DEFAULT_LOCAL_TTS_URL).replace(/\/+$/, "")
+  const env = opts.env ?? process.env
+  const rawBase = (opts.url?.trim() || env.LOCAL_TTS_URL?.trim() || DEFAULT_LOCAL_TTS_URL).replace(/\/+$/, "")
+  let parsed: URL
+  try {
+    parsed = new URL(rawBase)
+  } catch {
+    throw new Error(`Invalid Local TTS URL "${rawBase}". Expected an http:// or https:// URL.`)
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Unsupported Local TTS URL protocol "${parsed.protocol}". Expected http: or https:.`
+    )
+  }
+  const allowRemote = ["1", "true"].includes((env.LOCAL_TTS_ALLOW_REMOTE ?? "").trim().toLowerCase())
+  if (!allowRemote && !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(
+      `Refusing non-loopback Local TTS URL "${parsed.origin}" (set LOCAL_TTS_ALLOW_REMOTE=1 to allow remote self-hosted TTS servers).`
+    )
+  }
+
   const endpoint = /\/audio\/speech$/i.test(rawBase)
     ? rawBase
     : /\/v1$/i.test(rawBase)
       ? `${rawBase}/audio/speech`
       : `${rawBase}/v1/audio/speech`
-  const model = opts.model?.trim() || process.env.LOCAL_TTS_MODEL?.trim() || DEFAULT_LOCAL_TTS_MODEL
-  const voice = opts.voice?.trim() || process.env.LOCAL_TTS_VOICE?.trim() || DEFAULT_LOCAL_TTS_VOICE
+  const model = opts.model?.trim() || env.LOCAL_TTS_MODEL?.trim() || DEFAULT_LOCAL_TTS_MODEL
+  const voice = opts.voice?.trim() || env.LOCAL_TTS_VOICE?.trim() || DEFAULT_LOCAL_TTS_VOICE
   const body: Record<string, unknown> = {
     model,
     voice,
@@ -252,6 +283,9 @@ export function isQuotaOrRateLimitError(err: unknown): boolean {
 }
 
 const DEFAULT_FALLBACK_ORDER: AnyTtsEngine[] = ["gcp", "paxa", "openai", "elevenlabs", "gemini", "local", "edge"]
+// When primary is free self-hosted "local", fall back to free "edge" first so an offline local server
+// never silently bills paid cloud TTS APIs unless the user explicitly sets TTS_FALLBACK_CHAIN.
+const LOCAL_PRIMARY_FALLBACK_ORDER: AnyTtsEngine[] = ["edge", "gcp", "paxa", "openai", "elevenlabs", "gemini"]
 
 export function normalizeTtsEngineAlias(raw: string): string {
   const s = raw.trim().toLowerCase()
@@ -278,7 +312,9 @@ export function resolveTtsFallbackChain<T extends AnyTtsEngine>(
         .split(/[,>|;\s]+/)
         .map((s) => s.replace(/^-+$/, "").trim().toLowerCase())
         .filter((s) => s.length > 0 && s !== "->")
-    : DEFAULT_FALLBACK_ORDER
+    : primary === "local"
+      ? LOCAL_PRIMARY_FALLBACK_ORDER
+      : DEFAULT_FALLBACK_ORDER
 
   const out: T[] = []
   const seen = new Set<string>([primary])
@@ -322,11 +358,13 @@ export async function synthesizeGcpClip(opts: GcpTtsOptions): Promise<void> {
   }
 
   const maxAttempts = 4
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TTS_FETCH_TIMEOUT_MS
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const res = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     })
 
     if (res.ok) {
@@ -361,6 +399,7 @@ export async function synthesizeOpenAiClip(opts: OpenAiTtsOptions): Promise<void
 
   const { url, body, model } = buildOpenAiTtsRequest(opts)
   const maxAttempts = 4
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TTS_FETCH_TIMEOUT_MS
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const res = await fetch(url, {
       method: "POST",
@@ -369,6 +408,7 @@ export async function synthesizeOpenAiClip(opts: OpenAiTtsOptions): Promise<void
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     })
 
     if (res.ok) {
@@ -419,14 +459,30 @@ function writeAudioResponseToMp3(audioBuf: Buffer, contentType: string, out: str
 }
 
 export async function synthesizeLocalClip(opts: LocalTtsOptions): Promise<void> {
-  const { url, body, model } = buildLocalTtsRequest(opts)
-  const apiKey = opts.apiKey?.trim() || process.env.LOCAL_TTS_API_KEY?.trim() || "local"
+  const env = opts.env ?? process.env
+  const { url, body, model } = buildLocalTtsRequest({ ...opts, env })
+  let apiKey = opts.apiKey?.trim() || ""
+  if (!apiKey && env.LOCAL_TTS_API_KEY?.trim()) {
+    if (!opts.url?.trim()) {
+      apiKey = env.LOCAL_TTS_API_KEY.trim()
+    } else if (env.LOCAL_TTS_URL?.trim()) {
+      try {
+        if (new URL(url).origin === new URL(env.LOCAL_TTS_URL.trim()).origin) {
+          apiKey = env.LOCAL_TTS_API_KEY.trim()
+        }
+      } catch {
+        // Ignore invalid env.LOCAL_TTS_URL and do not forward credentials
+      }
+    }
+  }
+  if (!apiKey) apiKey = "local"
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
   }
 
   const maxAttempts = 3
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TTS_FETCH_TIMEOUT_MS
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let res: Response
     try {
@@ -434,6 +490,7 @@ export async function synthesizeLocalClip(opts: LocalTtsOptions): Promise<void> 
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -470,7 +527,8 @@ export async function fetchElevenLabsWithRetry(
   url: string,
   apiKey: string,
   payload: Record<string, unknown>,
-  accept?: string
+  accept?: string,
+  timeoutMs = DEFAULT_TTS_FETCH_TIMEOUT_MS
 ): Promise<Response> {
   const headers: Record<string, string> = {
     "xi-api-key": apiKey,
@@ -484,6 +542,7 @@ export async function fetchElevenLabsWithRetry(
       method: "POST",
       headers,
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (res.ok) return res
 
@@ -503,4 +562,125 @@ export async function fetchElevenLabsWithRetry(
     throw new Error(`ElevenLabs ${res.status}: ${errText.slice(0, 400)}`)
   }
   throw new Error("ElevenLabs request failed after retries")
+}
+
+// ============================================================================
+// Creator Voice Preset (YouTube YPP authenticity: own voice clone > stock Edge TTS)
+// ============================================================================
+
+export interface CreatorVoicePreset {
+  engine: "local" | "elevenlabs" | "gcp" | "openai"
+  voice: string
+  model?: string
+  localUrl?: string
+  refAudio?: string
+  refText?: string
+  source: string
+}
+
+/**
+ * Resolves the creator's own voice preset for `--preset creator` / `--engine creator`.
+ * Priority:
+ *   1. Local zero-shot voice clone (`CREATOR_VOICE_REF_AUDIO` / `LOCAL_TTS_URL` via F5-TTS-TH-V2 or mlx-audio)
+ *   2. ElevenLabs creator voice clone (`CREATOR_ELEVENLABS_VOICE_ID` + `ELEVENLABS_API_KEY`)
+ *   3. Google Cloud Chirp 3: HD (`GOOGLE_CLOUD_TTS_API_KEY`)
+ *   4. OpenAI steerable TTS (`OPENAI_API_KEY`)
+ */
+export function resolveCreatorVoicePreset(opts?: {
+  locale?: string
+  sampleText?: string
+  env?: NodeJS.ProcessEnv
+}): CreatorVoicePreset {
+  const env = opts?.env ?? process.env
+  const isThai =
+    (opts?.locale ?? "").trim().toLowerCase().startsWith("th") ||
+    Boolean(opts?.sampleText && hasThaiScript(opts.sampleText))
+
+  const rawExplicit = env.CREATOR_VOICE_ENGINE?.trim()
+  const explicit = rawExplicit ? normalizeTtsEngineAlias(rawExplicit) : ""
+  const supportedCreatorEngines = new Set(["local", "elevenlabs", "gcp", "openai"])
+  if (explicit && !supportedCreatorEngines.has(explicit)) {
+    throw new Error(
+      `Unsupported CREATOR_VOICE_ENGINE "${rawExplicit}". Expected local, elevenlabs, gcp, or openai.`
+    )
+  }
+  const hasLocalRef = Boolean(env.CREATOR_VOICE_REF_AUDIO?.trim())
+  const hasLocalUrl = Boolean(env.LOCAL_TTS_URL?.trim())
+  const hasElevenCreator = Boolean(env.CREATOR_ELEVENLABS_VOICE_ID?.trim()) && hasElevenLabsCredentials(env)
+  const hasGcp = hasGcpTtsCredentials(env)
+  const hasOpenAi = hasOpenAiTtsCredentials(env)
+
+  const pick =
+    explicit === "local" || explicit === "elevenlabs" || explicit === "gcp" || explicit === "openai"
+      ? explicit
+      : hasLocalRef
+        ? "local"
+        : hasElevenCreator
+          ? "elevenlabs"
+          : hasLocalUrl
+            ? "local"
+            : hasGcp
+              ? "gcp"
+              : hasOpenAi
+                ? "openai"
+                : null
+
+  if (pick === "local") {
+    return {
+      engine: "local",
+      voice: env.CREATOR_VOICE_NAME?.trim() || env.LOCAL_TTS_VOICE?.trim() || "creator",
+      model: env.LOCAL_TTS_MODEL?.trim() || DEFAULT_LOCAL_TTS_MODEL,
+      localUrl: env.LOCAL_TTS_URL?.trim() || DEFAULT_LOCAL_TTS_URL,
+      refAudio: env.CREATOR_VOICE_REF_AUDIO?.trim(),
+      refText: env.CREATOR_VOICE_REF_TEXT?.trim(),
+      source: hasLocalRef ? "local voice clone (CREATOR_VOICE_REF_AUDIO)" : "local TTS server (LOCAL_TTS_URL)",
+    }
+  }
+
+  if (pick === "elevenlabs") {
+    const voiceId = env.CREATOR_ELEVENLABS_VOICE_ID?.trim()
+    if (!voiceId) {
+      throw new Error(
+        `CREATOR_VOICE_ENGINE=elevenlabs requires CREATOR_ELEVENLABS_VOICE_ID in .env.`
+      )
+    }
+    if (!hasElevenLabsCredentials(env)) {
+      throw new Error(
+        `CREATOR_VOICE_ENGINE=elevenlabs requires ELEVENLABS_API_KEY in .env.`
+      )
+    }
+    return {
+      engine: "elevenlabs",
+      voice: voiceId,
+      model: env.CREATOR_ELEVENLABS_MODEL?.trim() || (isThai ? "eleven_v3" : "eleven_multilingual_v2"),
+      source: "ElevenLabs creator voice clone (CREATOR_ELEVENLABS_VOICE_ID)",
+    }
+  }
+
+  if (pick === "gcp") {
+    const voice =
+      env.CREATOR_VOICE_NAME?.trim() || resolveDefaultGcpVoice(opts?.locale, opts?.sampleText, env)
+    return {
+      engine: "gcp",
+      voice,
+      model: /chirp3/i.test(voice) ? "chirp3-hd" : "gcp-tts",
+      source: "Google Cloud Chirp 3: HD fallback",
+    }
+  }
+
+  if (pick === "openai") {
+    return {
+      engine: "openai",
+      voice: env.CREATOR_VOICE_NAME?.trim() || env.OPENAI_TTS_VOICE?.trim() || DEFAULT_OPENAI_TTS_VOICE,
+      model: env.OPENAI_TTS_MODEL?.trim() || DEFAULT_OPENAI_TTS_MODEL,
+      source: "OpenAI gpt-4o-mini-tts fallback",
+    }
+  }
+
+  throw new Error(
+    `No creator voice preset configured. Set one of the following in .env:\n` +
+    `  1) Local voice clone ($0): CREATOR_VOICE_REF_AUDIO=/path/to/your-voice.wav (plus optional CREATOR_VOICE_REF_TEXT & \`bun run tts:local\`)\n` +
+    `  2) ElevenLabs voice clone: CREATOR_ELEVENLABS_VOICE_ID=<your-cloned-voice-id> + ELEVENLABS_API_KEY\n` +
+    `  3) High-quality cloud TTS: GOOGLE_CLOUD_TTS_API_KEY or OPENAI_API_KEY`
+  )
 }

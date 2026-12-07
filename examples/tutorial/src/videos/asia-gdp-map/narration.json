@@ -4,6 +4,10 @@
   "rate": "+0%",
   "gap": 0.35,
   "duration": 24,
+  "local": {
+    "model": "auto",
+    "voice": "am_michael"
+  },
   "beats": [
     {
       "start": 0.3,

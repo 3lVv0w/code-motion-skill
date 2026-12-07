@@ -40,6 +40,15 @@ import {
 import { backfillProjectCostArtifacts, buildCostSummary } from "./lib/cost"
 import { listJobs, startEngineJob } from "./lib/jobs"
 import {
+  getLocalTtsStatus,
+  getLocalTtsStatusSync,
+  isLocalTtsInstalled,
+  isValidLocalTtsPort,
+  startLocalTtsServer,
+  stopLocalTtsServer,
+  stopLocalTtsServerAsync,
+} from "./lib/local-tts"
+import {
   getRemotionStudioStatus,
   getRemotionStudioStatusSync,
   startRemotionStudio,
@@ -345,6 +354,7 @@ function buildStatePayload() {
     styles: STYLE_LIST,
     jobs: listJobs(),
     remotionStudio: getRemotionStudioStatusSync(),
+    localTts: getLocalTtsStatusSync(REPO_ROOT, studioData.settings.localTts.port),
     goals: studioData.channelGoals,
     settings: studioData.settings,
     cloudSync: buildCloudSyncStatusPayload(REPO_ROOT, studioData, getStudioGoogleDriveRedirectUri()),
@@ -576,6 +586,37 @@ const server = Bun.serve({
         return jsonResponse({ remotionStudio })
       }
 
+      if (pathname === "/api/local-tts" && req.method === "GET") {
+        const studioData = loadStudioData(DATA_PATH)
+        return jsonResponse({
+          localTts: await getLocalTtsStatus(REPO_ROOT, studioData.settings.localTts.port),
+        })
+      }
+
+      if (pathname === "/api/local-tts/start" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as { port?: unknown }
+        let requestedPort: number | undefined
+        if (body.port !== undefined) {
+          if (!isValidLocalTtsPort(body.port)) {
+            return jsonResponse(
+              { error: "Invalid Local TTS port. Must be an integer between 1024 and 65535." },
+              400
+            )
+          }
+          requestedPort = body.port
+        }
+        const studioData = loadStudioData(DATA_PATH)
+        const localTts = await startLocalTtsServer(REPO_ROOT, {
+          port: requestedPort ?? studioData.settings.localTts.port,
+        })
+        return jsonResponse({ localTts })
+      }
+
+      if (pathname === "/api/local-tts/stop" && req.method === "POST") {
+        const localTts = stopLocalTtsServer()
+        return jsonResponse({ localTts })
+      }
+
       if (pathname === "/api/settings" && req.method === "GET") {
         const studioData = loadStudioData(DATA_PATH)
         return jsonResponse({
@@ -590,6 +631,7 @@ const server = Bun.serve({
         const body = (await req.json().catch(() => ({}))) as {
           general?: Partial<StudioSettings["general"]>
           remotion?: Partial<StudioSettings["remotion"]>
+          localTts?: Partial<StudioSettings["localTts"]>
           cloudSync?: Partial<CloudSyncConfig>
           goals?: Record<string, unknown>
           cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }
@@ -615,12 +657,13 @@ const server = Bun.serve({
 
         await withStudioDataLock(DATA_PATH, () => {
           const studioData = loadStudioData(DATA_PATH)
-          if (body.reset || body.general || body.remotion || body.cloudSync) {
+          if (body.reset || body.general || body.remotion || body.localTts || body.cloudSync) {
             updateStudioSettings(
               studioData,
               {
                 general: body.general,
                 remotion: body.remotion,
+                localTts: body.localTts,
                 cloudSync: body.cloudSync,
               },
               Boolean(body.reset)
@@ -2074,12 +2117,21 @@ const server = Bun.serve({
   },
 })
 
+let shuttingDownStudio = false
 const shutdownStudio = () => {
+  if (shuttingDownStudio) return
+  shuttingDownStudio = true
   stopRemotionStudio()
-  process.exit(0)
+  void stopLocalTtsServerAsync(2000).finally(() => {
+    process.exit(0)
+  })
 }
 process.on("SIGINT", shutdownStudio)
 process.on("SIGTERM", shutdownStudio)
+process.on("exit", () => {
+  stopRemotionStudio()
+  stopLocalTtsServer(true)
+})
 
 console.log(`
 ┌─────────────────────────────────────────────────────────────┐
@@ -2088,6 +2140,34 @@ console.log(`
 │  Workspace: ${REPO_ROOT}
 └─────────────────────────────────────────────────────────────┘
 `)
+
+// Auto-start self-hosted Local TTS with Studio when installed & enabled in Settings
+void (async () => {
+  try {
+    if (process.env.STUDIO_DISABLE_AUTO_LOCAL_TTS === "1") return
+    const studioData = loadStudioData(DATA_PATH)
+    const { autoStartWithStudio, port } = studioData.settings.localTts
+    if (!autoStartWithStudio) {
+      await getLocalTtsStatus(REPO_ROOT, port)
+      return
+    }
+    if (!isLocalTtsInstalled(REPO_ROOT)) {
+      await getLocalTtsStatus(REPO_ROOT, port)
+      return
+    }
+    const status = await startLocalTtsServer(REPO_ROOT, { port })
+    if (status.status === "running") {
+      const voicesInfo = status.voices?.length ? ` · voices: ${status.voices.join(", ")}` : ""
+      console.log(
+        `[local-tts] Ready at ${status.url}${status.external ? " (external)" : " (managed by Studio)"}${voicesInfo}`
+      )
+    } else if (status.status === "error") {
+      console.warn(`[local-tts] Auto-start failed: ${status.error}`)
+    }
+  } catch (err) {
+    console.warn(`[local-tts] Startup check skipped: ${err instanceof Error ? err.message : err}`)
+  }
+})()
 
 // Auto-detect & sync configured social channels on startup if older than 10 minutes
 void (async () => {

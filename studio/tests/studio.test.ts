@@ -1,9 +1,31 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildGrowthReport } from "../lib/advisor"
 import { buildStudioClientBundle } from "../lib/bundler"
+import {
+  buildLocalTtsBaseUrl,
+  buildLocalTtsChildEnv,
+  getLocalTtsStatus,
+  getLocalTtsStatusSync,
+  isLocalTtsInstalled,
+  probeLocalTtsHealth,
+  resolveDefaultLocalTtsPort,
+  resolveLocalTtsPaths,
+  startLocalTtsServer,
+  stopLocalTtsServer,
+  stopLocalTtsServerAsync,
+} from "../lib/local-tts"
 import {
   buildMonthGrid,
   buildWeekGrid,
@@ -94,6 +116,7 @@ import {
   deleteDraftProject,
   loadStudioData,
   recordCloudSyncRun,
+  sanitizeStudioSettings,
   saveStudioData,
   updateCostRates,
   updateServiceBudgetSettings,
@@ -104,6 +127,7 @@ import {
   upsertServiceBudgetItem,
   withStudioDataLock,
 } from "../lib/store"
+import { REVIEW_CHECKLIST_COUNT, REVIEW_CHECKLIST_KEYS } from "../lib/types"
 
 const REPO_ROOT = resolve(import.meta.dir, "../..")
 
@@ -832,7 +856,13 @@ describe("code-motion Studio scanner & analytics", () => {
       status: "ready-to-review",
       notes: "Checked audio",
       priority: "high",
-      checklist: { hook3s: true, ignoredKey: true } as any,
+      checklist: {
+        hook3s: true,
+        syntheticDisclosureReviewed: true,
+        originalVoiceAndScript: false,
+        channelUnique: true,
+        ignoredKey: true,
+      } as any,
       isDraftOnly: true,
       arbitraryInjected: "nope",
     })
@@ -841,7 +871,12 @@ describe("code-motion Studio scanner & analytics", () => {
       expect(valid.patch.status).toBe("ready-to-review")
       expect(valid.patch.notes).toBe("Checked audio")
       expect(valid.patch.priority).toBe("high")
-      expect(valid.patch.checklist).toEqual({ hook3s: true })
+      expect(valid.patch.checklist).toEqual({
+        hook3s: true,
+        syntheticDisclosureReviewed: true,
+        originalVoiceAndScript: false,
+        channelUnique: true,
+      })
       expect("isDraftOnly" in valid.patch).toBe(false)
       expect("arbitraryInjected" in valid.patch).toBe(false)
     }
@@ -1727,6 +1762,349 @@ describe("code-motion Studio scanner & analytics", () => {
 
       // Disconnect cleans token file
       expect(deleteGoogleDriveToken(fakeRepo)).toBe(true)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("Local TTS port validation, env allowlist, strict health probe, and deterministic lifecycle", async () => {
+    const savedEnv = {
+      LOCAL_TTS_URL: process.env.LOCAL_TTS_URL,
+      LOCAL_TTS_PORT: process.env.LOCAL_TTS_PORT,
+      LOCAL_TTS_DIR: process.env.LOCAL_TTS_DIR,
+      LOCAL_TTS_STUB_SPAWN_LOG: process.env.LOCAL_TTS_STUB_SPAWN_LOG,
+      LOCAL_TTS_STUB_ENV_LOG: process.env.LOCAL_TTS_STUB_ENV_LOG,
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    }
+    const tmp = mkdtempSync(join(tmpdir(), "cm-local-tts-stub-"))
+    let unrelatedServer: ReturnType<typeof Bun.serve> | null = null
+    let validHealthServer: ReturnType<typeof Bun.serve> | null = null
+
+    try {
+      // 1. Lazy & validated LOCAL_TTS_PORT resolution + settings sanitization
+      delete process.env.LOCAL_TTS_PORT
+      expect(resolveDefaultLocalTtsPort()).toBe(8880)
+
+      process.env.LOCAL_TTS_PORT = "not-a-port"
+      expect(resolveDefaultLocalTtsPort()).toBe(8880)
+      expect(sanitizeStudioSettings(undefined).localTts.port).toBe(8880)
+
+      process.env.LOCAL_TTS_PORT = "80"
+      expect(resolveDefaultLocalTtsPort()).toBe(8880)
+
+      process.env.LOCAL_TTS_PORT = "99999"
+      expect(resolveDefaultLocalTtsPort()).toBe(8880)
+
+      process.env.LOCAL_TTS_PORT = "8880.5"
+      expect(resolveDefaultLocalTtsPort()).toBe(8880)
+
+      process.env.LOCAL_TTS_PORT = "9123"
+      expect(resolveDefaultLocalTtsPort()).toBe(9123)
+      expect(sanitizeStudioSettings(undefined).localTts.port).toBe(9123)
+
+      delete process.env.LOCAL_TTS_PORT
+      const data = structuredClone(DEFAULT_STUDIO_DATA)
+      const updated = updateStudioSettings(data, {
+        localTts: { autoStartWithStudio: false, port: 8910 },
+      })
+      expect(updated.localTts.autoStartWithStudio).toBe(false)
+      expect(updated.localTts.port).toBe(8910)
+
+      const clamped = updateStudioSettings(data, {
+        localTts: { port: 80 }, // below 1024 falls back to default
+      })
+      expect(clamped.localTts.port).toBe(8880)
+
+      const reset = updateStudioSettings(data, {}, true)
+      expect(reset.localTts.autoStartWithStudio).toBe(true)
+      expect(reset.localTts.port).toBe(8880)
+
+      // 2. Env allowlist excludes API secrets
+      process.env.OPENAI_API_KEY = "sk-secret-must-not-leak"
+      const childEnv = buildLocalTtsChildEnv(9123, join(tmp, "voices"))
+      expect(childEnv.OPENAI_API_KEY).toBeUndefined()
+      expect(childEnv.LOCAL_TTS_HOST).toBe("127.0.0.1")
+      expect(childEnv.LOCAL_TTS_PORT).toBe("9123")
+      expect(childEnv.PYTORCH_ENABLE_MPS_FALLBACK).toBe("1")
+
+      // 3. Path & URL helpers
+      expect(buildLocalTtsBaseUrl(8880)).toBe("http://127.0.0.1:8880/v1")
+      expect(resolveLocalTtsPaths(REPO_ROOT).serverScript.endsWith("local-tts-server.py")).toBe(true)
+
+      // 4. Strict probeLocalTtsHealth rejects unrelated servers returning { ok: true }
+      unrelatedServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          if (new URL(req.url).pathname === "/health") {
+            return Response.json({ ok: true })
+          }
+          return new Response("Not found", { status: 404 })
+        },
+      })
+      expect(await probeLocalTtsHealth(unrelatedServer.port!)).toBeNull()
+
+      validHealthServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          if (new URL(req.url).pathname === "/health") {
+            return Response.json({
+              ok: true,
+              backends: { f5_thai: false, mlx_audio: true },
+              voices: ["stub_voice"],
+            })
+          }
+          return new Response("Not found", { status: 404 })
+        },
+      })
+      const validHealth = await probeLocalTtsHealth(validHealthServer.port!)
+      expect(validHealth?.ok).toBe(true)
+      expect(validHealth?.voices).toEqual(["stub_voice"])
+      unrelatedServer.stop(true)
+      unrelatedServer = null
+      validHealthServer.stop(true)
+      validHealthServer = null
+
+      // 5. Deterministic stub subprocess: concurrent start coalescing, health, stop, env restoration
+      const fakeRepo = join(tmp, "fake-repo")
+      const installDir = join(tmp, "local-tts-install")
+      const venvBin = join(installDir, ".venv", "bin")
+      mkdirSync(fakeRepo, { recursive: true })
+      mkdirSync(venvBin, { recursive: true })
+
+      const spawnLog = join(tmp, "spawns.log")
+      const envLog = join(tmp, "child-env.json")
+      const stubScript = join(installDir, "stub-server.ts")
+      writeFileSync(
+        stubScript,
+        `
+import { appendFileSync, writeFileSync } from "node:fs"
+const port = Number(process.env.LOCAL_TTS_PORT || 0)
+if (process.env.LOCAL_TTS_STUB_SPAWN_LOG) {
+  appendFileSync(process.env.LOCAL_TTS_STUB_SPAWN_LOG, String(process.pid) + "\\n")
+}
+if (process.env.LOCAL_TTS_STUB_ENV_LOG) {
+  writeFileSync(process.env.LOCAL_TTS_STUB_ENV_LOG, JSON.stringify(Object.keys(process.env)))
+}
+const srv = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  fetch(req) {
+    if (new URL(req.url).pathname === "/health") {
+      return Response.json({
+        ok: true,
+        backends: { f5_thai: false, mlx_audio: true },
+        voices: ["creator_stub"],
+      })
+    }
+    return new Response("Not found", { status: 404 })
+  },
+})
+console.log("Uvicorn running on http://127.0.0.1:" + srv.port)
+process.on("SIGTERM", () => {
+  srv.stop(true)
+  process.exit(0)
+})
+`,
+        "utf8"
+      )
+      const stubPython = join(venvBin, "python")
+      writeFileSync(
+        stubPython,
+        `#!/bin/sh\nexec "${process.execPath}" "${stubScript}"\n`,
+        "utf8"
+      )
+      chmodSync(stubPython, 0o755)
+      writeFileSync(join(installDir, "local-tts-server.py"), "# stub placeholder\n", "utf8")
+
+      process.env.LOCAL_TTS_DIR = installDir
+      process.env.LOCAL_TTS_STUB_SPAWN_LOG = spawnLog
+      process.env.LOCAL_TTS_STUB_ENV_LOG = envLog
+      process.env.LOCAL_TTS_URL = "http://127.0.0.1:7777/v1"
+      expect(isLocalTtsInstalled(fakeRepo)).toBe(true)
+
+      // Reserve an ephemeral free port
+      const portProbe = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response("ok"),
+      })
+      const ephemeralPort = portProbe.port!
+      portProbe.stop(true)
+
+      // Concurrent starts must coalesce into a single spawned process
+      const [s1, s2, s3] = await Promise.all([
+        startLocalTtsServer(fakeRepo, { port: ephemeralPort }),
+        startLocalTtsServer(fakeRepo, { port: ephemeralPort }),
+        startLocalTtsServer(fakeRepo, { port: ephemeralPort }),
+      ])
+      expect(s1.status).toBe("running")
+      expect(s2.status).toBe("running")
+      expect(s3.status).toBe("running")
+      expect(s1.port).toBe(ephemeralPort)
+      expect(s1.url).toBe(`http://127.0.0.1:${ephemeralPort}/v1`)
+      expect(s1.external).toBe(false)
+      expect(s1.voices).toEqual(["creator_stub"])
+      expect(process.env.LOCAL_TTS_URL).toBe(`http://127.0.0.1:${ephemeralPort}/v1`)
+
+      const spawnLines = readFileSync(spawnLog, "utf8").trim().split("\n").filter(Boolean)
+      expect(spawnLines.length).toBe(1)
+
+      const childEnvKeys = JSON.parse(readFileSync(envLog, "utf8")) as string[]
+      expect(childEnvKeys).not.toContain("OPENAI_API_KEY")
+      expect(childEnvKeys).toContain("LOCAL_TTS_PORT")
+
+      const polled = await getLocalTtsStatus(fakeRepo, ephemeralPort)
+      expect(polled.status).toBe("running")
+      expect(polled.backends?.mlx_audio).toBe(true)
+
+      const stopped = await stopLocalTtsServerAsync(2000)
+      expect(stopped.status).toBe("stopped")
+      expect(process.env.LOCAL_TTS_URL).toBe("http://127.0.0.1:7777/v1")
+      expect(getLocalTtsStatusSync(fakeRepo, 9090).port).toBe(9090)
+
+      // Verify LOCAL_TTS_URL is deleted on stop when initially unset, and restart on new port works
+      const readLocalTtsUrl = (): string | undefined => process.env.LOCAL_TTS_URL
+      delete process.env.LOCAL_TTS_URL
+      const started2 = await startLocalTtsServer(fakeRepo, { port: ephemeralPort })
+      expect(started2.status).toBe("running")
+      expect(readLocalTtsUrl()).toBe(`http://127.0.0.1:${ephemeralPort}/v1`)
+
+      const portProbe2 = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response("ok"),
+      })
+      const ephemeralPort2 = portProbe2.port!
+      portProbe2.stop(true)
+      const restarted = await startLocalTtsServer(fakeRepo, { port: ephemeralPort2 })
+      expect(restarted.status).toBe("running")
+      expect(restarted.port).toBe(ephemeralPort2)
+      expect(readLocalTtsUrl()).toBe(`http://127.0.0.1:${ephemeralPort2}/v1`)
+
+      const syncStopped = stopLocalTtsServer()
+      expect(syncStopped.status).toBe("stopped")
+      expect(readLocalTtsUrl()).toBeUndefined()
+      await stopLocalTtsServerAsync(2000)
+      expect(readLocalTtsUrl()).toBeUndefined()
+    } finally {
+      await stopLocalTtsServerAsync(1500)
+      if (unrelatedServer) unrelatedServer.stop(true)
+      if (validHealthServer) validHealthServer.stop(true)
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("scanner handles malformed YouTube ledger, normalizes channels, detects Edge TTS in cast/beats, and emits all 9 checklist keys", () => {
+    expect(REVIEW_CHECKLIST_COUNT).toBe(9)
+    const tmp = mkdtempSync(join(tmpdir(), "cm-scanner-policy-"))
+    try {
+      const projectsRoot = join(tmp, "projects")
+      mkdirSync(projectsRoot, { recursive: true })
+
+      const createProj = (id: string, narration: Record<string, unknown>, withVoice = true) => {
+        const dir = join(projectsRoot, id)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, "visuals.js"), "window.VIDEOS = {}")
+        writeFileSync(join(dir, "narration.json"), JSON.stringify(narration, null, 2))
+        if (withVoice) writeFileSync(join(dir, `${id}-voice.mp3`), "FAKE_MP3")
+      }
+
+      createProj("local-clean", {
+        engine: "local",
+        voice: "creator_th",
+        beats: [{ start: 0, text: "A clear opening hook over twelve chars" }],
+      })
+      createProj("cast-edge", {
+        engine: "local",
+        voice: "creator_th",
+        cast: {
+          host: { engine: "local", voice: "creator_th" },
+          guest: { engine: "edge", voice: "en-US-AndrewNeural" },
+        },
+        beats: [{ start: 0, text: "Guest beat uses edge tts" }],
+      })
+      createProj("beat-edge-engine", {
+        engine: "local",
+        voice: "creator_th",
+        beats: [
+          { start: 0, text: "Opening line with local voice" },
+          { start: 5, text: "Override beat with edge engine", engine: "edge" },
+        ],
+      })
+      createProj("beat-edge-voice", {
+        voice: "custom-paxa-voice",
+        beats: [
+          { start: 0, text: "Opening line with custom voice" },
+          { start: 5, text: "Override beat with neural voice", voice: "th-TH-NiwatNeural" },
+        ],
+      })
+      createProj("chan-normalized-main", {
+        engine: "local",
+        voice: "creator_th",
+        beats: [{ start: 0, text: "Main channel video" }],
+      })
+      createProj("chan-normalized-motion", {
+        engine: "local",
+        voice: "creator_th",
+        beats: [{ start: 0, text: "Motion channel video" }],
+      })
+      createProj("chan-cross-dup", {
+        engine: "local",
+        voice: "creator_th",
+        beats: [{ start: 0, text: "Duplicate channel video" }],
+      })
+
+      // 1. Malformed ledger (non-array uploads) must not crash
+      writeFileSync(
+        join(projectsRoot, ".youtube-uploads.json"),
+        JSON.stringify({ uploads: "corrupted-not-an-array" })
+      )
+      const scannedBadLedger = scanAllProjects(tmp, structuredClone(DEFAULT_STUDIO_DATA))
+      expect(scannedBadLedger.length).toBe(7)
+
+      // 2. Malformed ledger entries (null, numeric projectId) + channel normalization aliases
+      writeFileSync(
+        join(projectsRoot, ".youtube-uploads.json"),
+        JSON.stringify({
+          uploads: [
+            null,
+            42,
+            { projectId: 12345, channel: "@KMVSD" },
+            { projectId: "chan-normalized-main", channel: "@KMVSD" },
+            { projectId: "chan-normalized-main", channel: "kmvsd" },
+            { projectId: "chan-normalized-motion", channel: "@kmvsd.motion" },
+            { projectId: "chan-normalized-motion", channel: "kmvsd-motion" },
+            { projectId: "chan-cross-dup", channel: "@KMVSD" },
+            { projectId: "chan-cross-dup", channel: "@kmvsd.motion" },
+          ],
+        })
+      )
+
+      const projects = scanAllProjects(tmp, structuredClone(DEFAULT_STUDIO_DATA))
+      const byId = new Map(projects.map((p) => [p.id, p]))
+
+      // All 9 ReviewChecklist keys present on every project
+      const expectedKeys = [...REVIEW_CHECKLIST_KEYS].sort()
+      for (const proj of projects) {
+        expect(Object.keys(proj.checklist).sort()).toEqual(expectedKeys)
+      }
+
+      // Edge TTS detection across root, cast, and per-beat overrides
+      expect(byId.get("local-clean")?.checklist.originalVoiceAndScript).toBe(true)
+      expect(byId.get("cast-edge")?.checklist.originalVoiceAndScript).toBe(false)
+      expect(byId.get("beat-edge-engine")?.checklist.originalVoiceAndScript).toBe(false)
+      expect(byId.get("beat-edge-voice")?.checklist.originalVoiceAndScript).toBe(false)
+
+      // Channel normalization: @KMVSD == kmvsd, @kmvsd.motion == kmvsd-motion, cross-channel == false
+      expect(byId.get("chan-normalized-main")?.checklist.channelUnique).toBe(true)
+      expect(byId.get("chan-normalized-motion")?.checklist.channelUnique).toBe(true)
+      expect(byId.get("chan-cross-dup")?.checklist.channelUnique).toBe(false)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

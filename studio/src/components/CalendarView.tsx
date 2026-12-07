@@ -20,7 +20,12 @@ import type {
   StudioDataFile,
   WorkflowStatus,
 } from "../../lib/types"
-import { ALL_PLATFORMS, PLATFORM_META, WORKFLOW_COLUMNS } from "../../lib/types"
+import {
+  ALL_PLATFORMS,
+  PLATFORM_META,
+  REVIEW_CHECKLIST_COUNT,
+  WORKFLOW_COLUMNS,
+} from "../../lib/types"
 import { formatCost, formatNumber, mediaUrl } from "../api"
 
 interface Props {
@@ -628,7 +633,9 @@ export function CalendarView({
                           const accent = slot.isOverdue
                             ? "var(--accent-signal)"
                             : getStatusAccent(p.status)
-                          const qaDone = Object.values(p.checklist).filter(Boolean).length
+                          const qaValues = Object.values(p.checklist)
+                          const qaDone = qaValues.filter(Boolean).length
+                          const qaTotal = qaValues.length || REVIEW_CHECKLIST_COUNT
                           return (
                             <article
                               key={p.id}
@@ -699,7 +706,7 @@ export function CalendarView({
                                 )}
                                 <div className="cal-week-actions">
                                   <span style={{ fontSize: 9, color: "var(--ink-muted)" }}>
-                                    QA {qaDone}/6
+                                    QA {qaDone}/{qaTotal}
                                   </span>
                                   <div style={{ display: "flex", gap: 4 }}>
                                     <button
@@ -880,7 +887,9 @@ export function CalendarView({
             ) : (
               <div className="cal-queue-list">
                 {queueItems.slice(0, 24).map((p) => {
-                  const qaDone = Object.values(p.checklist).filter(Boolean).length
+                  const qaValues = Object.values(p.checklist)
+                  const qaDone = qaValues.filter(Boolean).length
+                  const qaTotal = qaValues.length || REVIEW_CHECKLIST_COUNT
                   return (
                     <div
                       key={p.id}
@@ -910,7 +919,7 @@ export function CalendarView({
                             {p.status}
                           </span>
                           <span style={{ fontSize: 9, color: "var(--ink-muted)" }}>
-                            QA {qaDone}/6
+                            QA {qaDone}/{qaTotal}
                           </span>
                         </div>
                         <div className="cal-queue-title">{p.title}</div>
@@ -1047,7 +1056,9 @@ function AgendaRow({
   const preview = mediaUrl(getPreviewPath(p))
   const dayDate = parseDateKeyToLocalNoon(slot.dateKey)
   const weekday = dayDate.toLocaleString("en-US", { weekday: "short" }).toUpperCase()
-  const qaDone = Object.values(p.checklist).filter(Boolean).length
+  const qaValues = Object.values(p.checklist)
+  const qaDone = qaValues.filter(Boolean).length
+  const qaTotal = qaValues.length || REVIEW_CHECKLIST_COUNT
 
   return (
     <div className="agenda-row" onClick={() => onSelect(p.id)}>
@@ -1100,7 +1111,7 @@ function AgendaRow({
             {slot.isOverdue ? "OVERDUE" : p.status}
           </span>
           <span className="pill">{p.styleName}</span>
-          <span className="pill">QA {qaDone}/6</span>
+          <span className="pill">QA {qaDone}/{qaTotal}</span>
           <span className={`pill ${p.cost.totalUsd > 0 ? "amber" : "lime"}`}>
             {formatCost(p.cost.totalUsd, costRates, { zeroLabel: "FREE", compact: true })}
           </span>

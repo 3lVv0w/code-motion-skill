@@ -77,6 +77,19 @@ export function buildPlatformArgs(
     ccSpecs?: string[]
     ccLangs?: string
     noCc?: boolean
+    tv?: boolean
+    synthetic?: boolean
+    noSynthetic?: boolean
+    noProvenance?: boolean
+    allowDuplicate?: boolean
+    skipPolicy?: boolean
+    locales?: string
+    localizeFile?: string
+    noLocalizations?: boolean
+    aigc?: boolean
+    noAigc?: boolean
+    brandOrganic?: boolean
+    brandContent?: boolean
   }
 ): string[] {
   const args: string[] = []
@@ -87,7 +100,8 @@ export function buildPlatformArgs(
     if (opts.channel) args.push("--channel", opts.channel)
     if (opts.noNotify) args.push("--no-notify")
     if (opts.schedule) args.push("--schedule", opts.schedule)
-    if (opts.square) args.push("--square")
+    if (opts.tv) args.push("--tv")
+    else if (opts.square) args.push("--square")
     else if (opts.landscape) args.push("--landscape")
     if (opts.sections) args.push("--sections", opts.sections)
     if (opts.noSections) args.push("--no-sections")
@@ -96,15 +110,34 @@ export function buildPlatformArgs(
     }
     if (opts.ccLangs) args.push("--cc-langs", opts.ccLangs)
     if (opts.noCc) args.push("--no-cc")
+    if (opts.synthetic) args.push("--synthetic")
+    if (opts.noSynthetic) args.push("--no-synthetic")
+    if (opts.noProvenance) args.push("--no-provenance")
+    if (opts.allowDuplicate) args.push("--allow-duplicate")
+    if (opts.skipPolicy) args.push("--skip-policy")
+    if (opts.locales) args.push("--locales", opts.locales)
+    if (opts.localizeFile) args.push("--localize-file", opts.localizeFile)
+    if (opts.noLocalizations) args.push("--no-localizations")
   } else if (platform === "ig") {
     if (opts.schedule) args.push("--schedule", opts.schedule)
     if (opts.square) args.push("--square")
+    if (opts.synthetic) args.push("--synthetic")
+    if (opts.noSynthetic) args.push("--no-synthetic")
+    if (opts.skipPolicy) args.push("--skip-policy")
   } else if (platform === "fb") {
     if (opts.schedule) args.push("--schedule", opts.schedule)
+    if (opts.synthetic) args.push("--synthetic")
+    if (opts.noSynthetic) args.push("--no-synthetic")
+    if (opts.skipPolicy) args.push("--skip-policy")
   } else if (platform === "tt") {
     if (opts.schedule) args.push("--schedule", opts.schedule)
     if (opts.exportKit) args.push("--export-kit")
     if (opts.inbox) args.push("--inbox")
+    if (opts.aigc) args.push("--aigc")
+    if (opts.noAigc) args.push("--no-aigc")
+    if (opts.brandOrganic) args.push("--brand-organic")
+    if (opts.brandContent) args.push("--brand-content")
+    if (opts.skipPolicy) args.push("--skip-policy")
   } else if (platform === "x") {
     if (opts.schedule) args.push("--schedule", opts.schedule)
     if (opts.square) args.push("--square")
@@ -254,6 +287,19 @@ Examples:
       ccSpecs: rawCcSpecs,
       ccLangs: typeof flags["cc-langs"] === "string" ? flags["cc-langs"] : undefined,
       noCc: Boolean(flags["no-cc"] || flags["no-srt"]),
+      tv: Boolean(flags.tv),
+      synthetic: Boolean(flags.synthetic),
+      noSynthetic: Boolean(flags["no-synthetic"]),
+      noProvenance: Boolean(flags["no-provenance"]),
+      allowDuplicate: Boolean(flags["allow-duplicate"]),
+      skipPolicy: Boolean(flags["skip-policy"]),
+      locales: typeof flags.locales === "string" ? flags.locales : undefined,
+      localizeFile: typeof flags["localize-file"] === "string" ? flags["localize-file"] : undefined,
+      noLocalizations: Boolean(flags["no-localizations"]),
+      aigc: Boolean(flags.aigc),
+      noAigc: Boolean(flags["no-aigc"]),
+      brandOrganic: Boolean(flags["brand-organic"]),
+      brandContent: Boolean(flags["brand-content"]),
     })
     results[meta.label] = await runChildUploader(root, id, platform, args)
   }

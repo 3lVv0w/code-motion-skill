@@ -1027,6 +1027,7 @@ export async function discoverTopics(opts: DiscoverOptions = {}): Promise<{
   const defaults: RawQueueFile["defaults"] = {
     style: "tech-glow",
     lang: langMode === "auto" ? undefined : langMode,
+    voiceEngine: env.LOCAL_TTS_URL?.trim() ? "local" : "edge",
     aspect,
     platforms,
     audience: "auto",

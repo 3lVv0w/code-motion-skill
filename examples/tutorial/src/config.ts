@@ -56,6 +56,7 @@ export const LOGO = "images/logos/kmvsd-motion-logo.png"
 
 export type BrandLanguage = "en" | "th" | "auto"
 export type CtaPosition = "auto" | "top-right" | "top-center" | "bottom-center"
+export type CtaMode = "auto" | "clean" | "multi-platform"
 
 export interface SocialAccount {
   /** Short badge label shown on video (e.g. "YT", "TT", "IG", "FB") */
@@ -87,6 +88,13 @@ export interface BrandConfig {
   ctaDurationSec: number
   /** CTA pill placement: "auto" (top-right in 16:9, top-center in 9:16 and 1:1), "top-right", "top-center", or "bottom-center". */
   ctaPosition: CtaPosition
+  /**
+   * Cross-platform CTA safety mode:
+   * - "auto" (default): watermark-safe single-handle CTA on 9:16 portrait (no competitor YT/TT/IG/FB logos for TikTok/Reels), multi-platform grid on 16:9/1:1
+   * - "clean": always use single-handle watermark-safe CTA with neutral follow badge
+   * - "multi-platform": always show full multi-platform social grid
+   */
+  ctaMode: CtaMode
   /** Auto-detected or explicit AI platform badge ("auto", "gemini", "claude", "codex", "cursor", ..., or "none" / false). */
   aiPlatform: AiPlatformOverride
   /** Toggle for the on-video "Build with AI Platform" logo + hashtag badge. */
@@ -113,6 +121,12 @@ function parseLang(raw: string | undefined): BrandLanguage {
 function parsePosition(raw: string | undefined): CtaPosition {
   const norm = raw?.toLowerCase()
   if (norm === "top-right" || norm === "top-center" || norm === "bottom-center" || norm === "auto") return norm
+  return "auto"
+}
+
+function parseCtaMode(raw: string | undefined): CtaMode {
+  const norm = raw?.toLowerCase()
+  if (norm === "clean" || norm === "multi-platform" || norm === "auto") return norm
   return "auto"
 }
 
@@ -164,6 +178,7 @@ export const BRAND: BrandConfig = {
   defaultLang: parseLang(readEnv("REMOTION_BRAND_LANG")),
   ctaDurationSec: parseNumber(readEnv("REMOTION_CTA_DURATION"), 4.0),
   ctaPosition: parsePosition(readEnv("REMOTION_CTA_POSITION")),
+  ctaMode: parseCtaMode(readEnv("REMOTION_CTA_MODE")),
   aiPlatform: readEnv("REMOTION_AI_PLATFORM") ?? "auto",
   showAiPlatform: parseBool(readEnv("REMOTION_SHOW_AI_PLATFORM"), true),
 }

@@ -14,6 +14,7 @@ export interface QueueItem {
   projectId?: string
   style?: string
   lang?: "en" | "th"
+  voiceEngine?: string
   aspect: AspectMode
   platforms: PlatformCode[]
   audience: AudienceRegion
@@ -60,6 +61,7 @@ export interface RawQueueFile {
   defaults?: {
     style?: string
     lang?: "en" | "th"
+    voiceEngine?: string
     aspect?: AspectMode
     platforms?: string | PlatformCode[]
     audience?: AudienceRegion
@@ -105,6 +107,7 @@ export function loadQueueFile(queuePath: string, env: NodeJS.ProcessEnv = proces
       projectId,
       style: item.style ?? defaults.style ?? "tech-glow",
       lang: item.lang ?? defaults.lang,
+      voiceEngine: item.voiceEngine ?? defaults.voiceEngine,
       aspect,
       platforms: normalizePlatformsField(item.platforms ?? defaults.platforms, env),
       audience: parseAudienceRegion(item.audience ?? defaults.audience ?? "auto"),
@@ -340,9 +343,27 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
       service: "Voiceover TTS",
       category: "voice",
       configured: true,
-      detail: env.ELEVENLABS_API_KEY?.trim()
-        ? "Edge TTS (free) + ELEVENLABS_API_KEY fallback ready"
-        : "Edge TTS (free, zero API key) ready",
+      detail: env.LOCAL_TTS_URL?.trim()
+        ? `Local TTS (${env.LOCAL_TTS_URL.trim()}) + Edge TTS (free) fallback ready${env.ELEVENLABS_API_KEY?.trim() ? " + ELEVENLABS_API_KEY" : ""}`
+        : env.ELEVENLABS_API_KEY?.trim()
+          ? "Edge TTS (free) + ELEVENLABS_API_KEY fallback ready"
+          : "Edge TTS (free, zero API key) ready",
+    },
+    {
+      service: "Creator Voice Preset (YouTube YPP)",
+      category: "voice",
+      configured: Boolean(
+        env.CREATOR_VOICE_REF_AUDIO?.trim() ||
+          (env.CREATOR_ELEVENLABS_VOICE_ID?.trim() && env.ELEVENLABS_API_KEY?.trim()) ||
+          env.LOCAL_TTS_URL?.trim()
+      ),
+      detail: env.CREATOR_VOICE_REF_AUDIO?.trim()
+        ? `Local voice clone ready (${env.CREATOR_VOICE_REF_AUDIO.trim()})`
+        : env.CREATOR_ELEVENLABS_VOICE_ID?.trim() && env.ELEVENLABS_API_KEY?.trim()
+          ? `ElevenLabs creator voice ready (${env.CREATOR_ELEVENLABS_VOICE_ID.trim()})`
+          : env.LOCAL_TTS_URL?.trim()
+            ? `Local TTS server configured (${env.LOCAL_TTS_URL.trim()})`
+            : "Not configured — set CREATOR_VOICE_REF_AUDIO or CREATOR_ELEVENLABS_VOICE_ID (+ ELEVENLABS_API_KEY) to avoid stock Edge TTS warnings",
     },
   ]
 }

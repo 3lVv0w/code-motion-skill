@@ -18,6 +18,29 @@ import {
 import type { TokenUsageEvent } from "../../../studio/lib/types"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
 import { loadSocialEnv, parseArgs, truncateForX } from "./social-utils"
+import { normalizeTtsEngineAlias } from "./tts-engines"
+
+const VALID_GENERATED_VOICE_ENGINES = new Set([
+  "local",
+  "edge",
+  "creator",
+  "elevenlabs",
+  "gcp",
+  "openai",
+  "gemini",
+  "paxa",
+  "say",
+])
+
+export function normalizeVoiceEngineFlag(raw: string): string {
+  const normalized = normalizeTtsEngineAlias(raw)
+  if (!VALID_GENERATED_VOICE_ENGINES.has(normalized)) {
+    throw new Error(
+      `Unsupported --voice-engine "${raw}". Expected one of: ${[...VALID_GENERATED_VOICE_ENGINES].join(", ")}.`
+    )
+  }
+  return normalized
+}
 
 export type GeneratorProvider = "auto" | LlmProvider | "template"
 export type VideoFormat = "explainer" | "ad"
@@ -71,6 +94,7 @@ export interface VideoBlueprint {
   badge: string
   style: string
   lang: "en" | "th"
+  voiceEngine?: string
   voice: string
   rate: string
   captionTheme: string
@@ -313,6 +337,7 @@ export interface GenerateTopicInput {
   format?: VideoFormat
   style?: string
   lang?: "en" | "th"
+  voiceEngine?: string
   facts?: string[]
   tags?: string[]
   series?: string
@@ -1225,6 +1250,15 @@ export function compileTimingJs(bp: VideoBlueprint): string {
 `
 }
 
+function rateToLocalSpeed(rate?: string): number | undefined {
+  if (!rate) return undefined
+  const m = rate.trim().match(/^([+-]?\d+(?:\.\d+)?)%$/)
+  if (!m) return undefined
+  const pct = Number(m[1])
+  if (!Number.isFinite(pct) || pct === 0) return undefined
+  return Number(Math.min(2, Math.max(0.5, 1 + pct / 100)).toFixed(2))
+}
+
 export function compileNarrationJson(bp: VideoBlueprint): string {
   let cursor = 0
   const beats = bp.beats.map((b) => {
@@ -1236,12 +1270,21 @@ export function compileNarrationJson(bp: VideoBlueprint): string {
       text: b.narration,
     }
   })
+  const defaultEngine = process.env.LOCAL_TTS_URL?.trim() ? "local" : "edge"
+  const engine = bp.voiceEngine?.trim() ? normalizeVoiceEngineFlag(bp.voiceEngine) : defaultEngine
+  const localSpeed = rateToLocalSpeed(bp.rate)
+  const localVoice = bp.lang === "th" ? "default" : "am_michael"
   const doc: Record<string, unknown> = {
-    engine: "edge",
+    engine,
     voice: bp.voice,
     rate: bp.rate,
     gap: 0.2,
     duration: Number(cursor.toFixed(2)),
+    local: {
+      model: "auto",
+      voice: localVoice,
+      ...(localSpeed ? { speed: localSpeed } : {}),
+    },
     elevenlabs: {
       voice: "JBFqnCBsd6RMkjVDRZzb",
       model: "eleven_multilingual_v2",
@@ -1777,6 +1820,12 @@ export async function generateProject(
           repoRoot
         )
 
+  if (input.voiceEngine?.trim()) {
+    blueprint.voiceEngine = normalizeVoiceEngineFlag(input.voiceEngine)
+  } else if (!blueprint.voiceEngine) {
+    blueprint.voiceEngine = process.env.LOCAL_TTS_URL?.trim() ? "local" : "edge"
+  }
+
   const projectDir = join(repoRoot, "projects", blueprint.id)
   if (existsSync(join(projectDir, "visuals.js")) && !opts.force) {
     throw new Error(`Project already exists at ${projectDir}. Pass --force to overwrite.`)
@@ -1835,6 +1884,7 @@ Options:
   --format <explainer|ad>  Video structure: explainer (default) or ad (AIDA/PAS commercial)
   --style <style>          Visual style (${Object.keys(STYLE_PALETTES).join(" | ")})
   --lang <en|th>           Narration & copy language (auto-detected if omitted)
+  --voice-engine <name>    TTS engine (edge | local | creator | elevenlabs | gcp | openai | gemini | paxa | say)
   --provider <name>        auto | aipass | gemini | anthropic | openai | template (default: auto)
   --ai-platform <id>       Override AI platform badge/hashtag (gemini|claude|codex|cursor|...|auto|none)
   --facts "<f1|f2|f3>"     Pipe-separated facts or product selling points
@@ -1878,6 +1928,7 @@ Examples:
       format,
       style: typeof flags.style === "string" ? flags.style : undefined,
       lang,
+      voiceEngine: typeof flags["voice-engine"] === "string" ? flags["voice-engine"] : undefined,
       facts: rawFacts,
       tags: rawTags,
       series: typeof flags.series === "string" ? flags.series : undefined,

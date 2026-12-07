@@ -58,19 +58,31 @@ export function getStyleName(styleId: string): string {
 }
 
 interface RawNarration {
+  engine?: string
   voice?: string
   duration?: number
-  beats?: Array<{ start?: number; chapter?: string; text?: string }>
-  social?: { title?: string; description?: string; tags?: string[] }
+  cast?: Record<string, string | { engine?: string; voice?: string }>
+  beats?: Array<{ start?: number; chapter?: string; text?: string; engine?: string; voice?: string }>
+  social?: { title?: string; description?: string; tags?: string[]; containsSyntheticMedia?: boolean }
 }
 
 interface RawSocial {
-  youtube?: { title?: string; description?: string; tags?: string[]; defaultLanguage?: string }
+  youtube?: {
+    title?: string
+    description?: string
+    tags?: string[]
+    defaultLanguage?: string
+    containsSyntheticMedia?: boolean
+  }
   instagram?: { caption?: string }
   tiktok?: { caption?: string }
   facebook?: { description?: string }
   x?: { text?: string }
   linkedin?: { title?: string; commentary?: string }
+}
+
+interface RawYouTubeUploadLedger {
+  uploads?: unknown
 }
 
 interface RawPipelineState {
@@ -479,11 +491,98 @@ function scanMediaAndLint(
   }
 }
 
+const EDGE_NEURAL_VOICE_RE = /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$/
+
+function isGenericEdgeVoice(engine?: string, voice?: string): boolean {
+  const normalizedEngine = typeof engine === "string" ? engine.trim().toLowerCase() : ""
+  if (normalizedEngine === "edge") return true
+  if (normalizedEngine && normalizedEngine !== "edge") return false
+  const trimmedVoice = typeof voice === "string" ? voice.trim() : ""
+  if (!trimmedVoice) return true
+  return EDGE_NEURAL_VOICE_RE.test(trimmedVoice)
+}
+
+function usesGenericEdgeTts(narration: RawNarration | null): boolean {
+  if (!narration) return false
+  const rootEngine =
+    typeof narration.engine === "string" ? narration.engine.trim().toLowerCase() : undefined
+  if (isGenericEdgeVoice(rootEngine, narration.voice)) return true
+
+  if (narration.cast && typeof narration.cast === "object" && !Array.isArray(narration.cast)) {
+    for (const entry of Object.values(narration.cast)) {
+      if (typeof entry === "string") {
+        if (isGenericEdgeVoice(rootEngine, entry)) return true
+      } else if (entry && typeof entry === "object") {
+        const castEngine = entry.engine ?? rootEngine
+        if (isGenericEdgeVoice(castEngine, entry.voice)) return true
+      }
+    }
+  }
+
+  if (Array.isArray(narration.beats)) {
+    for (const beat of narration.beats) {
+      if (!beat || typeof beat !== "object") continue
+      if (beat.engine || beat.voice) {
+        const beatEngine = beat.engine ?? rootEngine
+        const beatVoice = beat.voice ?? narration.voice
+        if (isGenericEdgeVoice(beatEngine, beatVoice)) return true
+      }
+    }
+  }
+
+  return false
+}
+
+function normalizeLedgerChannel(raw?: unknown): string {
+  const cleaned = typeof raw === "string" ? raw.trim().toLowerCase().replace(/^@+/, "") : ""
+  if (!cleaned || ["default", "kmvsd", "legacy", "main"].includes(cleaned)) {
+    return "kmvsd"
+  }
+  if (["kmvsd-motion", "kmvsd.motion", "motion", "tiktok"].includes(cleaned)) {
+    return "kmvsd-motion"
+  }
+  const slug = cleaned
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/\.+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  return slug || "kmvsd"
+}
+
+function countUploadedYouTubeChannels(
+  youtubeLedger: RawYouTubeUploadLedger | null | undefined,
+  projectId: string
+): number {
+  const uploads = Array.isArray(youtubeLedger?.uploads) ? youtubeLedger.uploads : []
+  const targetId = projectId.trim().toLowerCase()
+  const channels = new Set<string>()
+  for (const entry of uploads) {
+    if (!entry || typeof entry !== "object") continue
+    const rec = entry as { projectId?: unknown; channel?: unknown }
+    if (typeof rec.projectId !== "string") continue
+    if (rec.projectId.trim().toLowerCase() === targetId) {
+      channels.add(normalizeLedgerChannel(rec.channel))
+    }
+  }
+  return channels.size
+}
+
 function buildChecklist(
   caps: ProjectCapabilities,
   hookText: string | undefined,
-  overrideChecklist?: Partial<ReviewChecklist>
+  overrideChecklist?: Partial<ReviewChecklist>,
+  policyCtx?: {
+    narration: RawNarration | null
+    social: RawSocial | null
+    uploadedYouTubeChannels: number
+  }
 ): ReviewChecklist {
+  const hasExplicitDisclosure =
+    typeof policyCtx?.social?.youtube?.containsSyntheticMedia === "boolean" ||
+    typeof policyCtx?.narration?.social?.containsSyntheticMedia === "boolean"
+  const originalVoiceDefault =
+    caps.hasNarration && caps.hasVoice && !usesGenericEdgeTts(policyCtx?.narration ?? null)
+  const channelUniqueDefault = (policyCtx?.uploadedYouTubeChannels ?? 0) <= 1
+
   return {
     hook3s: overrideChecklist?.hook3s ?? Boolean(hookText && hookText.length >= 12),
     lintClean: overrideChecklist?.lintClean ?? caps.lintStatus === "pass",
@@ -491,6 +590,9 @@ function buildChecklist(
     captionsSynced: overrideChecklist?.captionsSynced ?? (caps.hasCaptions || caps.hasSrt),
     thumbnailReady: overrideChecklist?.thumbnailReady ?? (caps.hasThumb || caps.hasVerticalCover),
     ctaAndSeries: overrideChecklist?.ctaAndSeries ?? caps.hasCreatorOverlay,
+    syntheticDisclosureReviewed: overrideChecklist?.syntheticDisclosureReviewed ?? hasExplicitDisclosure,
+    originalVoiceAndScript: overrideChecklist?.originalVoiceAndScript ?? originalVoiceDefault,
+    channelUnique: overrideChecklist?.channelUnique ?? channelUniqueDefault,
   }
 }
 
@@ -527,7 +629,8 @@ function scanSingleProjectDir(
   source: "local" | "canonical",
   pipelineState: RawPipelineState | null,
   costRates: CostRates,
-  override?: ProjectOverride
+  override?: ProjectOverride,
+  youtubeLedger?: RawYouTubeUploadLedger | null
 ): ProjectRecord {
   const dirFiles = existsSync(projectDir) ? readdirSync(projectDir) : []
   const narration = safeReadJson<RawNarration>(join(projectDir, "narration.json"))
@@ -589,10 +692,10 @@ function scanSingleProjectDir(
   const wave = inferWave(capabilities, visualsCode, fps)
   const extractedSeries = extractSeries(id, visualsCode)
 
-  const beats: ProjectBeat[] = (narration?.beats ?? []).map((b) => ({
-    start: b.start,
-    chapter: b.chapter,
-    text: (b.text ?? "").trim(),
+  const beats: ProjectBeat[] = (Array.isArray(narration?.beats) ? narration.beats : []).map((b) => ({
+    start: b?.start,
+    chapter: b?.chapter,
+    text: typeof b?.text === "string" ? b.text.trim() : "",
   }))
 
   const discoveredTitle =
@@ -674,7 +777,11 @@ function scanSingleProjectDir(
     scheduledPlatforms: override?.scheduledPlatforms,
     scheduleNotes: override?.scheduleNotes,
     targetPlatforms: override?.targetPlatforms ?? ["yt", "tt", "ig", "fb"],
-    checklist: buildChecklist(capabilities, hookText, override?.checklist),
+    checklist: buildChecklist(capabilities, hookText, override?.checklist, {
+      narration,
+      social,
+      uploadedYouTubeChannels: countUploadedYouTubeChannels(youtubeLedger, id),
+    }),
     capabilities,
     media,
     pipelineUploads,
@@ -692,6 +799,7 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
   const canonicalRoot = join(tutorialRoot, "src", "videos")
   const tutorialOut = join(tutorialRoot, "out")
   const pipelineState = safeReadJson<RawPipelineState>(join(projectsRoot, ".pipeline-state.json"))
+  const youtubeLedger = safeReadJson<RawYouTubeUploadLedger>(join(projectsRoot, ".youtube-uploads.json"))
   const costRates = sanitizeCostRates(studioData.costRates)
 
   const recordsById = new Map<string, ProjectRecord>()
@@ -710,7 +818,8 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
         "local",
         pipelineState,
         costRates,
-        studioData.overrides[entry.name]
+        studioData.overrides[entry.name],
+        youtubeLedger
       )
       recordsById.set(entry.name, rec)
     }
@@ -730,7 +839,8 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
         "canonical",
         pipelineState,
         costRates,
-        studioData.overrides[entry.name]
+        studioData.overrides[entry.name],
+        youtubeLedger
       )
       recordsById.set(entry.name, rec)
     }

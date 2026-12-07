@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { buildAudioPolishFilter } from "../scripts/audio-polish"
 import { trackToSrt, trackToVtt } from "../scripts/captions-lib"
+import { buildTemplateBlueprint, compileNarrationJson, normalizeVoiceEngineFlag } from "../scripts/generate-project"
+import { auditPipelineEnv } from "../scripts/pipeline-lib"
 import { appendBrandFooter, detectContentLanguage, parseArgs } from "../scripts/social-utils"
 import { CAPTION_THEMES, inferCaptionTheme } from "../src/KineticCaptions"
+import { drawBrandOverlay } from "../src/lib/brandOverlay"
 import {
   computeDuckedVolume,
   computeSpeechActivity,
@@ -43,6 +46,7 @@ function createMockCtx(width: number, height: number) {
     restore: noop,
     setTransform: noop,
     translate: noop,
+    rotate: noop,
     scale: noop,
     clearRect: noop,
     fillRect: noop,
@@ -205,17 +209,74 @@ describe("Top 5 Creator Growth Features", () => {
     expect(detectContentLanguage("English title", "th-TH")).toBe("th")
 
     const ttFooter = appendBrandFooter("Animated with code!", "tiktok")
-    expect(ttFooter).toContain("TT: @kmvsd.motion")
+    expect(ttFooter).toContain("@kmvsd.motion")
+    expect(ttFooter).not.toContain("YT:")
+    expect(ttFooter).not.toContain("IG:")
     expect(ttFooter).toContain("© 2026 KMVSD")
 
     const fbFooter = appendBrandFooter("เรื่องเล่าด้วยโค้ด", "facebook")
     expect(fbFooter).toContain("กดติดตาม")
-    expect(fbFooter).toContain("TT: @kmvsd.motion")
+    expect(fbFooter).toContain("krseisenh.m.vivek")
+    expect(fbFooter).not.toContain("TT:")
+    expect(fbFooter).not.toContain("YT:")
 
     const parsed = parseArgs(["--export-kit", "--no-srt", "--no-comment", "time-zones"])
     expect(parsed.flags["export-kit"]).toBe(true)
     expect(parsed.flags["no-srt"]).toBe(true)
     expect(parsed.flags["no-comment"]).toBe(true)
     expect(parsed.positional).toEqual(["time-zones"])
+  })
+
+  test("6. Voice engine validation, default edge fallback, and portrait clean CTA overflow/overlap safety", () => {
+    expect(normalizeVoiceEngineFlag("creator")).toBe("creator")
+    expect(normalizeVoiceEngineFlag("f5-tts")).toBe("local")
+    expect(normalizeVoiceEngineFlag("chirp3")).toBe("gcp")
+    expect(() => normalizeVoiceEngineFlag("bogus-tts")).toThrow(/Unsupported --voice-engine/)
+
+    const prevLocalUrl = process.env.LOCAL_TTS_URL
+    try {
+      delete process.env.LOCAL_TTS_URL
+      const bp = buildTemplateBlueprint({ topic: "Test Topic" })
+      const nar = JSON.parse(compileNarrationJson(bp))
+      expect(nar.engine).toBe("edge")
+    } finally {
+      if (prevLocalUrl !== undefined) process.env.LOCAL_TTS_URL = prevLocalUrl
+    }
+
+    const auditWithLocal = auditPipelineEnv(root, { LOCAL_TTS_URL: "http://127.0.0.1:8880/v1" })
+    expect(auditWithLocal.find((r) => r.service === "Voiceover TTS")?.detail).toContain("Local TTS")
+
+    // Portrait drawBrandOverlay with attribution + AI badge + clean CTA passes maxWidth and avoids vertical overlap
+    const fillCalls: Array<{ text: string; x: number; y: number; maxWidth?: number }> = []
+    const { ctx } = createMockCtx(1080, 1920)
+    ;(ctx as unknown as { fillText: (t: string, x: number, y: number, mw?: number) => void }).fillText = (
+      text: string,
+      x: number,
+      y: number,
+      maxWidth?: number
+    ) => {
+      fillCalls.push({ text: String(text), x, y, maxWidth })
+    }
+    drawBrandOverlay(ctx, {
+      id: "suez-story-vertical",
+      duration: 30,
+      t: 28.5,
+      width: 1080,
+      height: 1920,
+      brand: {
+        attribution: "Imagery © Esri, Maxar, Earthstar Geographics, GIS User Community",
+        aiPlatform: "gemini",
+        ctaHeadline: "Follow for More Long-Form Engineering Deep Dives",
+        socialHandle: "@customstudio",
+      },
+    })
+    const aiCall = fillCalls.find((c) => c.text === "#buildwithgemini")
+    const ctaHeadCall = fillCalls.find((c) => c.text.includes("Follow for More"))
+    const ctaSubCall = fillCalls.find((c) => c.text === "@customstudio")
+    expect(aiCall).toBeDefined()
+    expect(ctaHeadCall?.maxWidth).toBeGreaterThan(0)
+    expect(ctaSubCall?.maxWidth).toBeGreaterThan(0)
+    // CTA headline must sit cleanly below the wrapped AI platform pill
+    expect(ctaHeadCall!.y).toBeGreaterThan(aiCall!.y)
   })
 })

@@ -75,7 +75,24 @@ export interface ReviewChecklist {
   captionsSynced: boolean
   thumbnailReady: boolean
   ctaAndSeries: boolean
+  syntheticDisclosureReviewed: boolean
+  originalVoiceAndScript: boolean
+  channelUnique: boolean
 }
+
+export const REVIEW_CHECKLIST_KEYS: ReadonlyArray<keyof ReviewChecklist> = [
+  "hook3s",
+  "lintClean",
+  "audioNormalized",
+  "captionsSynced",
+  "thumbnailReady",
+  "ctaAndSeries",
+  "syntheticDisclosureReviewed",
+  "originalVoiceAndScript",
+  "channelUnique",
+]
+
+export const REVIEW_CHECKLIST_COUNT = REVIEW_CHECKLIST_KEYS.length
 
 export interface PlatformPerformance {
   platform: PlatformCode
@@ -756,6 +773,10 @@ export interface StudioSettings {
     normalizeAudio: boolean
     targetLufs: number
   }
+  localTts: {
+    autoStartWithStudio: boolean
+    port: number
+  }
   cloudSync: CloudSyncConfig
 }
 
@@ -981,6 +1002,23 @@ export interface RemotionStudioStatus {
   external?: boolean
   startedAt?: string
   error?: string
+  logs: string[]
+}
+
+export interface LocalTtsServerStatus {
+  status: "stopped" | "starting" | "running" | "error"
+  port: number
+  url: string
+  installed: boolean
+  pid?: number
+  external?: boolean
+  startedAt?: string
+  error?: string
+  backends?: {
+    f5_thai: boolean
+    mlx_audio: boolean
+  }
+  voices?: string[]
   logs: string[]
 }
 

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react"
 import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
 import type { CostRates, ProjectRecord, WorkflowStatus } from "../../lib/types"
-import { PLATFORM_META, WORKFLOW_COLUMNS } from "../../lib/types"
+import { PLATFORM_META, REVIEW_CHECKLIST_COUNT, WORKFLOW_COLUMNS } from "../../lib/types"
 import type { StyleMeta } from "../../lib/scanner"
 import { formatCost, formatNumber, formatTokens, mediaUrl } from "../api"
 
@@ -253,6 +253,7 @@ export function PipelineBoard({
                       const preview = mediaUrl(getPreviewPath(p))
                       const qaValues = Object.values(p.checklist)
                       const qaDone = qaValues.filter(Boolean).length
+                      const qaTotal = qaValues.length || REVIEW_CHECKLIST_COUNT
                       const nextStage = NEXT_STAGE[p.status]
                       const aspects = Array.from(new Set(p.media.mp4s.map((m) => m.aspect)))
                       const calSlot = getProjectCalendarSlot(p)
@@ -428,12 +429,12 @@ export function PipelineBoard({
                             )}
 
                             <div className="proof-footer">
-                              <div className="qa-pips" title={`Pre-publish QA: ${qaDone}/6`}>
+                              <div className="qa-pips" title={`Pre-publish QA: ${qaDone}/${qaTotal}`}>
                                 {qaValues.map((ok, i) => (
                                   <span key={i} className={`qa-pip ${ok ? "on" : ""}`} />
                                 ))}
                                 <span style={{ fontSize: 10, color: "var(--ink-muted)", marginLeft: 4 }}>
-                                  {qaDone}/6
+                                  {qaDone}/{qaTotal}
                                 </span>
                               </div>
 

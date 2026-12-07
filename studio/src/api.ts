@@ -9,6 +9,7 @@ import type {
   GrowthReport,
   IdeaSuggestion,
   IntegrationCheckItem,
+  LocalTtsServerStatus,
   PlatformCode,
   PreviewAssetsInfo,
   ProjectCostOverride,
@@ -33,6 +34,7 @@ export interface StudioStateResponse {
   styles: StyleMeta[]
   jobs: EngineJob[]
   remotionStudio: RemotionStudioStatus
+  localTts: LocalTtsServerStatus
   goals: StudioDataFile["channelGoals"]
   settings: StudioSettings
   cloudSync: CloudSyncStatusPayload
@@ -72,6 +74,18 @@ export const api = {
     }),
   stopRemotionStudio: () =>
     requestJson<{ remotionStudio: RemotionStudioStatus }>("/api/remotion-studio/stop", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  getLocalTts: () =>
+    requestJson<{ localTts: LocalTtsServerStatus }>("/api/local-tts"),
+  startLocalTts: (port?: number) =>
+    requestJson<{ localTts: LocalTtsServerStatus }>("/api/local-tts/start", {
+      method: "POST",
+      body: JSON.stringify(port ? { port } : {}),
+    }),
+  stopLocalTts: () =>
+    requestJson<{ localTts: LocalTtsServerStatus }>("/api/local-tts/stop", {
       method: "POST",
       body: JSON.stringify({}),
     }),
@@ -194,6 +208,7 @@ export const api = {
   updateSettings: (payload: {
     general?: Partial<StudioSettings["general"]>
     remotion?: Partial<StudioSettings["remotion"]>
+    localTts?: Partial<StudioSettings["localTts"]>
     cloudSync?: Partial<CloudSyncConfig>
     goals?: Partial<StudioDataFile["channelGoals"]>
     cloudCredentials?: { accessKeyId?: string; secretAccessKey?: string; clear?: boolean }

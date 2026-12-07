@@ -86,6 +86,16 @@ export function IconStop({ size = 14, className }: IconProps) {
   )
 }
 
+export function IconMic({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <path d="M12 17v4M8.5 21h7" />
+    </svg>
+  )
+}
+
 export function IconSliders({ size = 16, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>

@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { inspectProjectForPolicy } from "./lint-policy"
+import { auditMetaPolicy, detectCommercialPromo, formatPlatformAuditReport } from "./social-policy"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
 const root = join(import.meta.dir, "..")
@@ -8,7 +10,7 @@ loadSocialEnv(root)
 const { flags, positional } = parseArgs(process.argv.slice(2))
 const id = positional[0]
 
-if (!id) {
+if (!id || flags.help || flags.h) {
   console.log(`
 Usage: bun run upload:ig <projectId> [options]
 
@@ -17,6 +19,9 @@ Options:
   --caption "<text>"      Override caption with custom hashtags
   --schedule <time>       Schedule publish time (ISO 8601, e.g. 2026-10-26T15:30:00Z)
   --thumb-offset <ms>     Thumbnail frame offset in milliseconds (default: 4000)
+  --synthetic             Mark video as realistic AI media (adds Meta "AI Info" label warning/reminder)
+  --no-synthetic          Override auto-detected realistic AI media flag
+  --skip-policy           Skip pre-flight Instagram Reels policy guardrails check
   --publish               Publish live immediately when no --schedule is set (default safe mode exports draft)
   --dry-run               Validate credentials, files, and payload without uploading
 
@@ -43,11 +48,13 @@ async function run() {
   const relativeVideo = isSquare
     ? config.files?.squareVideo || `out/${id}-square.mp4`
     : config.files?.verticalVideo || `out/${id}-vertical.mp4`
-  const videoPath = join(projectDir, relativeVideo)
+  const primaryVideoPath = join(projectDir, relativeVideo)
+  const fallbackVideoPath = !isSquare ? join(projectDir, `out/${id}.mp4`) : primaryVideoPath
+  const videoPath = existsSync(primaryVideoPath) ? primaryVideoPath : fallbackVideoPath
 
   if (!existsSync(videoPath)) {
     throw new Error(
-      `${isSquare ? "Square" : "Vertical"} video file not found at: ${videoPath}\n` +
+      `${isSquare ? "Square" : "Vertical"} video file not found at: ${primaryVideoPath}\n` +
       `Instagram ${isSquare ? "1:1 feed video" : "Reels"} requires a ${isSquare ? "1:1 square" : "9:16 vertical"} video.\n` +
       `Please render it first using: bun run render ${id}-${isSquare ? "square" : "vertical"}`
     )
@@ -57,6 +64,34 @@ async function run() {
   const caption = (flags.caption as string) || config.instagram?.caption || ""
   const scheduleTime = (flags.schedule as string) || config.instagram?.scheduledPublishTime
   const thumbOffsetMs = Number(flags["thumb-offset"] || config.instagram?.thumbOffsetMs || 4000)
+
+  const policyInspection = inspectProjectForPolicy(id, {
+    platforms: ["ig"],
+    videoPathOverride: videoPath,
+  })
+  const sig = policyInspection.signals
+  const containsSyntheticMedia = flags["no-synthetic"]
+    ? false
+    : flags.synthetic
+      ? true
+      : (config.instagram?.containsSyntheticMedia ?? policyInspection.synthetic.containsSyntheticMedia)
+  const igPolicy = auditMetaPolicy({
+    platform: "ig",
+    projectId: id,
+    caption,
+    durationSec: policyInspection.durationSec,
+    containsSyntheticMedia,
+    isCommercial:
+      config.instagram?.isCommercial ??
+      (sig.isCommercial || detectCommercialPromo({ projectId: id, caption, visualsCode: sig.visualsCode })),
+    hasCompetitorWatermarkOverlay: sig.hasExplicitMultiPlatformCta,
+    hasEngagementPrompts: sig.hasEngagementPrompts,
+    hasVerticalVideoPath: isSquare ? true : existsSync(primaryVideoPath),
+    isTrademarkSpecAd: sig.isTrademarkSpecAd,
+    hasLegacyUntrackedVoice: sig.hasLegacyVoiceFile && !sig.narration,
+    isTemplateRiskSeries: sig.isTemplateRiskSeries,
+    scriptText: sig.scriptText,
+  })
 
   let scheduledUnixSeconds: number | undefined
   if (scheduleTime) {
@@ -83,10 +118,21 @@ async function run() {
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
   console.log(`📐 Aspect: ${isSquare ? "1:1 Square" : "9:16 Vertical (Reels)"}`)
   console.log(`📝 Caption Length: ${caption.length} chars`)
+  console.log(`🔖 Meta AI Info Label Required: ${containsSyntheticMedia ? "YES (add in IG app / Business Suite)" : "No (stylized animation)"}`)
   if (scheduledUnixSeconds) {
     console.log(`⏰ Scheduled Publish Time: ${new Date(scheduledUnixSeconds * 1000).toISOString()}`)
     console.log(`   (Unix Timestamp: ${scheduledUnixSeconds})`)
     console.log(`   (Local Time: ${new Date(scheduledUnixSeconds * 1000).toLocaleString()})`)
+  }
+
+  if (!flags["skip-policy"]) {
+    console.log(`\n${formatPlatformAuditReport(igPolicy, id)}`)
+    if (!igPolicy.ok && (flags.publish || scheduledUnixSeconds) && !flags["dry-run"]) {
+      throw new Error(
+        `Instagram Reels policy guardrails blocked upload (${igPolicy.errors.map((e) => e.code).join(", ")}). ` +
+        `Resolve the issue above, export a draft via safe mode, or pass --skip-policy if intentional.`
+      )
+    }
   }
 
   if (flags["dry-run"]) {
@@ -120,6 +166,8 @@ async function run() {
           fileSizeBytes: fileSize,
           caption,
           thumbOffsetMs,
+          requiresAiInfoLabel: containsSyntheticMedia,
+          policyWarnings: igPolicy.findings.filter((f) => f.severity !== "info").map((f) => `[${f.code}] ${f.message}`),
           createdAt: new Date().toISOString(),
         },
         null,

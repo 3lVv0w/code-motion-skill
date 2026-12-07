@@ -1,4 +1,4 @@
-import type { BrandConfig, CtaPosition, SocialAccount } from "../config"
+import type { BrandConfig, CtaMode, CtaPosition, SocialAccount } from "../config"
 import { BRAND } from "../config"
 import {
   type AiPlatformInfo,
@@ -30,6 +30,7 @@ export interface VideoBrandOverride {
   ctaUrl?: string
   ctaAccent?: string
   ctaPosition?: CtaPosition
+  ctaMode?: CtaMode
   showCopyright?: boolean
   showCta?: boolean
   /** Optional map/imagery attribution line (e.g. from mapcast satellite renders) */
@@ -79,6 +80,7 @@ export interface ResolvedBrandOverlay {
   ctaEnter: number
   ctaLocalT: number
   ctaPosition: Exclude<CtaPosition, "auto">
+  ctaMode: Exclude<CtaMode, "auto">
 }
 
 function clamp(v: number, lo = 0, hi = 1): number {
@@ -129,8 +131,15 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
     (a) => a.handle.trim().length > 0
   )
 
+  const isPortrait = input.height > input.width * 1.1
+  const isSquare = !isPortrait && input.width <= input.height * 1.1
+  const requestedCtaMode: CtaMode = override.ctaMode ?? base.ctaMode ?? "auto"
+  const ctaMode: Exclude<CtaMode, "auto"> =
+    requestedCtaMode === "auto" ? (isPortrait ? "clean" : "multi-platform") : requestedCtaMode
+
   const ctaStyle: CtaStyle = override.ctaStyle ?? "subscribe"
   const isCommercial = ctaStyle === "commercial"
+  const isCleanMode = !isCommercial && ctaMode === "clean"
   const ctaAccent = override.ctaAccent?.trim() || "#FF4D6D"
   const ctaButtonLabel =
     override.ctaButtonLabel?.trim() || (lang === "th" ? "ดูรายละเอียด" : "Shop Now")
@@ -147,17 +156,40 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
       ? lang === "th"
         ? "ข้อเสนอพิเศษเฉพาะวันนี้"
         : "Limited-Time Offer"
-      : lang === "th"
-        ? "กดติดตาม (Subscribe) เพื่อไม่พลาดตอนใหม่"
-        : "Subscribe & Follow for More")
+      : isCleanMode
+        ? lang === "th"
+          ? "กดติดตามเพื่อไม่พลาดตอนใหม่"
+          : "Follow for More"
+        : lang === "th"
+          ? "กดติดตาม (Subscribe) เพื่อไม่พลาดตอนใหม่"
+          : "Subscribe & Follow for More")
 
+  // In watermark-safe clean mode (default for 9:16 portrait), never render competitor platform grids or names
+  const envSocialHandle =
+    typeof process !== "undefined" && process.env?.REMOTION_SOCIAL_HANDLE?.trim()
+      ? process.env.REMOTION_SOCIAL_HANDLE.trim()
+      : undefined
+  const configSocialHandle = input.config?.socialHandle?.trim()
+  const customBaseSocialHandle =
+    configSocialHandle ||
+    (base.socialHandle.trim() && base.socialHandle.trim() !== BRAND.socialHandle.trim()
+      ? base.socialHandle.trim()
+      : envSocialHandle)
+  const cleanHandle =
+    override.socialHandle?.trim() ||
+    customBaseSocialHandle ||
+    socialAccounts.find((a) => a.short.toUpperCase() === "TT")?.handle ||
+    handle
   let defaultSubtext = ""
   const usePlatformGrid =
     !isCommercial &&
+    !isCleanMode &&
     !override.ctaSubtext &&
     (Boolean(override.socialAccounts) || (!override.socialHandle && socialAccounts.length > 0))
   if (isCommercial) {
     defaultSubtext = override.ctaUrl?.trim() || override.socialHandle?.trim() || ""
+  } else if (isCleanMode) {
+    defaultSubtext = cleanHandle
   } else if (usePlatformGrid) {
     defaultSubtext = socialAccounts.map((a) => `${a.short} ${a.handle}`).join("  •  ")
   } else {
@@ -190,8 +222,6 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
   const ctaActive = showCta && safeDuration > 0 && input.t >= ctaStart && input.t <= safeDuration + 0.05
   const ctaEnter = ctaActive ? easeOutCubic(ctaLocalT / 0.45) : 0
 
-  const isPortrait = input.height > input.width * 1.1
-  const isSquare = !isPortrait && input.width <= input.height * 1.1
   const requestedPos = override.ctaPosition ?? base.ctaPosition
   const ctaPosition: Exclude<CtaPosition, "auto"> =
     requestedPos === "auto" ? (isPortrait || isSquare ? "top-center" : "top-right") : requestedPos
@@ -199,7 +229,7 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
   return {
     enabled,
     lang,
-    handle,
+    handle: isCleanMode ? cleanHandle : handle,
     ctaStyle,
     showCopyright,
     showCta,
@@ -218,6 +248,7 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
     ctaEnter,
     ctaLocalT,
     ctaPosition,
+    ctaMode,
   }
 }
 
@@ -258,6 +289,34 @@ function fitFontSize(
     size -= 1
   }
   return minSize
+}
+
+function drawCleanFollowBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, pulse: number): void {
+  const r = size * 0.52
+  ctx.save()
+  ctx.translate(cx, cy)
+  const sc = 1 + pulse * 0.05
+  ctx.scale(sc, sc)
+  const grad = ctx.createLinearGradient(-r, -r, r, r)
+  grad.addColorStop(0, "#00F0FF")
+  grad.addColorStop(1, "#6366F1")
+  ctx.fillStyle = grad
+  ctx.beginPath()
+  ctx.arc(0, 0, r, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Platform-neutral "+" follow glyph (zero competitor logo risk on TikTok/IG/FB)
+  ctx.strokeStyle = "#FFFFFF"
+  ctx.lineWidth = Math.max(2.2, size * 0.11)
+  ctx.lineCap = "round"
+  const arm = r * 0.44
+  ctx.beginPath()
+  ctx.moveTo(-arm, 0)
+  ctx.lineTo(arm, 0)
+  ctx.moveTo(0, -arm)
+  ctx.lineTo(0, arm)
+  ctx.stroke()
+  ctx.restore()
 }
 
 function drawPlayBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, pulse: number): void {
@@ -575,6 +634,8 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
     ctx.restore()
   }
 
+  let aiPillBottom = 0
+
   // 1c. Automatic "Build with AI Platform" logo + hashtag pill (e.g. #buildwithgemini, #buildwithclaude)
   if (resolved.showAiPlatform && resolved.aiPlatform) {
     const ai = resolved.aiPlatform
@@ -612,6 +673,7 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
         y = attrRect.y + attrRect.h + 6
       }
     }
+    aiPillBottom = y + pillH
 
     ctx.fillStyle = "rgba(9, 11, 16, 0.62)"
     roundedRectPath(ctx, x, y, pillW, pillH, pillH / 2)
@@ -674,7 +736,8 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
 
       const edgePadX = isPortrait ? 32 : isSquare ? 40 : 28
       let x = W - edgePadX - cardW
-      let y = isPortrait ? Math.round(H * 0.055) : isSquare ? Math.round(H * 0.032) : 22
+      const portraitMinTopY = aiPillBottom > 0 ? aiPillBottom + 8 : 0
+      let y = isPortrait ? Math.max(Math.round(H * 0.055), portraitMinTopY) : isSquare ? Math.round(H * 0.032) : 22
       const slideDir = resolved.ctaPosition === "bottom-center" ? 1 : -1
 
       if (resolved.ctaPosition === "top-center") {
@@ -788,12 +851,13 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
 
       const edgePadX = isPortrait ? 32 : isSquare ? 40 : 28
       let x = W - edgePadX - panelW
-      let y = isPortrait ? Math.round(H * 0.048) : isSquare ? Math.round(H * 0.028) : 20
+      const portraitMinTopY = aiPillBottom > 0 ? aiPillBottom + 8 : 0
+      let y = isPortrait ? Math.max(Math.round(H * 0.048), portraitMinTopY) : isSquare ? Math.round(H * 0.028) : 20
       const slideDir = resolved.ctaPosition === "bottom-center" ? 1 : -1
 
       if (resolved.ctaPosition === "top-center") {
         x = (W - panelW) / 2
-        y = isPortrait ? Math.round(H * 0.048) : isSquare ? Math.round(H * 0.028) : 20
+        y = isPortrait ? Math.max(Math.round(H * 0.048), portraitMinTopY) : isSquare ? Math.round(H * 0.028) : 20
       } else if (resolved.ctaPosition === "bottom-center") {
         x = (W - panelW) / 2
         y = isPortrait ? H - 290 - panelH : isSquare ? H - 120 - panelH : H - 48 - panelH
@@ -903,7 +967,9 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
       const padX = isPortrait ? 26 : isSquare ? 22 : 18
       const gap = isPortrait ? 16 : isSquare ? 14 : 13
       const maxPillW = isPortrait || isSquare ? W - 64 : Math.min(780, W - 72)
-      const iconClusterW = iconSize * 1.32 + iconSize * 0.95 + gap * 2
+      const isCleanBadge = resolved.ctaMode === "clean"
+      const leftIconW = isCleanBadge ? iconSize * 1.04 : iconSize * 1.32
+      const iconClusterW = leftIconW + iconSize * 0.95 + gap * 2
       const maxTextW = Math.max(120, maxPillW - padX * 2 - iconClusterW)
 
       const subFontFn = (sz: number) =>
@@ -924,12 +990,13 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
 
       const edgePadX = isPortrait ? 48 : isSquare ? 32 : 28
       let x = W - edgePadX - pillW
-      let y = isPortrait ? Math.round(H * 0.048) : isSquare ? Math.round(H * 0.028) : 24
+      const portraitMinTopY = aiPillBottom > 0 ? aiPillBottom + 8 : 0
+      let y = isPortrait ? Math.max(Math.round(H * 0.048), portraitMinTopY) : isSquare ? Math.round(H * 0.028) : 24
       const slideDir = resolved.ctaPosition === "bottom-center" ? 1 : -1
 
       if (resolved.ctaPosition === "top-center") {
         x = (W - pillW) / 2
-        y = isPortrait ? Math.round(H * 0.048) : isSquare ? Math.round(H * 0.028) : 24
+        y = isPortrait ? Math.max(Math.round(H * 0.048), portraitMinTopY) : isSquare ? Math.round(H * 0.028) : 24
       } else if (resolved.ctaPosition === "bottom-center") {
         x = (W - pillW) / 2
         y = isPortrait ? H - 310 - pillH : isSquare ? H - 140 - pillH : H - 56 - pillH
@@ -955,26 +1022,30 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
       ctx.lineWidth = isPortrait ? 1.8 : isSquare ? 1.5 : 1.3
       ctx.stroke()
 
-      const badgeCx = x + padX + (iconSize * 1.32) / 2
+      const badgeCx = x + padX + leftIconW / 2
       const badgeCy = y + pillH / 2
-      drawPlayBadge(ctx, badgeCx, badgeCy, iconSize, pulse)
+      if (isCleanBadge) {
+        drawCleanFollowBadge(ctx, badgeCx, badgeCy, iconSize, pulse)
+      } else {
+        drawPlayBadge(ctx, badgeCx, badgeCy, iconSize, pulse)
+      }
 
-      const textX = x + padX + iconSize * 1.32 + gap
+      const textX = x + padX + leftIconW + gap
       ctx.textAlign = "left"
       ctx.textBaseline = "middle"
 
       if (resolved.ctaSubtext) {
         ctx.font = headFontFn(headSz)
         ctx.fillStyle = "#ffffff"
-        ctx.fillText(resolved.ctaHeadline, textX, y + pillH * 0.36)
+        ctx.fillText(resolved.ctaHeadline, textX, y + pillH * 0.36, maxTextW)
 
         ctx.font = subFontFn(subSz)
         ctx.fillStyle = "#e2e8f0"
-        ctx.fillText(resolved.ctaSubtext, textX, y + pillH * 0.7)
+        ctx.fillText(resolved.ctaSubtext, textX, y + pillH * 0.7, maxTextW)
       } else {
         ctx.font = headFontFn(headSz)
         ctx.fillStyle = "#ffffff"
-        ctx.fillText(resolved.ctaHeadline, textX, y + pillH / 2)
+        ctx.fillText(resolved.ctaHeadline, textX, y + pillH / 2, maxTextW)
       }
 
       const bellCx = x + pillW - padX - (iconSize * 0.95) / 2

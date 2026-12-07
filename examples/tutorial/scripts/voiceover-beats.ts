@@ -22,7 +22,7 @@ import {
   writeSidecar,
 } from "./captions-lib"
 import { DEFAULT_GEMINI_TTS_MODEL, DEFAULT_GEMINI_TTS_VOICE, synthesizeGeminiClip } from "./gemini-tts"
-import { loadSpec, type NarrationSpec, root, variantFiles, variantName } from "./narration"
+import { loadSpec, type NarrationSpec, root, validatePathSlug, variantFiles, variantName } from "./narration"
 import { loadSocialEnv } from "./social-utils"
 import {
   buildBeatCacheHash,
@@ -34,6 +34,7 @@ import {
   inferGcpLanguageCode,
   isQuotaOrRateLimitError,
   normalizeTtsEngineAlias,
+  resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
@@ -114,10 +115,14 @@ async function main() {
   const id = positional[0]
   if (!id) {
     console.log(
-      "Usage: bun run voiceover-beats <id> [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local|say] [--force] [--no-fallback]"
+      "Usage: bun run voiceover-beats <id> [--preset creator] [--hook <id>] [--lang <code>] [--voice <name>] [--engine edge|elevenlabs|paxa|gemini|gcp|openai|local|say|creator] [--force] [--no-fallback]"
     )
     process.exit(1)
   }
+
+  validatePathSlug(id, "video id")
+  if (flags.hook) validatePathSlug(flags.hook, "--hook")
+  if (flags.lang) validatePathSlug(flags.lang, "--lang")
 
   const key = { hook: flags.hook, lang: flags.lang }
   const spec = loadSpec(id, key)
@@ -126,8 +131,57 @@ async function main() {
   const force = Boolean(flags.force)
   const allowFallback = !Boolean(flags["no-fallback"])
 
-  let engine = resolveVoiceoverBeatsEngine(spec, flags.engine)
   const locale = spec.locale ?? localeOf(spec.voice)
+  const allBeatText = spec.beats.map((b) => b.text).join(" ")
+  const explicitEngineFlag = flags.engine?.trim().toLowerCase()
+  const useCreatorPreset =
+    flags.preset?.trim().toLowerCase() === "creator" ||
+    explicitEngineFlag === "creator" ||
+    (!explicitEngineFlag && spec.engine?.trim().toLowerCase() === "creator")
+
+  let creatorVoiceOverride: string | undefined
+  let engine: VoiceoverBeatsEngine
+  if (useCreatorPreset) {
+    const preset = resolveCreatorVoicePreset({
+      locale,
+      sampleText: allBeatText,
+    })
+    engine = preset.engine
+    creatorVoiceOverride = flags.voice ?? preset.voice
+    if (preset.engine === "local") {
+      spec.local = {
+        ...spec.local,
+        url: preset.localUrl ?? spec.local?.url,
+        voice: flags.voice ?? preset.voice ?? spec.local?.voice,
+        model: preset.model ?? spec.local?.model,
+        refAudio: preset.refAudio ?? spec.local?.refAudio,
+        refText: preset.refText ?? spec.local?.refText,
+      }
+    } else if (preset.engine === "elevenlabs") {
+      spec.elevenlabs = {
+        ...spec.elevenlabs,
+        voice: flags.voice ?? preset.voice ?? spec.elevenlabs?.voice,
+        model: preset.model ?? spec.elevenlabs?.model,
+      }
+    } else if (preset.engine === "gcp") {
+      spec.gcp = {
+        ...spec.gcp,
+        voice: flags.voice ?? preset.voice ?? spec.gcp?.voice,
+      }
+    } else if (preset.engine === "openai") {
+      spec.openai = {
+        ...spec.openai,
+        voice: flags.voice ?? preset.voice ?? spec.openai?.voice,
+        model: preset.model ?? spec.openai?.model,
+      }
+    }
+    console.log(`[voiceover-beats] 🎙️ Creator voice preset active: engine=${preset.engine}, voice=${creatorVoiceOverride} (${preset.source})`)
+  } else {
+    engine = resolveVoiceoverBeatsEngine(spec, flags.engine)
+    if (engine === "edge") {
+      console.log(`[voiceover-beats] ℹ️ Tip: Using stock Edge TTS. For monetized YouTube uploads, consider \`--preset creator\` (your own voice clone).`)
+    }
+  }
   const workDir = files.workDir
   mkdirSync(workDir, { recursive: true })
   mkdirSync(join(root, "public"), { recursive: true })
@@ -246,7 +300,7 @@ async function main() {
   async function sayClip(text: string, out: string, voice: string): Promise<CaptionWord[]> {
     const pct = Number(/^([+-]?\d+)%$/.exec(spec.rate ?? "")?.[1] ?? 0)
     const aiff = out.replace(/\.mp3$/, ".aiff")
-    execFileSync("say", ["-v", voice, "-r", String(Math.round(185 * (1 + pct / 100))), "-o", aiff, text])
+    execFileSync("say", ["-v", voice, "-r", String(Math.round(185 * (1 + pct / 100))), "-o", aiff, "--", text])
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", aiff, "-ar", "24000", "-ac", "1", "-b:a", "96k", out])
     return []
   }
@@ -324,10 +378,14 @@ async function main() {
       gemStyle: activeEngine === "gemini" ? (spec.gemini?.style ?? "") : "",
       gcpLang: activeEngine === "gcp" ? inferGcpLanguageCode(voice, spec.gcp?.languageCode ?? locale, text) : "",
       gcpRate: activeEngine === "gcp" ? (spec.gcp?.speakingRate ?? "") : "",
+      gcpPitch: activeEngine === "gcp" ? (spec.gcp?.pitch ?? "") : "",
       oaModel: activeEngine === "openai" ? (spec.openai?.model ?? process.env.OPENAI_TTS_MODEL?.trim() ?? DEFAULT_OPENAI_TTS_MODEL) : "",
+      oaSpeed: activeEngine === "openai" ? (spec.openai?.speed ?? "") : "",
       oaInstr: activeEngine === "openai" ? (spec.openai?.instructions ?? spec.gemini?.style ?? "") : "",
       localModel: activeEngine === "local" ? (spec.local?.model ?? process.env.LOCAL_TTS_MODEL?.trim() ?? DEFAULT_LOCAL_TTS_MODEL) : "",
+      localSpeed: activeEngine === "local" ? (spec.local?.speed ?? "") : "",
       localRef: activeEngine === "local" ? (spec.local?.refAudio ?? "") : "",
+      localRefText: activeEngine === "local" ? (spec.local?.refText ?? "") : "",
       text,
     })
   }
@@ -335,8 +393,8 @@ async function main() {
   async function synthesizeAll(initialEngine: VoiceoverBeatsEngine) {
     let activeEngine: VoiceoverBeatsEngine = initialEngine
     const exhaustedEngines = new Set<VoiceoverBeatsEngine>()
-    const sampleText = spec.beats[0]?.text ?? ""
-    let voice = resolveVoiceoverBeatsVoice(activeEngine, spec, locale, flags.voice, sampleText)
+    const sampleText = allBeatText
+    let voice = resolveVoiceoverBeatsVoice(activeEngine, spec, locale, creatorVoiceOverride ?? flags.voice, sampleText)
     console.log(`[voiceover-beats] ${id}: ${spec.beats.length} beats, engine=${activeEngine}, voice=${voice}`)
     const clips: { file: string; start: number; words: CaptionWord[] }[] = []
     let overruns = 0

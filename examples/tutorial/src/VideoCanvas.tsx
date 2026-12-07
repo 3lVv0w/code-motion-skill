@@ -34,25 +34,34 @@ type Box = [number, number, number, number]
 // For `bun run lint-stills`: records where every fillText/strokeText call lands on the canvas, in
 // device pixels after the current transform, skipping text drawn nearly transparent.
 const recordText = (ctx: CanvasRenderingContext2D) => {
-  const texts: { text: string; box: Box }[] = []
+  const texts: { text: string; box: Box; fontSize?: number }[] = []
   const wrap =
     (draw: CanvasRenderingContext2D["fillText"]) => (text: string, x: number, y: number, maxWidth?: number) => {
       draw.call(ctx, text, x, y, maxWidth)
       if (!String(text).trim() || ctx.globalAlpha < 0.1) return
       const m = ctx.measureText(text)
       const squeeze = maxWidth !== undefined && m.width > maxWidth ? maxWidth / m.width : 1
+      const tr = ctx.getTransform()
       const corners = [
         [x - m.actualBoundingBoxLeft * squeeze, y - m.actualBoundingBoxAscent],
         [x + m.actualBoundingBoxRight * squeeze, y - m.actualBoundingBoxAscent],
         [x - m.actualBoundingBoxLeft * squeeze, y + m.actualBoundingBoxDescent],
         [x + m.actualBoundingBoxRight * squeeze, y + m.actualBoundingBoxDescent],
-      ].map(([px, py]) => ctx.getTransform().transformPoint({ x: px, y: py }))
+      ].map(([px, py]) => tr.transformPoint({ x: px, y: py }))
       const xs = corners.map((c) => c.x)
       const ys = corners.map((c) => c.y)
       const box: Box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round) as Box
+      const scaleY = Math.hypot(tr.c, tr.d)
+      const fontBoxH =
+        typeof m.fontBoundingBoxAscent === "number" && typeof m.fontBoundingBoxDescent === "number"
+          ? (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) * scaleY
+          : 0
+      const cssPxMatch = /(\d+(?:\.\d+)?)px\b/i.exec(ctx.font)
+      const cssFontH = cssPxMatch ? Number(cssPxMatch[1]) * scaleY : 0
+      const fontSize = Math.round(Math.max(cssFontH, fontBoxH)) || undefined
       // A stroked outline and its fill are one piece of text.
       if (!texts.some((t) => t.text === text && t.box.every((v, i) => Math.abs(v - box[i]!) <= 2))) {
-        texts.push({ text, box })
+        texts.push({ text, box, ...(fontSize ? { fontSize } : {}) })
       }
     }
   ctx.fillText = wrap(CanvasRenderingContext2D.prototype.fillText)
@@ -130,6 +139,8 @@ type Props = {
   height?: number
   // Log text positions for `bun run lint-stills`.
   lint?: boolean
+  // Disable burned-in kinetic captions (e.g. --tv global mode using native multi-language YouTube CC .srt).
+  disableCaptions?: boolean
   // Runtime-detected or CLI-specified AI platform id ("gemini", "claude", "codex", "cursor", ..., or "none").
   aiPlatform?: string
 }
@@ -143,6 +154,7 @@ export const VideoCanvas = ({
   scoreAudio,
   captionsFile,
   lint,
+  disableCaptions,
   aiPlatform,
 }: Props) => {
   const frame = useCurrentFrame()
@@ -151,7 +163,10 @@ export const VideoCanvas = ({
   const [handle] = useState(() => delayRender("Loading fonts, logo, captions, and assets"))
   const [ready, setReady] = useState(false)
   const [captions, setCaptions] = useState<CaptionTrack | null>(null)
-  const showCaptions = VIDEOS[id]!.captions !== false
+  const showCaptions =
+    VIDEOS[id]!.captions !== false &&
+    !disableCaptions &&
+    variant?.hideCaptions !== true
 
   useEffect(() => {
     const video = VIDEOS[id]!
@@ -163,9 +178,10 @@ export const VideoCanvas = ({
         : video.lang === "th"
           ? "th-TH"
           : "en-US"
+    const shouldLoadCaptions = showCaptions || Boolean(video.music) || Boolean(musicAudio) || Boolean(video.presenter)
     const defaultCapFile = captionsFile ?? `${id}-captions.json`
     const baseCapId = id.replace(/-(vertical|square)$/i, "")
-    const track = showCaptions
+    const track = shouldLoadCaptions
       ? loadCaptions(defaultCapFile, fallbackLocale).then((res) =>
           res ?? (baseCapId !== id && !captionsFile ? loadCaptions(`${baseCapId}-captions.json`, fallbackLocale) : null)
         )
@@ -175,7 +191,7 @@ export const VideoCanvas = ({
       setReady(true)
       continueRender(handle)
     })
-  }, [id, handle, captionsFile, showCaptions, variant?.lang])
+  }, [id, handle, captionsFile, showCaptions, musicAudio, variant?.lang])
 
   useEffect(() => {
     const ctx = canvasRef.current?.getContext("2d")
@@ -314,7 +330,7 @@ export const VideoCanvas = ({
           </div>
         </Sequence>
       ) : null}
-      {ready && captions ? (
+      {ready && showCaptions && captions ? (
         <KineticCaptions
           track={captions}
           bottom={video.captionBottom}

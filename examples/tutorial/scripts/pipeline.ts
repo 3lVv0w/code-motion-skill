@@ -71,6 +71,7 @@ Pipeline Controls:
   --aspect <mode>              9:16 | 16:9 | both (default: both)
   --style <name>               Visual style for --topic (tech-glow, wireframe, flat-science, etc.)
   --lang <en|th>               Narration & social copy language
+  --voice-engine <name>        TTS engine override (edge | local | creator | paxa | elevenlabs | gemini | gcp | openai | say)
   --provider <name>            auto | aipass | gemini | anthropic | openai | template (default: auto)
   --schedule <ISO|auto>        Base ISO schedule time (e.g. "2026-12-10T15:00:00Z") OR "auto" to pick
                                each platform's optimal global/regional peak UTC slot automatically
@@ -219,6 +220,7 @@ async function processQueueItem(
               id,
               style: item.style,
               lang: item.lang,
+              voiceEngine: item.voiceEngine,
               facts: item.facts,
               tags: item.tags,
               series: item.series,
@@ -265,7 +267,8 @@ async function processQueueItem(
       if (opts.dryRun) {
         console.log(`🔍 [DRY RUN] Would run voiceover-beats + captions for ${id}`)
       } else {
-        const vo = await runBunScript("voiceover-beats.ts", [id])
+        const voArgs = [id, ...(item.voiceEngine ? ["--engine", item.voiceEngine] : [])]
+        const vo = await runBunScript("voiceover-beats.ts", voArgs)
         recordStep(state, id, "voiceover", vo.ok ? "done" : "failed")
         savePipelineState(statePath, state)
         if (!vo.ok) return false
@@ -332,6 +335,24 @@ async function processQueueItem(
       const soc = await runBunScript("social.ts", [id])
       recordStep(state, id, "social", soc.ok ? "done" : "failed")
       savePipelineState(statePath, state)
+    }
+  }
+
+  // 6b. Pre-flight Platform Policy Guardrails (non-blocking for warnings; blocks on cross-channel duplicates / errors)
+  const policyPlatforms = item.platforms.filter((p) => p === "yt" || p === "tt" || p === "ig" || p === "fb")
+  if (policyPlatforms.length > 0 && projectDir) {
+    const policyArgs = [
+      id,
+      "--platforms",
+      policyPlatforms.join(","),
+      ...(item.aspect === "16:9" ? ["--landscape"] : []),
+    ]
+    const pol = await runBunScript("lint-policy.ts", policyArgs)
+    if (!pol.ok && !opts.dryRun && !opts.force) {
+      console.error(
+        `❌ [Policy] Platform policy guardrails (${policyPlatforms.join(",")}) blocked "${id}". Fix or re-run with --force.`
+      )
+      return false
     }
   }
 
@@ -435,6 +456,12 @@ async function main() {
         topic,
         style: typeof flags.style === "string" ? flags.style : "tech-glow",
         lang: flags.lang === "th" || flags.lang === "en" ? flags.lang : undefined,
+        voiceEngine:
+          typeof flags["voice-engine"] === "string"
+            ? flags["voice-engine"]
+            : process.env.LOCAL_TTS_URL?.trim()
+              ? "local"
+              : "edge",
         aspect: cliAspect,
         platforms: cliPlatforms,
         audience: cliAudience,
@@ -454,6 +481,7 @@ async function main() {
       {
         id: projectId,
         projectId,
+        voiceEngine: typeof flags["voice-engine"] === "string" ? flags["voice-engine"] : undefined,
         aspect: cliAspect,
         platforms: cliPlatforms,
         audience: cliAudience,
@@ -475,6 +503,10 @@ async function main() {
     }
     if (typeof flags.audience === "string") {
       items = items.map((it) => ({ ...it, audience: cliAudience }))
+    }
+    if (typeof flags["voice-engine"] === "string") {
+      const cliVoiceEngine = flags["voice-engine"].trim()
+      items = items.map((it) => ({ ...it, voiceEngine: cliVoiceEngine }))
     }
   }
 

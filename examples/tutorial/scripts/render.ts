@@ -5,20 +5,26 @@ import { dirname, isAbsolute, join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderMedia, selectComposition } from "@remotion/renderer"
 import { polishRenderedMp4 } from "./audio-polish"
-import { variantMedia } from "./narration"
+import { validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
 
 const root = join(import.meta.dir, "..")
 loadSocialEnv(root)
-const { flags, positional, variant, suffix, mediaSuffix, dimensions, aiPlatform, aiPlatformProp, key } = parseVariantArgs(
+const { flags, positional, variant, suffix, mediaSuffix, dimensions, tvMode, disableCaptions, aiPlatform, aiPlatformProp, key } = parseVariantArgs(
   process.argv.slice(2)
 )
 const id = positional[0]
 if (!id) {
   throw new Error(
-    "Usage: bun run render <id> [--aspect 16:9|9:16|1:1 | --square] [--hook <id>] [--lang <code>] [--ai-platform <id|none>] [--props <json>] [--suffix <name>] [--out <path>] [--audio]"
+    "Usage: bun run render <id> [--tv] [--4k | --1080p] [--no-captions] [--aspect 16:9|9:16|1:1 | --square] [--hook <id>] [--lang <code>] [--ai-platform <id|none>] [--props <json>] [--suffix <name>] [--out <path>] [--audio]"
+  )
+}
+validatePathSlug(id, "video id")
+if (tvMode) {
+  console.log(
+    `[tv] Connected TV / Global Long-Form preset active (${dimensions?.width ?? 1920}x${dimensions?.height ?? 1080}, burned-in captions ${disableCaptions ? "OFF -> use native YouTube CC .srt" : "ON"})`
   )
 }
 const audioOnly = Boolean(flags.audio)
@@ -146,6 +152,7 @@ try {
   const inputProps = {
     variant,
     scoreAudio,
+    ...(disableCaptions ? { disableCaptions: true } : {}),
     ...(aiPlatformProp ? { aiPlatform: aiPlatformProp } : {}),
     ...(dimensions ?? {}),
     ...variantMedia(id, key, mediaSuffix, Boolean(base.props.voiceAudio)),
