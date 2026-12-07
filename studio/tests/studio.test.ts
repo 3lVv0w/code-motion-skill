@@ -111,6 +111,7 @@ import {
   normalizeYouTubeHandle,
   parseCompactCount,
   parseYouTubeRssXml,
+  syncYouTubeChannel,
 } from "../lib/youtube"
 import {
   buildServiceBudgetSummary,
@@ -231,7 +232,7 @@ describe("code-motion Studio scanner & analytics", () => {
     const csv = [
       "projectId,platform,views,likes,comments,shares,saves,followersGained,avgWatchPercent,ctrPercent",
       "knight-capital-bug-v2,yt,12000,900,80,120,150,180,81.5,7.2",
-      "kmvsd-motion-intro,tiktok,20000,1500,110,300,400,40,48.0,",
+      "demo-motion-intro,tiktok,20000,1500,110,300,400,40,48.0,",
     ].join("\n")
 
     const rows = parseMetricsImport(csv)
@@ -254,7 +255,7 @@ describe("code-motion Studio scanner & analytics", () => {
       avgWatchPercent: 82.0,
       ctrPercent: 7.5,
     })
-    upsertPlatformPerformance(data, "kmvsd-motion-intro", "tt", {
+    upsertPlatformPerformance(data, "demo-motion-intro", "tt", {
       views: 8000,
       likes: 400,
       comments: 20,
@@ -276,8 +277,10 @@ describe("code-motion Studio scanner & analytics", () => {
   })
 
   test("YouTube auto-detector parses handles, compact counts, RSS XML, and matches local projects", () => {
-    expect(normalizeYouTubeHandle("https://www.youtube.com/@KMVSD").handle).toBe("@KMVSD")
-    expect(normalizeYouTubeHandle("KMVSD").channelUrl).toBe("https://www.youtube.com/@KMVSD")
+    expect(normalizeYouTubeHandle("").handle).toBe("")
+    expect(normalizeYouTubeHandle("").channelUrl).toBe("")
+    expect(normalizeYouTubeHandle("https://www.youtube.com/@AcmeChannel").handle).toBe("@AcmeChannel")
+    expect(normalizeYouTubeHandle("AcmeChannel").channelUrl).toBe("https://www.youtube.com/@AcmeChannel")
     expect(parseCompactCount("445 subscribers")).toBe(445)
     expect(parseCompactCount("1.4K views")).toBe(1400)
     expect(parseCompactCount("2.5M")).toBe(2500000)
@@ -325,40 +328,59 @@ describe("code-motion Studio scanner & analytics", () => {
     }
   })
 
-  test("multi-channel hub handles TikTok, Instagram, and Facebook profiles, post IDs, and matching", () => {
+  test("multi-channel hub handles TikTok, Instagram, and Facebook profiles, post IDs, and matching", async () => {
     const data = structuredClone(DEFAULT_STUDIO_DATA)
     const channels = getAllChannelSyncStates(REPO_ROOT, data)
 
-    const expectedYt = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
-    const expectedTt = process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion"
-    const expectedIg = process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || "@krseisenh"
-    const expectedFb = process.env.REMOTION_FACEBOOK_HANDLE?.trim() || "krseisenh.m.vivek"
+    const expectedYt = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || ""
+    const expectedTt = process.env.REMOTION_TIKTOK_HANDLE?.trim() || ""
+    const expectedIg = process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || ""
+    const expectedFb = process.env.REMOTION_FACEBOOK_HANDLE?.trim() || ""
 
     expect(channels.yt.handle).toBe(expectedYt)
     expect(channels.tt.handle).toBe(expectedTt)
     expect(channels.ig.handle).toBe(expectedIg)
     expect(channels.fb.handle).toBe(expectedFb)
 
-    // Verify clean fallback defaults when no workspace .env overrides are set
+    // Verify clean empty defaults when no workspace .env overrides are set (no personal account leakage)
     const savedEnv = {
       REMOTION_YOUTUBE_URL: process.env.REMOTION_YOUTUBE_URL,
       REMOTION_YOUTUBE_HANDLE: process.env.REMOTION_YOUTUBE_HANDLE,
       REMOTION_TIKTOK_HANDLE: process.env.REMOTION_TIKTOK_HANDLE,
+      REMOTION_TIKTOK_URL: process.env.REMOTION_TIKTOK_URL,
       REMOTION_INSTAGRAM_HANDLE: process.env.REMOTION_INSTAGRAM_HANDLE,
+      REMOTION_INSTAGRAM_URL: process.env.REMOTION_INSTAGRAM_URL,
       REMOTION_FACEBOOK_HANDLE: process.env.REMOTION_FACEBOOK_HANDLE,
+      REMOTION_FACEBOOK_URL: process.env.REMOTION_FACEBOOK_URL,
     }
     const cleanRepo = mkdtempSync(join(tmpdir(), "cm-chan-defaults-"))
     try {
-      delete process.env.REMOTION_YOUTUBE_URL
-      delete process.env.REMOTION_YOUTUBE_HANDLE
-      delete process.env.REMOTION_TIKTOK_HANDLE
-      delete process.env.REMOTION_INSTAGRAM_HANDLE
-      delete process.env.REMOTION_FACEBOOK_HANDLE
+      for (const k of Object.keys(savedEnv)) delete process.env[k]
       const defaultChannels = getAllChannelSyncStates(cleanRepo, structuredClone(DEFAULT_STUDIO_DATA))
-      expect(defaultChannels.yt.handle).toBe("@KMVSD")
-      expect(defaultChannels.tt.handle).toBe("@kmvsd.motion")
-      expect(defaultChannels.ig.handle).toBe("@krseisenh")
-      expect(defaultChannels.fb.handle).toBe("krseisenh.m.vivek")
+      expect(defaultChannels.yt.handle).toBe("")
+      expect(defaultChannels.yt.profileUrl).toBe("")
+      expect(defaultChannels.tt.handle).toBe("")
+      expect(defaultChannels.tt.profileUrl).toBe("")
+      expect(defaultChannels.ig.handle).toBe("")
+      expect(defaultChannels.ig.profileUrl).toBe("")
+      expect(defaultChannels.fb.handle).toBe("")
+      expect(defaultChannels.fb.profileUrl).toBe("")
+
+      // Unconfigured YouTube sync refuses to sync a hardcoded account
+      await expect(
+        syncYouTubeChannel(cleanRepo, [], structuredClone(DEFAULT_STUDIO_DATA))
+      ).rejects.toThrow(/No YouTube channel configured/)
+
+      // When a user sets their own .env handles, Studio surfaces only theirs
+      process.env.REMOTION_YOUTUBE_HANDLE = "@userstudio"
+      process.env.REMOTION_TIKTOK_HANDLE = "@user.motion"
+      process.env.REMOTION_INSTAGRAM_HANDLE = "@user.ig"
+      process.env.REMOTION_FACEBOOK_HANDLE = "user.page"
+      const userChannels = getAllChannelSyncStates(cleanRepo, structuredClone(DEFAULT_STUDIO_DATA))
+      expect(userChannels.yt.handle).toBe("@userstudio")
+      expect(userChannels.tt.handle).toBe("@user.motion")
+      expect(userChannels.ig.handle).toBe("@user.ig")
+      expect(userChannels.fb.handle).toBe("user.page")
     } finally {
       for (const [k, v] of Object.entries(savedEnv)) {
         if (v === undefined) delete process.env[k]
@@ -367,13 +389,13 @@ describe("code-motion Studio scanner & analytics", () => {
       rmSync(cleanRepo, { recursive: true, force: true })
     }
 
-    expect(normalizeChannelHandle("tt", "kmvsd.motion", REPO_ROOT).profileUrl).toBe(
-      "https://www.tiktok.com/@kmvsd.motion"
+    expect(normalizeChannelHandle("tt", "demo.motion", REPO_ROOT).profileUrl).toBe(
+      "https://www.tiktok.com/@demo.motion"
     )
-    expect(normalizeChannelHandle("ig", "https://www.instagram.com/krseisenh/", REPO_ROOT).handle).toBe(
-      "@krseisenh"
+    expect(normalizeChannelHandle("ig", "https://www.instagram.com/demo.creator/", REPO_ROOT).handle).toBe(
+      "@demo.creator"
     )
-    expect(extractExternalPostId("tt", "https://www.tiktok.com/@kmvsd.motion/video/7445123456789012345")).toBe(
+    expect(extractExternalPostId("tt", "https://www.tiktok.com/@demo.motion/video/7445123456789012345")).toBe(
       "7445123456789012345"
     )
     expect(extractExternalPostId("ig", "https://www.instagram.com/reel/DD123AbCdEf/")).toBe(
@@ -387,6 +409,20 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(updatedTt.followerCount).toBe(320)
     expect(updatedTt.followerHistory.length).toBe(1)
 
+    // Updating YT profile via Save Profile keeps legacy youtubeSync handle/url in sync
+    data.youtubeSync = {
+      handle: "@OldChannel",
+      channelUrl: "https://www.youtube.com/@OldChannel",
+      videos: [],
+      subscriberHistory: [],
+    }
+    const updatedYt = updateChannelProfileState(REPO_ROOT, "yt", data, {
+      handleOrUrl: "@NewUserChannel",
+    })
+    expect(updatedYt.handle).toBe("@NewUserChannel")
+    expect(data.youtubeSync.handle).toBe("@NewUserChannel")
+    expect(data.youtubeSync.channelUrl).toBe("https://www.youtube.com/@NewUserChannel")
+
     const projects = scanAllProjects(REPO_ROOT, data)
     const matched = matchChannelPostsToProjects(
       "tt",
@@ -395,7 +431,7 @@ describe("code-motion Studio scanner & analytics", () => {
           platform: "tt",
           externalId: "7445123456789012345",
           title: "How 1 Forgotten Server Lost $440M in 45 Minutes Knight Capital",
-          url: "https://www.tiktok.com/@kmvsd.motion/video/7445123456789012345",
+          url: "https://www.tiktok.com/@demo.motion/video/7445123456789012345",
           views: 14500,
           likes: 1120,
           comments: 95,
@@ -581,7 +617,7 @@ describe("code-motion Studio scanner & analytics", () => {
 
   test("scans real workspace video costs, persists per-video overrides, and computes aggregate summary", () => {
     const data = structuredClone(DEFAULT_STUDIO_DATA)
-    upsertProjectCost(data, "kmvsd-motion-intro", {
+    upsertProjectCost(data, "demo-motion-intro", {
       customItems: [{ id: "boost", label: "IG Boost", category: "ads", amountUsd: 3.5 }],
     })
     updateCostRates(data, { currency: "THB", thbPerUsd: 35 })
@@ -594,7 +630,7 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(report.costSummary.totalCostUsd).toBeCloseTo(summary.totalCostUsd, 4)
     expect(summary.totalCostUsd).toBeGreaterThan(0)
 
-    const intro = projects.find((p) => p.id === "kmvsd-motion-intro")
+    const intro = projects.find((p) => p.id === "demo-motion-intro")
     if (intro) {
       expect(intro.cost.customUsd).toBe(3.5)
       expect(intro.cost.hasOverrides).toBe(true)
@@ -1000,7 +1036,7 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(validateMutatingRequest(validReq, "127.0.0.1", 4310)).toEqual({ ok: true })
 
     // URL scheme validation
-    expect(isSafeHttpUrl("https://www.tiktok.com/@kmvsd.motion/video/123")).toBe(true)
+    expect(isSafeHttpUrl("https://www.tiktok.com/@demo.motion/video/123")).toBe(true)
     expect(isSafeHttpUrl("http://localhost:4310/test")).toBe(true)
     expect(isSafeHttpUrl("javascript:alert(1)")).toBe(false)
     expect(isSafeHttpUrl("data:text/html,<script>alert(1)</script>")).toBe(false)
@@ -1563,6 +1599,116 @@ describe("code-motion Studio scanner & analytics", () => {
     expect(edgeSvc.totalSpendUsd).toBe(0)
   })
 
+  test("aggregates creditsSummary, Gemini multi-modality breakdown (LLM + TTS + Lyria), expiresAt, and gemini-3.5-flash-lite pricing", () => {
+    const data = structuredClone(DEFAULT_STUDIO_DATA)
+    upsertServiceBudgetItem(data, "gemini", {
+      billingCycle: "total",
+      monthlyBudgetUsd: 40,
+      creditUnit: "usd",
+      totalCredits: 310,
+      expiresAt: "2027-01-28",
+    })
+    expect(data.serviceBudget?.services?.gemini?.expiresAt).toBe("2027-01-28")
+
+    const geminiCost = calculateProjectCost({
+      signals: {
+        narrationSpecs: [
+          {
+            engine: "gemini",
+            gemini: { model: "gemini-3.8-flash-tts" },
+            beats: [{ text: "a".repeat(2000) }], // 2,000 chars -> $0.03
+          },
+        ],
+        hasVoice: true,
+        hasScore: false,
+        hasMusicMp3: true,
+        musicProviderDetected: "lyria",
+        musicDurationSec: 60, // 1.0 min -> $0.12
+        hasLyrics: false,
+        authoredChars: 0,
+        tokenEvents: [
+          {
+            id: "ev-gem-1",
+            at: new Date().toISOString(),
+            source: "api",
+            stage: "generate",
+            provider: "gemini",
+            model: "gemini-3.5-flash-lite",
+            inputTokens: 1_000_000, // $0.30
+            outputTokens: 100_000, // $0.25
+            cachedInputTokens: 0,
+          },
+        ],
+      },
+      durationSec: 60,
+      fps: 60,
+      mp4s: [],
+      totals: {
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        saves: 0,
+        followersGained: 0,
+        engagementRate: 0,
+        followersPer1k: 0,
+        avgWatchPercent: null,
+        avgCtrPercent: null,
+        platformsPublished: [],
+      },
+      rates: { ...DEFAULT_COST_RATES, mode: "api-only" },
+    })
+
+    // gemini-3.5-flash-lite priced at $0.30/1M in + $2.50/1M out = $0.55 (not Gemini Pro $2/$12)
+    expect(geminiCost.tokenEvents[0]?.costUsd).toBeCloseTo(0.55, 4)
+
+    const baseProject = scanAllProjects(REPO_ROOT, structuredClone(DEFAULT_STUDIO_DATA))[0]
+    const gemProj = {
+      ...baseProject,
+      id: "gemini-credits-demo",
+      durationSec: 60,
+      cost: geminiCost,
+      updatedAt: new Date().toISOString(),
+    }
+
+    const summary = buildServiceBudgetSummary(
+      REPO_ROOT,
+      [gemProj],
+      buildCostSummary([gemProj]),
+      DEFAULT_COST_RATES,
+      data.serviceBudget,
+      { GEMINI_API_KEY: "gem-test" }
+    )
+
+    const gemRow = summary.services.find((s) => s.id === "gemini")!
+    expect(gemRow.expiresAt).toBe("2027-01-28")
+    expect(gemRow.totalCredits).toBe(310)
+    expect(gemRow.usedCredits).toBeCloseTo(0.7, 3) // $0.55 LLM + $0.03 TTS + $0.12 Lyria
+    expect(gemRow.remainingCredits).toBeCloseTo(309.3, 3)
+    expect(gemRow.usageBreakdown?.map((b) => b.kind)).toEqual(["llm", "tts", "music"])
+    expect(gemRow.trackedUnitsLabel).toContain("LLM")
+    expect(gemRow.trackedUnitsLabel).toContain("TTS")
+    expect(gemRow.trackedUnitsLabel).toContain("Lyria")
+
+    const cm = summary.creditsSummary
+    expect(cm.geminiPoolUsd).toBe(310)
+    expect(cm.geminiUsedUsd).toBeCloseTo(0.7, 3)
+    expect(cm.geminiRemainingUsd).toBeCloseTo(309.3, 3)
+    expect(cm.geminiLlmTokens).toBe(1_100_000)
+    expect(cm.geminiLlmSpendUsd).toBeCloseTo(0.55, 4)
+    expect(cm.geminiTtsChars).toBe(2000)
+    expect(cm.geminiTtsSpendUsd).toBeCloseTo(0.03, 4)
+    expect(cm.geminiLyriaMinutes).toBe(1)
+    expect(cm.geminiLyriaSpendUsd).toBeCloseTo(0.12, 4)
+    expect(cm.totalCreditPoolUsd).toBe(340) // 310 Gemini + 20 Anthropic + 10 OpenAI
+    expect(cm.remainingCreditPoolUsd).toBeCloseTo(339.3, 3)
+    expect(cm.estCreditRunwayVideos).toBeGreaterThan(400)
+
+    // Clearing expiresAt via empty string removes it cleanly
+    upsertServiceBudgetItem(data, "gemini", { expiresAt: "" })
+    expect(data.serviceBudget?.services?.gemini?.expiresAt).toBeUndefined()
+  })
+
   test("Google Drive sync supports OAuth PKCE helpers, folder URL parsing, and incremental Drive v3 push/pull", async () => {
     expect(
       extractGoogleDriveFolderId("https://drive.google.com/drive/folders/1AbC_dEfGhIjK12345?usp=sharing")
@@ -2087,13 +2233,13 @@ process.on("SIGTERM", () => {
           uploads: [
             null,
             42,
-            { projectId: 12345, channel: "@KMVSD" },
-            { projectId: "chan-normalized-main", channel: "@KMVSD" },
-            { projectId: "chan-normalized-main", channel: "kmvsd" },
-            { projectId: "chan-normalized-motion", channel: "@kmvsd.motion" },
-            { projectId: "chan-normalized-motion", channel: "kmvsd-motion" },
-            { projectId: "chan-cross-dup", channel: "@KMVSD" },
-            { projectId: "chan-cross-dup", channel: "@kmvsd.motion" },
+            { projectId: 12345, channel: "@AcmeMain" },
+            { projectId: "chan-normalized-main", channel: "default" },
+            { projectId: "chan-normalized-main", channel: "main" },
+            { projectId: "chan-normalized-motion", channel: "@acme.motion" },
+            { projectId: "chan-normalized-motion", channel: "acme-motion" },
+            { projectId: "chan-cross-dup", channel: "default" },
+            { projectId: "chan-cross-dup", channel: "@acme.motion" },
           ],
         })
       )
@@ -2113,7 +2259,7 @@ process.on("SIGTERM", () => {
       expect(byId.get("beat-edge-engine")?.checklist.originalVoiceAndScript).toBe(false)
       expect(byId.get("beat-edge-voice")?.checklist.originalVoiceAndScript).toBe(false)
 
-      // Channel normalization: @KMVSD == kmvsd, @kmvsd.motion == kmvsd-motion, cross-channel == false
+      // Channel normalization: default == main, @acme.motion == acme-motion, cross-channel == false
       expect(byId.get("chan-normalized-main")?.checklist.channelUnique).toBe(true)
       expect(byId.get("chan-normalized-motion")?.checklist.channelUnique).toBe(true)
       expect(byId.get("chan-cross-dup")?.checklist.channelUnique).toBe(false)
@@ -2124,7 +2270,7 @@ process.on("SIGTERM", () => {
 
   test("Local TTS voice library validates names, normalizes uploads via ffmpeg, edits transcripts, and deletes cleanly", () => {
     expect(isValidLocalTtsVoiceName("my-voice-th")).toBe(true)
-    expect(isValidLocalTtsVoiceName("vivek_en.v1")).toBe(true)
+    expect(isValidLocalTtsVoiceName("creator_en.v1")).toBe(true)
     expect(isValidLocalTtsVoiceName("../escape")).toBe(false)
     expect(isValidLocalTtsVoiceName(".hidden")).toBe(false)
     expect(isValidLocalTtsVoiceName("")).toBe(false)
@@ -2162,27 +2308,27 @@ process.on("SIGTERM", () => {
       }
 
       const saved = saveLocalTtsVoice(tmp, {
-        name: "vivek-test",
+        name: "creator-test",
         audioBytes: new Uint8Array(wav),
         sourceExt: ".wav",
         transcript: "Hello local voice cloning",
       })
-      expect(saved.name).toBe("vivek-test")
-      expect(saved.fileName).toBe("vivek-test.wav")
+      expect(saved.name).toBe("creator-test")
+      expect(saved.fileName).toBe("creator-test.wav")
       expect(saved.transcript).toBe("Hello local voice cloning")
       expect(saved.durationSec).toBeCloseTo(1.0, 1)
 
       const listed = listLocalTtsVoices(tmp)
-      expect(listed.voices.map((v) => v.name)).toEqual(["vivek-test"])
+      expect(listed.voices.map((v) => v.name)).toEqual(["creator-test"])
 
-      const audio = resolveLocalTtsVoiceAudio(tmp, "vivek-test")
+      const audio = resolveLocalTtsVoiceAudio(tmp, "creator-test")
       expect(audio?.contentType).toBe("audio/wav")
       expect(resolveLocalTtsVoiceAudio(tmp, "../etc/passwd")).toBeNull()
 
-      const updated = updateLocalTtsVoiceTranscript(tmp, "vivek-test", "Updated transcript line")
+      const updated = updateLocalTtsVoiceTranscript(tmp, "creator-test", "Updated transcript line")
       expect(updated.transcript).toBe("Updated transcript line")
 
-      expect(deleteLocalTtsVoice(tmp, "vivek-test")).toBe(true)
+      expect(deleteLocalTtsVoice(tmp, "creator-test")).toBe(true)
       expect(listLocalTtsVoices(tmp).voices).toEqual([])
     } finally {
       if (prevVoicesDir === undefined) delete process.env.LOCAL_TTS_VOICES_DIR

@@ -233,7 +233,7 @@ Translate the following YouTube video title and description from "${params.sourc
 Rules:
 1. Return ONLY a strict JSON object mapping each exact BCP-47 language code (${params.targetLangs.map((l) => `"${l}"`).join(", ")}) to { "title": "...", "description": "..." }.
 2. Each localized "title" MUST be natural, high-CTR in the target language, and strictly <= 95 characters. Preserve "#shorts" if present in the source title.
-3. Preserve all URLs, @handles (like @KMVSD, @kmvsd.motion), numbers, timestamps (0:00, 1:30), and code/product names accurately.
+3. Preserve all URLs, @handles (like @yourchannel, @yourhandle), numbers, timestamps (0:00, 1:30), and code/product names accurately.
 4. Adapt hashtags cleanly into the target language where natural while keeping brand tags (#shorts, #buildwithgemini, etc.).
 
 Source Title:

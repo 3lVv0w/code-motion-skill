@@ -50,6 +50,17 @@ function formatCreditsValue(
   return `${Math.round(amount).toLocaleString()} ${unit}`
 }
 
+function getExpiryBadge(expiresAt?: string): { label: string; tone: "signal" | "amber" | "wave-d" } | null {
+  if (!expiresAt) return null
+  const ms = Date.parse(`${expiresAt}T23:59:59Z`)
+  if (!Number.isFinite(ms)) return null
+  const daysLeft = Math.ceil((ms - Date.now()) / 86_400_000)
+  if (daysLeft < 0) return { label: `EXPIRED ${expiresAt}`, tone: "signal" }
+  if (daysLeft <= 14) return { label: `EXP ${expiresAt} · ${daysLeft}d`, tone: "signal" }
+  if (daysLeft <= 60) return { label: `EXP ${expiresAt} · ${daysLeft}d`, tone: "amber" }
+  return { label: `EXP ${expiresAt} · ${daysLeft}d`, tone: "wave-d" }
+}
+
 export function ServicesBudgetView({
   serviceBudget,
   costRates,
@@ -142,6 +153,16 @@ export function ServicesBudgetView({
     : serviceBudget.budgetUsedPct >= serviceBudget.config.alertThresholdPct
       ? "var(--accent-amber)"
       : "var(--accent-lime)"
+  const cm = serviceBudget.creditsSummary
+  const creditBarPct = Math.min(100, Math.max(0, cm.creditPoolUsedPct))
+  const creditBarColor =
+    cm.creditPoolUsedPct >= 95
+      ? "var(--accent-signal)"
+      : cm.creditPoolUsedPct >= serviceBudget.config.alertThresholdPct
+        ? "var(--accent-amber)"
+        : "var(--accent-cyan)"
+  const geminiSvc = serviceBudget.services.find((s) => s.id === "gemini")
+  const geminiExpiry = getExpiryBadge(geminiSvc?.expiresAt)
 
   return (
     <div className="page-container">
@@ -462,6 +483,132 @@ export function ServicesBudgetView({
         )}
       </div>
 
+      {/* Credit Pool & Usage Metrics Deck */}
+      <div
+        className="section-card"
+        style={{
+          borderColor:
+            cm.creditPoolUsedPct >= 95
+              ? "rgba(255,77,46,0.5)"
+              : cm.creditPoolUsedPct >= serviceBudget.config.alertThresholdPct
+                ? "rgba(255,176,32,0.45)"
+                : "rgba(38,214,255,0.35)",
+        }}
+      >
+        <div className="section-heading">
+          <span>Credit Usage &amp; Runway Metrics</span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            {geminiExpiry && <span className={`pill ${geminiExpiry.tone}`}>{geminiExpiry.label}</span>}
+            <span className="pill wave-d">
+              {cm.meteredServicesCount} metered unit pool{cm.meteredServicesCount === 1 ? "" : "s"}
+            </span>
+            <span
+              className={`pill ${
+                cm.creditPoolUsedPct >= 95
+                  ? "signal"
+                  : cm.creditPoolUsedPct >= serviceBudget.config.alertThresholdPct
+                    ? "amber"
+                    : "lime"
+              }`}
+            >
+              {cm.creditPoolUsedPct}% CREDITS USED
+            </span>
+          </div>
+        </div>
+
+        <div className="budget-kpi-grid">
+          <div className="budget-kpi-box">
+            <span className="budget-kpi-label">USD Credit Pools Left</span>
+            <span className="budget-kpi-val cyan">
+              {formatCost(cm.remainingCreditPoolUsd, costRates)}
+            </span>
+            <span className="budget-kpi-sub">
+              {formatCost(cm.usedCreditPoolUsd, costRates)} used of{" "}
+              {formatCost(cm.totalCreditPoolUsd, costRates)}
+            </span>
+          </div>
+
+          <div
+            className="budget-kpi-box"
+            style={{ cursor: geminiSvc ? "pointer" : undefined }}
+            onClick={() => geminiSvc && setModalState({ mode: "edit", service: geminiSvc })}
+            title="Click to configure Google Gemini / GCP credit balance"
+          >
+            <span className="budget-kpi-label">Google Gemini / GCP Credits</span>
+            <span className="budget-kpi-val lime">
+              {formatCost(cm.geminiRemainingUsd, costRates)}
+            </span>
+            <span className="budget-kpi-sub">
+              {formatCost(cm.geminiUsedUsd, costRates)} / {formatCost(cm.geminiPoolUsd, costRates)} (
+              {cm.geminiUsedPct}% used)
+            </span>
+          </div>
+
+          <div className="budget-kpi-box">
+            <span className="budget-kpi-label">Gemini Burn Breakdown</span>
+            <span className="budget-kpi-val amber" style={{ fontSize: 19, paddingTop: 4 }}>
+              {formatCost(
+                cm.geminiLlmSpendUsd + cm.geminiTtsSpendUsd + cm.geminiLyriaSpendUsd,
+                costRates
+              )}
+            </span>
+            <span className="budget-kpi-sub">
+              LLM {formatTokens(cm.geminiLlmTokens)} · TTS{" "}
+              {formatCreditsValue(cm.geminiTtsChars, "chars", costRates)} · Lyria{" "}
+              {cm.geminiLyriaMinutes}m
+            </span>
+          </div>
+
+          <div className="budget-kpi-box">
+            <span className="budget-kpi-label">Credit Runway (Est. Videos)</span>
+            <span className="budget-kpi-val">
+              {cm.estCreditRunwayVideos !== null
+                ? `~${cm.estCreditRunwayVideos.toLocaleString()}`
+                : cm.remainingCreditPoolUsd > 0
+                  ? "∞"
+                  : "0"}
+            </span>
+            <span className="budget-kpi-sub">
+              Funded by active USD credit pools before cash billing
+            </span>
+          </div>
+        </div>
+
+        <div className="budget-burn-wrap">
+          <div className="budget-burn-track">
+            <div
+              className="budget-burn-fill"
+              style={{
+                width: `${cm.totalCreditPoolUsd > 0 ? Math.max(1, creditBarPct) : 0}%`,
+                background: creditBarColor,
+              }}
+            />
+            <div
+              className="budget-threshold-mark"
+              style={{ left: `${serviceBudget.config.alertThresholdPct}%` }}
+              title={`Alert threshold: ${serviceBudget.config.alertThresholdPct}%`}
+            />
+          </div>
+          <div className="credit-breakdown-row">
+            <span className="credit-chip">
+              <span>Gemini LLM:</span>
+              <strong>{formatTokens(cm.geminiLlmTokens)} tok</strong>
+              <span className="muted">({formatCost(cm.geminiLlmSpendUsd, costRates)})</span>
+            </span>
+            <span className="credit-chip">
+              <span>Gemini TTS:</span>
+              <strong>{formatCreditsValue(cm.geminiTtsChars, "chars", costRates)}</strong>
+              <span className="muted">({formatCost(cm.geminiTtsSpendUsd, costRates)})</span>
+            </span>
+            <span className="credit-chip">
+              <span>Gemini Lyria:</span>
+              <strong>{cm.geminiLyriaMinutes} min</strong>
+              <span className="muted">({formatCost(cm.geminiLyriaSpendUsd, costRates)})</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
       {/* Category Filter Toolbar */}
       <div className="toolbar calendar-toolbar">
         <div className="toolbar-group">
@@ -532,6 +679,10 @@ export function ServicesBudgetView({
                     </span>
                     {svc.status === "critical" && <span className="pill signal">CRITICAL</span>}
                     {svc.status === "warning" && <span className="pill amber">LOW CREDITS</span>}
+                    {(() => {
+                      const exp = getExpiryBadge(svc.expiresAt)
+                      return exp ? <span className={`pill ${exp.tone}`}>{exp.label}</span> : null
+                    })()}
                   </div>
                   <div className="service-card-name">{svc.name}</div>
                   <div className="service-card-plan">
@@ -633,6 +784,18 @@ export function ServicesBudgetView({
                   </span>
                 </div>
               </div>
+
+              {svc.usageBreakdown && svc.usageBreakdown.length > 1 && (
+                <div className="credit-breakdown-row" style={{ gap: 6 }}>
+                  {svc.usageBreakdown.map((item) => (
+                    <span key={item.kind} className="credit-chip">
+                      <span>{item.label}:</span>
+                      <strong>{item.units}</strong>
+                      <span className="muted">({formatCost(item.spendUsd, costRates)})</span>
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {(svc.notes || svc.liveNextResetAt) && (
                 <div style={{ fontSize: 10, color: "var(--ink-muted)", lineHeight: 1.4 }}>

@@ -68,7 +68,7 @@ const detectedLang = detectContentLanguage(
   spec.locale ?? spec.voice
 )
 const provenanceResult = injectProvenanceIntoDescription(baseDescription, {
-  channel: flags.channel ?? social.channel ?? process.env.REMOTION_YOUTUBE_CHANNEL ?? "kmvsd",
+  channel: flags.channel ?? social.channel ?? process.env.REMOTION_YOUTUBE_CHANNEL ?? "default",
   lang: detectedLang,
   provenance: social.provenance,
 })

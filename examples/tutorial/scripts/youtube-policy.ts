@@ -1,8 +1,8 @@
-// YouTube 2025–2026 Policy Guardrails for Faceless & AI-Assisted Channels (@KMVSD & @kmvsd.motion)
+// YouTube 2025–2026 Policy Guardrails for Faceless & AI-Assisted Channels
 // Covers:
 //   1. Official YouTube Data API v3 `status.containsSyntheticMedia` resolution
 //   2. Human-authorship provenance footer for description transparency
-//   3. Cross-channel duplicate upload ledger (prevents Reused Content strikes across @KMVSD & @kmvsd.motion)
+//   3. Cross-channel duplicate upload ledger (prevents Reused Content strikes across multiple channels)
 //   4. Pre-flight Inauthentic Content policy linter (generic Edge TTS, YMYL advice, template bursts, standalone AI music)
 
 import { createHash } from "node:crypto"
@@ -215,13 +215,38 @@ export function resolveSyntheticMediaDisclosure(opts: {
 // 3. Human-Authorship Provenance Footer
 // ----------------------------------------------------------------------------
 
-export function buildProvenanceLine(opts: { channel: string; lang?: string; customText?: string }): string {
+export function buildProvenanceLine(opts: {
+  channel: string
+  lang?: string
+  customText?: string
+  creatorName?: string
+  creatorHandle?: string
+}): string {
   if (opts.customText?.trim()) return opts.customText.trim()
   const isThai = (opts.lang ?? "").toLowerCase().startsWith("th")
+  const creatorName =
+    opts.creatorName?.trim() ||
+    process.env.REMOTION_CREATOR_NAME?.trim() ||
+    process.env.REMOTION_COPYRIGHT_OWNER?.trim() ||
+    ""
+  const creatorHandle =
+    opts.creatorHandle?.trim() ||
+    process.env.REMOTION_YOUTUBE_HANDLE?.trim() ||
+    process.env.REMOTION_SOCIAL_HANDLE?.trim() ||
+    ""
+  const byPart =
+    creatorName && creatorHandle
+      ? `${creatorName} (${creatorHandle})`
+      : creatorName || creatorHandle
+
   if (isThai) {
-    return "🎨 แอนิเมชันสร้างด้วยโค้ด Canvas 2D และ Remotion โดย Krisada Vivek (@KMVSD) · ขับเคลื่อนด้วย code-motion-skill"
+    return byPart
+      ? `🎨 แอนิเมชันสร้างด้วยโค้ด Canvas 2D และ Remotion โดย ${byPart} · ขับเคลื่อนด้วย code-motion-skill`
+      : "🎨 แอนิเมชันสร้างด้วยโค้ด Canvas 2D และ Remotion · ขับเคลื่อนด้วย code-motion-skill"
   }
-  return "🎨 Hand-coded Canvas 2D & Remotion motion graphics by Krisada Vivek (@KMVSD) · Built with code-motion-skill"
+  return byPart
+    ? `🎨 Hand-coded Canvas 2D & Remotion motion graphics by ${byPart} · Built with code-motion-skill`
+    : "🎨 Hand-coded Canvas 2D & Remotion motion graphics · Built with code-motion-skill"
 }
 
 export function injectProvenanceIntoDescription(
@@ -238,13 +263,13 @@ export function injectProvenanceIntoDescription(
     return { description, injected: false }
   }
 
-  // Enabled by default on faceless studio channel (@kmvsd.motion), opt-in on main channel (@KMVSD)
+  // Enabled by default on secondary/faceless channels, opt-in on primary default channel
   const shouldEnable =
     typeof opts.provenance === "string"
       ? opts.provenance.trim().length > 0
       : typeof opts.provenance === "boolean"
         ? opts.provenance
-        : normalizedChannel === "kmvsd-motion"
+        : normalizedChannel !== "default"
 
   if (!shouldEnable) {
     return { description, injected: false }
@@ -258,10 +283,7 @@ export function injectProvenanceIntoDescription(
 
   // Idempotent: avoid duplicating if already mentioned
   const lower = description.toLowerCase()
-  if (
-    lower.includes(line.toLowerCase()) ||
-    (lower.includes("code-motion-skill") && lower.includes("@kmvsd"))
-  ) {
+  if (lower.includes(line.toLowerCase()) || lower.includes("code-motion-skill")) {
     return { description, injected: false, line }
   }
 
@@ -410,26 +432,46 @@ export function getUploadedChannelsForProject(ledger: YouTubeUploadLedger, proje
 }
 
 /**
- * Infers which YouTube channel profile (`kmvsd` | `kmvsd-motion`) a recorded Studio upload belongs to
- * using explicit notes (`@kmvsd.motion` / `@kmvsd`), oEmbed `author_url`, or fallback handle.
+ * Infers which YouTube channel profile a recorded Studio upload belongs to
+ * using explicit `@handle` in notes, oEmbed `author_url`, or fallback handle.
  */
 export function inferChannelProfileFromUploadMeta(meta: {
   notes?: string
   authorUrl?: string
   authorName?: string
   fallbackHandle?: string
+  primaryHandle?: string
 }): string {
-  const combined = `${meta.notes ?? ""} ${meta.authorUrl ?? ""} ${meta.authorName ?? ""}`
-  if (/(?:@kmvsd\.motion|kmvsd[\s.-]+motion)/i.test(combined)) {
-    return "kmvsd-motion"
+  const primaryNorm = (meta.primaryHandle ?? process.env.REMOTION_YOUTUBE_HANDLE ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, "")
+
+  const resolveMatchedHandle = (rawHandle: string): string => {
+    const clean = rawHandle.trim().toLowerCase().replace(/^@+/, "")
+    if (!clean) return "default"
+    if (primaryNorm && clean === primaryNorm) return "default"
+    return normalizeYouTubeChannelProfile(clean)
   }
-  if (/(?:@kmvsd\b|\/kmvsd\b|\bkmvsd\b)/i.test(combined)) {
-    return "kmvsd"
+
+  const urlMatch = (meta.authorUrl ?? "").match(/youtube\.com\/(@[a-zA-Z0-9._-]+)/i)
+  if (urlMatch?.[1]) {
+    return resolveMatchedHandle(urlMatch[1])
   }
-  if (meta.fallbackHandle) {
-    return normalizeYouTubeChannelProfile(meta.fallbackHandle)
+
+  const noteMatch = (meta.notes ?? "").match(/(?:^|[\s([{"'])(@[a-zA-Z0-9._-]{2,})/)
+  if (noteMatch?.[1]) {
+    return resolveMatchedHandle(noteMatch[1])
   }
-  return "kmvsd"
+
+  if (meta.authorName?.trim()) {
+    return resolveMatchedHandle(meta.authorName)
+  }
+
+  if (meta.fallbackHandle?.trim()) {
+    return resolveMatchedHandle(meta.fallbackHandle)
+  }
+  return "default"
 }
 
 // ----------------------------------------------------------------------------
@@ -531,7 +573,7 @@ export function auditYouTubePolicy(input: PolicyAuditInput): PolicyAuditResult {
         severity: "warn",
         message: `Content matches sensitive ${category} keywords. YouTube heavily restricts AI/faceless personas giving regulated advice.`,
         remediation:
-          "Frame clearly as educational/observational commentary (not professional advice), add a clear disclaimer, or record this topic on-camera on @KMVSD.",
+          "Frame clearly as educational/observational commentary (not professional advice), add a clear disclaimer, or record this topic on-camera on your primary personal channel.",
       })
       break
     }

@@ -1,6 +1,6 @@
 // bun run thumbnail <id> [--title "<text>"] [--subtitle "<text>"] [--badge "<EP.01>"] [--at <sec>]
 //   [--aspect 16:9|9:16|1:1|all] [--theme neon-cyan|bold-yellow|horror-red|editorial-gold|clean-light]
-//   [--variants] [--handle "@kmvsd.motion"] [--logo "images/logos/kmvsd-motion-logo.png"] [--safe-grid]
+//   [--variants] [--handle "@yourhandle"] [--logo "images/logos/your-logo.png"] [--safe-grid]
 // Renders dedicated high-CTR thumbnails (16:9 YouTube) and 9:16 profile-grid-safe covers (TikTok/Reels).
 import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -107,8 +107,8 @@ Options:
   --aspect <mode>       16:9 | 9:16 | 1:1 | all (default: all -> 16:9 thumb + 9:16 cover)
   --theme <name>        ${Object.keys(THUMBNAIL_THEMES).join(" | ")}
   --variants            Render A/B test variants (-a.png and -b.png) with contrasting themes
-  --handle "<handle>"   Creator handle badge (default: @kmvsd.motion)
-  --logo "<path>"       Logo relative to public/ (default: images/logos/kmvsd-motion-logo.png if present)
+  --handle "<handle>"   Creator handle badge (default: REMOTION_TIKTOK_HANDLE or REMOTION_SOCIAL_HANDLE)
+  --logo "<path>"       Logo relative to public/ (default: REMOTION_LOGO_PATH if set and present)
   --ai-platform <id>    Override AI platform badge (gemini|claude|codex|cursor|...|auto|none)
   --safe-grid           Draw 1:1 profile-grid safe crop guides on 9:16 covers
 
@@ -176,14 +176,16 @@ Examples:
   const handle =
     (typeof flags.handle === "string" && flags.handle.trim()) ||
     process.env.REMOTION_TIKTOK_HANDLE?.trim() ||
-    "@kmvsd.motion"
+    process.env.REMOTION_SOCIAL_HANDLE?.trim() ||
+    process.env.REMOTION_YOUTUBE_HANDLE?.trim() ||
+    ""
 
-  const defaultLogoRel = "images/logos/kmvsd-motion-logo.png"
+  const envLogoRel = process.env.REMOTION_LOGO_PATH?.trim() || ""
   const logoPath =
     typeof flags.logo === "string"
       ? flags.logo.trim()
-      : existsSync(join(root, "public", defaultLogoRel))
-        ? defaultLogoRel
+      : envLogoRel && existsSync(join(root, "public", envLogoRel))
+        ? envLogoRel
         : ""
 
   const requestedTheme = typeof flags.theme === "string" ? (flags.theme as ThumbnailThemeName) : undefined

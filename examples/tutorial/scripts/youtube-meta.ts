@@ -775,31 +775,28 @@ export function resolveYouTubeThumbnailPath(params: {
 }
 
 export interface YouTubeChannelProfile {
-  /** Normalized channel profile slug ("kmvsd" | "kmvsd-motion" | custom slug) */
+  /** Normalized channel profile slug ("default" | custom slug) */
   id: string
-  /** Channel handle (e.g. "@kmvsd.motion" or "@KMVSD") */
+  /** Channel handle (e.g. "@yourchannel") */
   handle: string
-  /** Channel URL (e.g. "https://www.youtube.com/@kmvsd.motion") */
+  /** Channel URL (e.g. "https://www.youtube.com/@yourchannel") */
   url: string
   /** OAuth token filename inside examples/tutorial/ */
   tokenFileName: string
-  /** Optional aligned TikTok handle when mirroring the TikTok channel identity */
+  /** Optional aligned TikTok handle when mirroring a TikTok channel identity */
   alignedTikTok?: string
 }
 
 /**
  * Normalizes a YouTube channel profile name or handle into a safe slug.
  * Aliases:
- * - "motion" / "@kmvsd.motion" / "kmvsd.motion" / "tiktok" -> "kmvsd-motion"
- * - "default" / "kmvsd" / "@kmvsd" / "legacy" / "main" -> "kmvsd"
+ * - empty / "default" / "legacy" / "main" / "primary" -> "default"
+ * - any other profile or handle -> sanitized lowercase slug (e.g. "@my.studio" -> "my-studio")
  */
 export function normalizeYouTubeChannelProfile(raw?: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/^@+/, "")
-  if (!cleaned || ["default", "kmvsd", "legacy", "main"].includes(cleaned)) {
-    return "kmvsd"
-  }
-  if (["kmvsd-motion", "kmvsd.motion", "motion", "tiktok"].includes(cleaned)) {
-    return "kmvsd-motion"
+  if (!cleaned || ["default", "legacy", "main", "primary"].includes(cleaned)) {
+    return "default"
   }
   if (cleaned.includes("..") || cleaned.includes("/") || cleaned.includes("\\")) {
     throw new Error(`Invalid YouTube channel profile "${raw}": path separators are not allowed.`)
@@ -816,31 +813,39 @@ export function resolveYouTubeChannelProfile(
   env: NodeJS.ProcessEnv = process.env
 ): YouTubeChannelProfile {
   const id = normalizeYouTubeChannelProfile(explicit ?? env.REMOTION_YOUTUBE_CHANNEL)
-  if (id === "kmvsd") {
+  if (id === "default") {
+    const rawHandle = env.REMOTION_YOUTUBE_HANDLE?.trim() || ""
+    const handle = rawHandle ? (rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`) : ""
+    const bare = handle.replace(/^@+/, "")
+    const url = env.REMOTION_YOUTUBE_URL?.trim() || (bare ? `https://www.youtube.com/@${bare}` : "")
     return {
-      id: "kmvsd",
-      handle: env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD",
-      url: env.REMOTION_YOUTUBE_URL?.trim() || "https://www.youtube.com/@KMVSD",
+      id: "default",
+      handle,
+      url,
       tokenFileName: ".youtube-token.json",
     }
   }
-  if (id === "kmvsd-motion") {
-    const tiktokHandle = env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion"
-    const motionHandle = env.REMOTION_YOUTUBE_MOTION_HANDLE?.trim() || tiktokHandle
-    const bareHandle = motionHandle.replace(/^@+/, "")
-    return {
-      id: "kmvsd-motion",
-      handle: motionHandle.startsWith("@") ? motionHandle : `@${motionHandle}`,
-      url: env.REMOTION_YOUTUBE_MOTION_URL?.trim() || `https://www.youtube.com/@${bareHandle}`,
-      tokenFileName: ".youtube-token.kmvsd-motion.json",
-      alignedTikTok: tiktokHandle,
-    }
-  }
+  const envKeyBase = `REMOTION_YOUTUBE_${id.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`
+  const explicitHandle =
+    env[`${envKeyBase}_HANDLE`]?.trim() ||
+    env.REMOTION_YOUTUBE_ALT_HANDLE?.trim() ||
+    env.REMOTION_YOUTUBE_MOTION_HANDLE?.trim() ||
+    ""
+  const tiktokHandle = env.REMOTION_TIKTOK_HANDLE?.trim() || ""
+  const rawHandle = explicitHandle || `@${id}`
+  const handle = rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`
+  const bareHandle = handle.replace(/^@+/, "")
+  const url =
+    env[`${envKeyBase}_URL`]?.trim() ||
+    env.REMOTION_YOUTUBE_ALT_URL?.trim() ||
+    env.REMOTION_YOUTUBE_MOTION_URL?.trim() ||
+    `https://www.youtube.com/@${bareHandle}`
   return {
     id,
-    handle: `@${id}`,
-    url: `https://www.youtube.com/@${id}`,
+    handle,
+    url,
     tokenFileName: `.youtube-token.${id}.json`,
+    ...(tiktokHandle ? { alignedTikTok: tiktokHandle } : {}),
   }
 }
 

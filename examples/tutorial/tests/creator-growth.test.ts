@@ -94,13 +94,13 @@ describe("Top 5 Creator Growth Features", () => {
       title: "CODE YOUR VIDEOS",
       subtitle: "60 FPS Canvas Engine",
       badge: "EP. 01",
-      handle: "@kmvsd.motion",
+      handle: "@demo.motion",
       theme: "neon-cyan",
       showSafeGrid: true,
     })
     expect(drawnText.some((t) => t.includes("EP. 01"))).toBe(true)
     expect(drawnText.some((t) => t.includes("CODE"))).toBe(true)
-    expect(drawnText.some((t) => t.includes("@kmvsd.motion"))).toBe(true)
+    expect(drawnText.some((t) => t.includes("@demo.motion"))).toBe(true)
     expect(drawnText.some((t) => t.includes("1:1 PROFILE GRID SAFE AREA"))).toBe(true)
   })
 
@@ -130,8 +130,8 @@ describe("Top 5 Creator Growth Features", () => {
       width: 1080,
       height: 1920,
       lang: "th",
-      handle: "@kmvsd.motion",
-      presenter: { mode: "avatar", position: "bottom-left", label: "@kmvsd.motion" },
+      handle: "@demo.motion",
+      presenter: { mode: "avatar", position: "bottom-left", label: "@demo.motion" },
       series: { episode: 1, total: 5, nextTitle: "คืนหอนที่ศาลาวัด" },
       prompts: [
         {
@@ -208,15 +208,29 @@ describe("Top 5 Creator Growth Features", () => {
     expect(detectContentLanguage("How Time Zones Started")).toBe("en")
     expect(detectContentLanguage("English title", "th-TH")).toBe("th")
 
-    const ttFooter = appendBrandFooter("Animated with code!", "tiktok")
-    expect(ttFooter).toContain("@kmvsd.motion")
+    const demoAccounts = [
+      { short: "YT", platform: "YouTube", handle: "@DemoChannel", url: "https://www.youtube.com/@DemoChannel" },
+      { short: "TT", platform: "TikTok", handle: "@demo.motion", url: "https://www.tiktok.com/@demo.motion" },
+      { short: "IG", platform: "Instagram", handle: "@demo.ig", url: "https://www.instagram.com/demo.ig/" },
+      { short: "FB", platform: "Facebook", handle: "demo.page", url: "https://www.facebook.com/demo.page/" },
+    ]
+    const ttFooter = appendBrandFooter("Animated with code!", "tiktok", {
+      copyrightOwner: "Demo Studio",
+      copyrightYear: "2026",
+      socialAccounts: demoAccounts,
+    })
+    expect(ttFooter).toContain("@demo.motion")
     expect(ttFooter).not.toContain("YT:")
     expect(ttFooter).not.toContain("IG:")
-    expect(ttFooter).toContain("© 2026 KMVSD")
+    expect(ttFooter).toContain("© 2026 Demo Studio")
 
-    const fbFooter = appendBrandFooter("เรื่องเล่าด้วยโค้ด", "facebook")
+    const fbFooter = appendBrandFooter("เรื่องเล่าด้วยโค้ด", "facebook", {
+      copyrightOwner: "Demo Studio",
+      copyrightYear: "2026",
+      socialAccounts: demoAccounts,
+    })
     expect(fbFooter).toContain("กดติดตาม")
-    expect(fbFooter).toContain("krseisenh.m.vivek")
+    expect(fbFooter).toContain("demo.page")
     expect(fbFooter).not.toContain("TT:")
     expect(fbFooter).not.toContain("YT:")
 

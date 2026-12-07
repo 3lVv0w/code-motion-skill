@@ -329,52 +329,72 @@ describe("High-CTR Thumbnails & Multi-Channel YouTube Routing", () => {
     )
   })
 
-  test("routes kmvsd-motion channel aligned with TikTok @kmvsd.motion and supports --no-notify", () => {
-    expect(normalizeYouTubeChannelProfile(undefined)).toBe("kmvsd")
-    expect(normalizeYouTubeChannelProfile("motion")).toBe("kmvsd-motion")
-    expect(normalizeYouTubeChannelProfile("@kmvsd.motion")).toBe("kmvsd-motion")
-    expect(normalizeYouTubeChannelProfile("tiktok")).toBe("kmvsd-motion")
+  test("routes multi-channel YouTube profiles generically and supports --no-notify", () => {
+    expect(normalizeYouTubeChannelProfile(undefined)).toBe("default")
+    expect(normalizeYouTubeChannelProfile("main")).toBe("default")
+    expect(normalizeYouTubeChannelProfile("motion")).toBe("motion")
+    expect(normalizeYouTubeChannelProfile("@demo.motion")).toBe("demo-motion")
     expect(() => normalizeYouTubeChannelProfile("../evil")).toThrow()
 
-    const motionProfile = resolveYouTubeChannelProfile("kmvsd-motion", {})
-    expect(motionProfile.id).toBe("kmvsd-motion")
-    expect(motionProfile.handle).toBe("@kmvsd.motion")
-    expect(motionProfile.url).toBe("https://www.youtube.com/@kmvsd.motion")
-    expect(motionProfile.alignedTikTok).toBe("@kmvsd.motion")
-    expect(motionProfile.tokenFileName).toBe(".youtube-token.kmvsd-motion.json")
+    const motionProfile = resolveYouTubeChannelProfile("demo-motion", {
+      REMOTION_YOUTUBE_DEMO_MOTION_HANDLE: "@demo.motion",
+      REMOTION_TIKTOK_HANDLE: "@demo.motion",
+    })
+    expect(motionProfile.id).toBe("demo-motion")
+    expect(motionProfile.handle).toBe("@demo.motion")
+    expect(motionProfile.url).toBe("https://www.youtube.com/@demo.motion")
+    expect(motionProfile.alignedTikTok).toBe("@demo.motion")
+    expect(motionProfile.tokenFileName).toBe(".youtube-token.demo-motion.json")
 
-    const legacyProfile = resolveYouTubeChannelProfile(undefined, {})
-    expect(legacyProfile.id).toBe("kmvsd")
-    expect(legacyProfile.tokenFileName).toBe(".youtube-token.json")
-    expect(resolveYouTubeTokenPath("/tmp/root", "kmvsd-motion", {})).toBe("/tmp/root/.youtube-token.kmvsd-motion.json")
+    const defaultProfile = resolveYouTubeChannelProfile(undefined, {})
+    expect(defaultProfile.id).toBe("default")
+    expect(defaultProfile.handle).toBe("")
+    expect(defaultProfile.url).toBe("")
+    expect(defaultProfile.tokenFileName).toBe(".youtube-token.json")
+    expect(resolveYouTubeTokenPath("/tmp/root", "demo-motion", {})).toBe("/tmp/root/.youtube-token.demo-motion.json")
 
     expect(buildYouTubeUploadUrl()).toBe(
       "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet%2Cstatus"
     )
     expect(buildYouTubeUploadUrl({ notifySubscribers: false })).toContain("notifySubscribers=false")
 
-    // Footer links align to @kmvsd.motion and suppress #buildwith when aiPlatform is "none"
-    const footer = appendBrandFooter("เรื่องผีพื้นบ้าน", "youtube", {
-      youtubeChannel: "kmvsd-motion",
-      aiPlatform: "none",
-    })
-    expect(footer).toContain("https://www.youtube.com/@kmvsd.motion")
-    expect(footer).toContain("https://www.tiktok.com/@kmvsd.motion")
-    expect(footer).not.toMatch(/#buildwith/i)
+    // Footer links align to user's configured channel and suppress #buildwith when aiPlatform is "none"
+    const prevTt = process.env.REMOTION_TIKTOK_HANDLE
+    const prevTtUrl = process.env.REMOTION_TIKTOK_URL
+    const prevYtAlt = process.env.REMOTION_YOUTUBE_DEMO_MOTION_HANDLE
+    try {
+      process.env.REMOTION_TIKTOK_HANDLE = "@demo.motion"
+      process.env.REMOTION_TIKTOK_URL = "https://www.tiktok.com/@demo.motion"
+      process.env.REMOTION_YOUTUBE_DEMO_MOTION_HANDLE = "@demo.motion"
+      const footer = appendBrandFooter("เรื่องผีพื้นบ้าน", "youtube", {
+        youtubeChannel: "demo-motion",
+        aiPlatform: "none",
+      })
+      expect(footer).toContain("https://www.youtube.com/@demo.motion")
+      expect(footer).toContain("https://www.tiktok.com/@demo.motion")
+      expect(footer).not.toMatch(/#buildwith/i)
+    } finally {
+      if (prevTt === undefined) delete process.env.REMOTION_TIKTOK_HANDLE
+      else process.env.REMOTION_TIKTOK_HANDLE = prevTt
+      if (prevTtUrl === undefined) delete process.env.REMOTION_TIKTOK_URL
+      else process.env.REMOTION_TIKTOK_URL = prevTtUrl
+      if (prevYtAlt === undefined) delete process.env.REMOTION_YOUTUBE_DEMO_MOTION_HANDLE
+      else process.env.REMOTION_YOUTUBE_DEMO_MOTION_HANDLE = prevYtAlt
+    }
 
     // CLI boolean parsing + schedule-social forwarding
-    const parsed = parseArgs(["isan-ghost-ep01", "--channel", "kmvsd-motion", "--no-notify", "--dry-run"])
+    const parsed = parseArgs(["isan-ghost-ep01", "--channel", "demo-motion", "--no-notify", "--dry-run"])
     expect(parsed.positional).toEqual(["isan-ghost-ep01"])
-    expect(parsed.flags.channel).toBe("kmvsd-motion")
+    expect(parsed.flags.channel).toBe("demo-motion")
     expect(parsed.flags["no-notify"]).toBe(true)
 
     const forwarded = buildPlatformArgs("yt", {
       dryRun: true,
-      channel: "kmvsd-motion",
+      channel: "demo-motion",
       noNotify: true,
     })
     expect(forwarded).toContain("--channel")
-    expect(forwarded).toContain("kmvsd-motion")
+    expect(forwarded).toContain("demo-motion")
     expect(forwarded).toContain("--no-notify")
   })
 
@@ -408,13 +428,13 @@ describe("High-CTR Thumbnails & Multi-Channel YouTube Routing", () => {
     const md = renderMarkdownTracker({
       updatedAt: "2026-12-06T11:00:00Z",
       channels: {
-        "kmvsd-motion": [
+        "demo-motion": [
           {
             timestamp: "2026-12-06T11:00:00Z",
-            channelProfile: "kmvsd-motion",
-            channelId: "UCRge0nzBmaUWtd7Jw0Ifd2Q",
-            title: "KMVSD Motion",
-            handle: "@kmvsd.motion",
+            channelProfile: "demo-motion",
+            channelId: "UC_DEMO_CHANNEL_000001",
+            title: "Demo Motion",
+            handle: "@demo.motion",
             subscribers: 12,
             totalViews: 500,
             totalPublicVideos: 1,
@@ -431,8 +451,8 @@ describe("High-CTR Thumbnails & Multi-Channel YouTube Routing", () => {
         ],
       },
     })
-    expect(md).toContain("KMVSD Motion")
-    expect(md).toContain("@kmvsd.motion")
+    expect(md).toContain("Demo Motion")
+    expect(md).toContain("@demo.motion")
     expect(md).toContain("Monetization Eligibility (YPP)")
   })
 })

@@ -31,6 +31,8 @@ export const MODEL_TOKEN_PRICING: ModelTokenRate[] = [
   { pattern: /gemini-2\.5-flash/i, provider: "gemini", label: "Gemini 2.5 Flash", inputPer1M: 0.3, outputPer1M: 2.5, cachedInputPer1M: 0.075 },
   { pattern: /gemini-2\.5-pro/i, provider: "gemini", label: "Gemini 2.5 Pro", inputPer1M: 1.25, outputPer1M: 10.0, cachedInputPer1M: 0.3125 },
   { pattern: /gemini-2\.0-flash/i, provider: "gemini", label: "Gemini 2.0 Flash", inputPer1M: 0.1, outputPer1M: 0.4, cachedInputPer1M: 0.025 },
+  { pattern: /gemini-3(?:\.\d+)?-flash-lite/i, provider: "gemini", label: "Gemini 3 Flash-Lite", inputPer1M: 0.3, outputPer1M: 2.5, cachedInputPer1M: 0.03 },
+  { pattern: /gemini-3(?:\.\d+)?-flash/i, provider: "gemini", label: "Gemini 3 Flash", inputPer1M: 0.5, outputPer1M: 3.0, cachedInputPer1M: 0.05 },
   { pattern: /gemini-3|gemini-4/i, provider: "gemini", label: "Gemini Pro", inputPer1M: 2.0, outputPer1M: 12.0, cachedInputPer1M: 0.5 },
   // Anthropic Claude
   { pattern: /claude-opus-4/i, provider: "anthropic", label: "Claude Opus 4", inputPer1M: 15.0, outputPer1M: 75.0, cachedInputPer1M: 1.5, cacheWritePer1M: 18.75 },

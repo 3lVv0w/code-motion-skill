@@ -146,9 +146,11 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
 
   const copyrightText =
     override.copyrightText?.trim() ||
-    (lang === "th"
-      ? `© ${year} ${owner} · สงวนลิขสิทธิ์`
-      : `© ${year} ${owner} · All Rights Reserved`)
+    (owner
+      ? lang === "th"
+        ? `© ${year} ${owner} · สงวนลิขสิทธิ์`
+        : `© ${year} ${owner} · All Rights Reserved`
+      : "")
 
   const ctaHeadline =
     override.ctaHeadline?.trim() ||

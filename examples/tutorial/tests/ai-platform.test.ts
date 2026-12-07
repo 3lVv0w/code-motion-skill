@@ -250,18 +250,18 @@ describe("Build with AI Platform detection, logos & hashtags", () => {
     expect(ensureBuildWithHashtag("Demo #buildwithclaude", gemini)).toBe("Demo #buildwithclaude")
 
     const yt = appendBrandFooter("How DNS works.\n\n#shorts #tech", "youtube", {
-      copyrightOwner: "KMVSD",
+      copyrightOwner: "Demo Studio",
       copyrightYear: "2026",
-      socialHandle: "@KMVSD",
+      socialHandle: "@DemoStudio",
       aiPlatform: "claude",
     })
     expect(yt).toContain("#buildwithclaude")
-    expect(appendBrandFooter(yt, "youtube", { copyrightOwner: "KMVSD", aiPlatform: "claude" })).toBe(yt)
+    expect(appendBrandFooter(yt, "youtube", { copyrightOwner: "Demo Studio", aiPlatform: "claude" })).toBe(yt)
 
     const xPost = appendBrandFooter("Short explainer on DNS #tech", "x", {
-      copyrightOwner: "KMVSD",
+      copyrightOwner: "Demo Studio",
       copyrightYear: "2026",
-      socialHandle: "@kmvsd",
+      socialHandle: "@demostudio",
       aiPlatform: "gemini",
     })
     expect(xPost.length).toBeLessThanOrEqual(280)
@@ -269,9 +269,9 @@ describe("Build with AI Platform detection, logos & hashtags", () => {
 
     // Opting out omits the hashtag
     const noAi = appendBrandFooter("Plain explainer", "instagram", {
-      copyrightOwner: "KMVSD",
+      copyrightOwner: "Demo Studio",
       copyrightYear: "2026",
-      socialHandle: "@KMVSD",
+      socialHandle: "@DemoStudio",
       aiPlatform: false,
     })
     expect(noAi).not.toMatch(/#buildwith/i)

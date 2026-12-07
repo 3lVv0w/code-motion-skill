@@ -482,11 +482,15 @@ export function drawCreatorOverlays(ctx: CanvasRenderingContext2D, input: Creato
     if (t >= cliffStart && t <= duration + 0.05) {
       const enter = easeOutCubic((t - cliffStart) / 0.42)
       const nextEp = String(input.series.episode + 1).padStart(2, "0")
-      const handle = input.handle?.trim() || "@kmvsd.motion"
+      const handle = input.handle?.trim() || ""
       const kicker =
         lang === "th"
-          ? `ตอนต่อไป EP.${nextEp} · กดติดตาม ${handle}`
-          : `NEXT UP: EP.${nextEp} · FOLLOW ${handle}`
+          ? handle
+            ? `ตอนต่อไป EP.${nextEp} · กดติดตาม ${handle}`
+            : `ตอนต่อไป EP.${nextEp} · กดติดตาม`
+          : handle
+            ? `NEXT UP: EP.${nextEp} · FOLLOW ${handle}`
+            : `NEXT UP: EP.${nextEp} · FOLLOW FOR MORE`
       const headline = input.series.nextTitle
       const hasThai = THAI_RE.test(`${kicker} ${headline}`)
 

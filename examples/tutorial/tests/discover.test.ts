@@ -232,7 +232,7 @@ describe("discover-topics utilities", () => {
 
     const res = await saveTopicsAsStudioDrafts([draft1, draft2], {
       repoRootPath: tempRoot,
-      series: "KMVSD",
+      series: "Tech Stories",
       platforms: ["yt", "tt", "ig"],
     })
 

@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-07
+
+### Added
+
+- **Studio Credit Pool Metrics, Multi-Modality Gemini Burn & Expiry Tracking (`studio/lib/services-budget.ts`, `studio/lib/tokens.ts`, `studio/lib/types.ts`, `studio/src/components/ServicesBudgetView.tsx`, `ServiceBudgetModal.tsx`, `PerformanceView.tsx`, `studio/src/App.tsx`, `studio/src/styles.css`, `studio/tests/studio.test.ts`)**:
+  - Added `creditsSummary` aggregating active USD credit pools, Gemini multi-modality breakdown (LLM tokens, TTS chars, Lyria music minutes), estimated video credit runway, per-service multi-modality usage chips, optional `expiresAt` (`YYYY-MM-DD`) credit-grant countdown badges, a clickable Credits Remaining KPI in Performance view, and `gemini-3.x-flash` / `gemini-3.x-flash-lite` token pricing.
+- **Remotion Studio Broadcast Skin & Clean `.env.example` (`examples/tutorial/src/studioSkin.ts`, `examples/tutorial/src/index.ts`, `examples/tutorial/.env.example`)**:
+  - Added `applyCodeMotionStudioSkin()` to theme Remotion Studio v4 with Code Motion Studio's dark obsidian palette, self-hosted typography, and custom favicon (strictly gated on `isStudio` and safe DOM checks), and tracked a sanitized `examples/tutorial/.env.example` template.
+
+### Changed
+
+- **Multi-User Privacy Isolation & `.gitignore` Hardening (`.gitignore`, `examples/tutorial/.gitignore`, `studio/lib/youtube.ts`, `social-sync.ts`, `types.ts`, `cloud-sync.ts`, `scanner.ts`, `advisor.ts`, `store.ts`, `studio/server.ts`, `studio/src/components/*`, `examples/tutorial/src/config.ts`, `Root.tsx`, `brandOverlay.ts`, `creatorOverlay.ts`, `thumbnailOverlay.ts`, `examples/tutorial/scripts/*`, `docs/*`, `skills/*`, `VIDEOS.md`)**:
+  - Removed all hardcoded personal social handles, creator names, personal YouTube video/playlist/channel IDs, and tracked personal brand logo files so every user sees only their own `.env` / Studio configuration; skipped startup YouTube auto-sync when no channel is configured and added dynamic `.youtube-token*.json` discovery to `track:yt --all`.
+  - Expanded `.gitignore` and `examples/tutorial/.gitignore` to block all OAuth token patterns (`*-token.json`, `*-token.*.json`, `.gdrive-token.json`), `.studio-data.json`, `.studio-secrets.json`, `.aipass-quota.json`, `.youtube-uploads.json`, `youtube-growth-log.json`, `client_secret*.json`, `*service-account*.json`, `*.pem`, `*.key`, `reboost*.json`, `.impeccable/hook.cache.json`, and custom logos under `examples/tutorial/public/images/logos/`.
+  - Aligned Remotion dependencies (`remotion`, `@remotion/player`, `@remotion/bundler`, `@remotion/cli`, `@remotion/renderer`) to `4.0.549` across both `examples/tutorial` and `studio`.
+
+### Fixed
+
+- **Channel Sync Precedence, Email-Safe `@handle` Parsing & Budget Modal Persistence (`studio/lib/youtube.ts`, `studio/lib/social-sync.ts`, `studio/src/components/ServiceBudgetModal.tsx`, `examples/tutorial/scripts/youtube-policy.ts`, `lint-policy.ts`, `upload-youtube.ts`)**:
+  - Preferred `studioData.channelSyncs.yt.handle` over legacy `studioData.youtubeSync.handle` in `syncYouTubeChannel` and kept `youtubeSync` in sync when saving a YouTube profile via `updateChannelProfileState`.
+  - Bounded `@handle` detection regexes in `youtube-policy.ts` and `lint-policy.ts` so email addresses in upload notes are not misread as channel handles.
+  - Fixed `ServiceBudgetModal` so clearing `notes` persists and an explicit `0` USD credit pool is preserved, and omitted empty `()` in `upload:yt --auth-only` logs when no handle is configured.
+
 ## [0.7.9] - 2026-12-07
 
 ### Added
@@ -93,7 +116,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added unit tests in `examples/tutorial/tests/discover.test.ts`.
 - **YouTube Chapters, Multi-Language Closed Captions (CC), Multi-Channel Routing, High-CTR Thumbnails & YPP Monetization Tracker (`examples/tutorial/scripts/youtube-meta.ts`, `upload-youtube.ts`, `track-youtube.ts`, `thumbnail.ts`, `social-utils.ts`, `schedule-social.ts`, `examples/tutorial/src/lib/thumbnailOverlay.ts`, `skills/code-motion/SKILL.md`)**:
   - Added `youtube-meta.ts` for YouTube video sections/chapters validation and description injection (`social.json`, `--sections`, or `narration.json`), multi-language CC track auto-discovery (`.srt`, `.vtt`, `-captions.json`), and multipart/related YouTube caption uploads (`--cc`, `--cc-langs`, `--no-cc`).
-  - Added multi-channel YouTube routing (`--channel kmvsd-motion` aligned with TikTok `@kmvsd.motion`, per-channel `.youtube-token.<channel>.json` ignored in `.gitignore`), `--no-notify` (`notifySubscribers=false`), and `bun run track:yt` (`track-youtube.ts`) for YouTube Partner Program (YPP) Tier 1 & Tier 2 monetization eligibility tracking.
+  - Added multi-channel YouTube routing (`--channel <profile>`, per-channel `.youtube-token.<channel>.json` ignored in `.gitignore`), `--no-notify` (`notifySubscribers=false`), and `bun run track:yt` (`track-youtube.ts`) for YouTube Partner Program (YPP) Tier 1 & Tier 2 monetization eligibility tracking.
   - Upgraded `thumbnail.ts` and `thumbnailOverlay.ts` to read `social.json` thumbnail metadata (`thumbnailTitle`, `thumbnailSubtitle`, `thumbnailBadge`, `thumbnailTheme`, `thumbnailAt`, `aiPlatform`), extract short high-CTR cover headlines (`cleanTitleForCover`), auto-infer episode badges (`inferBadgeFromTitle`), automatically hide `#buildwith<platform>` badges on entertainment/narrative genres (`isEntertainmentProject`, `resolveThumbnailAiPlatform`), prefer generated `-thumb.png` covers over raw `-0.png` frames, and soften `horror-red` scrims.
   - Added unit tests in `examples/tutorial/tests/youtube-meta.test.ts`.
 - **Studio Content Calendar & Scheduled Workflow Stage (`studio/lib/calendar.ts`, `studio/src/components/CalendarView.tsx`, `studio/src/components/ScheduleModal.tsx`, `studio/lib/types.ts`, `studio/lib/scanner.ts`, `studio/lib/server-helpers.ts`, `studio/src/components/PipelineBoard.tsx`, `studio/src/components/ProjectDrawer.tsx`, `studio/src/components/NewProjectModal.tsx`, `studio/src/App.tsx`)**:

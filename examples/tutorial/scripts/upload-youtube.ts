@@ -46,7 +46,7 @@ if ((!id && !isAuthOnly) || flags.help || flags.h) {
 Usage: bun run upload:yt <projectId> [options]
 
 Options:
-  --channel <profile>  YouTube channel profile & token (e.g. kmvsd-motion aligned with TikTok @kmvsd.motion, or kmvsd)
+  --channel <profile>  YouTube channel profile & token (default: default; pass a custom slug for secondary channels)
   --no-notify          Disable subscriber feed notifications (notifySubscribers=false; great for off-niche tests)
   --thumbnail <file>   Override custom thumbnail path (otherwise prefers out/<id>-thumb.png over raw frame stills)
   --vertical           Upload vertical 9:16 video (default: true for Shorts)
@@ -77,11 +77,11 @@ Options:
   --privacy <status>   private | public | unlisted (must be private if scheduled)
   --publish            Publish as public immediately (default safe mode is private or scheduled)
   --dry-run            Validate credentials, files, and payload without uploading
-  --auth-only          Run OAuth authorization flow and save token only (combine with --channel kmvsd-motion)
+  --auth-only          Run OAuth authorization flow and save token only (combine with --channel <profile>)
 
 Examples:
-  bun run upload:yt --auth-only --channel kmvsd-motion
-  bun run upload:yt isan-ghost-ep01 --channel kmvsd-motion --dry-run
+  bun run upload:yt --auth-only --channel shorts
+  bun run upload:yt my-video --channel shorts --dry-run
   bun run upload:yt time-zones --no-notify --dry-run
   bun run upload:yt saphan-nam --landscape --cc th:out/saphan-nam.th.srt,en:out/saphan-nam.en.srt --dry-run
   bun run upload:yt time-zones --schedule "2026-10-26T15:30:00Z"
@@ -319,7 +319,9 @@ async function run() {
   const cliChannel = typeof flags.channel === "string" ? flags.channel : undefined
   if (isAuthOnly) {
     const profile = resolveYouTubeChannelProfile(cliChannel, process.env)
-    console.log(`[YouTube] Running authorization-only flow for channel "${profile.id}" (${profile.handle})...`)
+    console.log(
+      `[YouTube] Running authorization-only flow for channel "${profile.id}"${profile.handle ? ` (${profile.handle})` : ""}...`
+    )
     await getValidAccessToken(profile.id)
     console.log(`[YouTube] Authorization verified and token ready (${profile.tokenFileName}).`)
     process.exit(0)
@@ -409,7 +411,7 @@ async function run() {
     if (merged.warning) sectionsResult.warnings.push(merged.warning)
   }
 
-  // Inject human-authorship provenance footer (enabled by default on @kmvsd.motion)
+  // Inject human-authorship provenance footer (enabled by default on secondary channels)
   const provenanceResult = injectProvenanceIntoDescription(description, {
     channel: channelProfile.id,
     lang: defaultLanguage,

@@ -216,7 +216,7 @@ export const DEFAULT_STUDIO_DATA: StudioDataFile = {
   channelGoals: {
     targetFollowers: 10000,
     weeklyUploadsTarget: 4,
-    primaryNiche: "Code-Motion Explainers, Tech Disasters, Hidden History & Thai Folklore",
+    primaryNiche: "Code-Motion Explainers, Tech Stories & Educational Visuals",
     targetAudience: "both",
   },
   settings: structuredClone(DEFAULT_STUDIO_SETTINGS),

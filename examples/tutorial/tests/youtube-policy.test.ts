@@ -68,34 +68,63 @@ describe("YouTube Policy Guardrails", () => {
   })
 
   describe("2. Human-authorship provenance footer", () => {
-    test("injects English provenance by default on @kmvsd.motion", () => {
-      const res = injectProvenanceIntoDescription("Bug breakdown #shorts", {
-        channel: "kmvsd-motion",
-        lang: "en",
-      })
-      expect(res.injected).toBe(true)
-      expect(res.description).toContain("@KMVSD")
-      expect(res.description).toContain("code-motion-skill")
+    test("injects English provenance by default on secondary channel without personal fallback", () => {
+      const savedName = process.env.REMOTION_CREATOR_NAME
+      const savedOwner = process.env.REMOTION_COPYRIGHT_OWNER
+      const savedYt = process.env.REMOTION_YOUTUBE_HANDLE
+      const savedSocial = process.env.REMOTION_SOCIAL_HANDLE
+      try {
+        delete process.env.REMOTION_CREATOR_NAME
+        delete process.env.REMOTION_COPYRIGHT_OWNER
+        delete process.env.REMOTION_YOUTUBE_HANDLE
+        delete process.env.REMOTION_SOCIAL_HANDLE
+        const clean = injectProvenanceIntoDescription("Bug breakdown #shorts", {
+          channel: "demo-motion",
+          lang: "en",
+        })
+        expect(clean.injected).toBe(true)
+        expect(clean.description).toContain("code-motion-skill")
+        expect(clean.description).not.toContain("@")
+
+        process.env.REMOTION_CREATOR_NAME = "Demo Creator"
+        process.env.REMOTION_YOUTUBE_HANDLE = "@DemoChannel"
+        const named = injectProvenanceIntoDescription("Bug breakdown #shorts", {
+          channel: "demo-motion",
+          lang: "en",
+        })
+        expect(named.injected).toBe(true)
+        expect(named.description).toContain("Demo Creator (@DemoChannel)")
+        expect(named.description).toContain("code-motion-skill")
+      } finally {
+        if (savedName === undefined) delete process.env.REMOTION_CREATOR_NAME
+        else process.env.REMOTION_CREATOR_NAME = savedName
+        if (savedOwner === undefined) delete process.env.REMOTION_COPYRIGHT_OWNER
+        else process.env.REMOTION_COPYRIGHT_OWNER = savedOwner
+        if (savedYt === undefined) delete process.env.REMOTION_YOUTUBE_HANDLE
+        else process.env.REMOTION_YOUTUBE_HANDLE = savedYt
+        if (savedSocial === undefined) delete process.env.REMOTION_SOCIAL_HANDLE
+        else process.env.REMOTION_SOCIAL_HANDLE = savedSocial
+      }
     })
 
-    test("injects Thai provenance when lang is th on @kmvsd.motion", () => {
+    test("injects Thai provenance when lang is th on secondary channel", () => {
       const res = injectProvenanceIntoDescription("เรื่องเล่าเงาอีสาน", {
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         lang: "th",
       })
       expect(res.injected).toBe(true)
       expect(res.description).toContain("แอนิเมชันสร้างด้วยโค้ด Canvas 2D")
     })
 
-    test("skips default injection on @KMVSD unless opted in", () => {
+    test("skips default injection on primary default channel unless opted in", () => {
       const skipped = injectProvenanceIntoDescription("Flutter live talk", {
-        channel: "kmvsd",
+        channel: "default",
         lang: "th",
       })
       expect(skipped.injected).toBe(false)
 
       const optedIn = injectProvenanceIntoDescription("Flutter live talk", {
-        channel: "kmvsd",
+        channel: "default",
         lang: "en",
         provenance: true,
       })
@@ -103,13 +132,13 @@ describe("YouTube Policy Guardrails", () => {
     })
 
     test("is idempotent and respects --no-provenance / provenance: false", () => {
-      const first = injectProvenanceIntoDescription("Hello", { channel: "kmvsd-motion", lang: "en" })
-      const second = injectProvenanceIntoDescription(first.description, { channel: "kmvsd-motion", lang: "en" })
+      const first = injectProvenanceIntoDescription("Hello", { channel: "demo-motion", lang: "en" })
+      const second = injectProvenanceIntoDescription(first.description, { channel: "demo-motion", lang: "en" })
       expect(second.injected).toBe(false)
       expect(second.description).toBe(first.description)
 
       const disabled = injectProvenanceIntoDescription("Hello", {
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         disabledByCli: true,
       })
       expect(disabled.injected).toBe(false)
@@ -117,11 +146,11 @@ describe("YouTube Policy Guardrails", () => {
   })
 
   describe("3. Cross-channel duplicate upload ledger", () => {
-    test("flags duplicate projectId and identical MP4 sha256 across @KMVSD and @kmvsd.motion", () => {
+    test("flags duplicate projectId and identical MP4 sha256 across primary and secondary channels", () => {
       let ledger: YouTubeUploadLedger = { version: 1, uploads: [] }
       ledger = recordYouTubeUpload(ledger, {
         projectId: "knight-capital-bug-v2",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         videoId: "abc12345678",
         aspect: "9:16",
         sha256: "deadbeef001122334455",
@@ -131,7 +160,7 @@ describe("YouTube Policy Guardrails", () => {
       expect(
         checkCrossChannelDuplicate(ledger, {
           projectId: "knight-capital-bug-v2",
-          channel: "kmvsd-motion",
+          channel: "demo-motion",
           sha256: "deadbeef001122334455",
         }).isDuplicate
       ).toBe(false)
@@ -139,7 +168,7 @@ describe("YouTube Policy Guardrails", () => {
       // Different channel by projectId -> blocked
       const byProject = checkCrossChannelDuplicate(ledger, {
         projectId: "knight-capital-bug-v2",
-        channel: "kmvsd",
+        channel: "default",
       })
       expect(byProject.isDuplicate).toBe(true)
       expect(byProject.matchedBy).toBe("projectId")
@@ -147,13 +176,13 @@ describe("YouTube Policy Guardrails", () => {
       // Different channel & renamed projectId but same MP4 sha256 -> blocked
       const byHash = checkCrossChannelDuplicate(ledger, {
         projectId: "knight-capital-reupload",
-        channel: "kmvsd",
+        channel: "default",
         sha256: "deadbeef001122334455",
       })
       expect(byHash.isDuplicate).toBe(true)
       expect(byHash.matchedBy).toBe("sha256")
 
-      expect(getUploadedChannelsForProject(ledger, "knight-capital-bug-v2")).toEqual(["kmvsd-motion"])
+      expect(getUploadedChannelsForProject(ledger, "knight-capital-bug-v2")).toEqual(["demo-motion"])
     })
 
     test("persists ledger to disk and hashes files cleanly", () => {
@@ -168,7 +197,7 @@ describe("YouTube Policy Guardrails", () => {
 
         const ledger = recordYouTubeUpload(loadYouTubeUploadLedger(ledgerPath), {
           projectId: "suez-story",
-          channel: "kmvsd-motion",
+          channel: "demo-motion",
           aspect: "16:9",
           sha256: sha,
         })
@@ -209,7 +238,7 @@ describe("YouTube Policy Guardrails", () => {
         uploads: [
           {
             projectId: "horoscope-2027-ep01",
-            channel: "kmvsd",
+            channel: "default",
             aspect: "9:16",
             uploadedAt: "2026-12-06T10:00:00.000Z",
           },
@@ -218,7 +247,7 @@ describe("YouTube Policy Guardrails", () => {
 
       const audit = auditYouTubePolicy({
         projectId: "horoscope-2027-ep01",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         title: "รหัสดาว 2570 — แนะนำหุ้น การันตีกำไร",
         narration: { voice: "th-TH-NiwatNeural", beats: [{ text: "วิธีรักษาโรคและลงทุนแล้วรวย" }] },
         hasNarration: true,
@@ -232,14 +261,14 @@ describe("YouTube Policy Guardrails", () => {
       expect(codes).toContain("YMYL_SENSITIVE_ADVICE")
       expect(codes).toContain("TEMPLATE_BURST")
 
-      const report = formatPolicyAuditReport(audit, "horoscope-2027-ep01", "@kmvsd.motion")
+      const report = formatPolicyAuditReport(audit, "horoscope-2027-ep01", "@demo.motion")
       expect(report).toContain("CROSS_CHANNEL_DUPLICATE")
     })
 
     test("flags standalone AI music videos without narration", () => {
       const audit = auditYouTubePolicy({
         projectId: "eternal-horizon",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         style: "music-video",
         hasNarration: false,
         hasLyrics: true,
@@ -252,7 +281,7 @@ describe("YouTube Policy Guardrails", () => {
     test("passes cleanly for original narrated tech explainer with creator voice", () => {
       const audit = auditYouTubePolicy({
         projectId: "knight-capital-bug-v2",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         title: "How 1 Forgotten Server Lost $440M in 45 Minutes",
         narration: {
           engine: "local",
@@ -301,37 +330,52 @@ describe("YouTube Policy Guardrails", () => {
   })
 
   describe("6. Ledger backfill & channel inference", () => {
-    test("infers kmvsd vs kmvsd-motion cleanly from Studio notes and oEmbed author_url", () => {
+    test("infers primary default vs secondary channel cleanly from Studio notes and oEmbed author_url", () => {
       expect(
         inferChannelProfileFromUploadMeta({
-          notes: "@kmvsd.motion (Scheduled Mon Dec 7): https://youtube.com/shorts/w1CJ9-lsLOs",
+          notes: "@demo.motion (Scheduled Mon Dec 7): https://youtube.com/shorts/VIDEO_ID_01",
+          primaryHandle: "@DemoMain",
         })
-      ).toBe("kmvsd-motion")
+      ).toBe("demo-motion")
       expect(
         inferChannelProfileFromUploadMeta({
-          notes: "@kmvsd (Public Dec 6): https://youtube.com/shorts/akAI7y94-6E",
+          notes: "@demomain (Public Dec 6): https://youtube.com/shorts/VIDEO_ID_02",
+          primaryHandle: "@DemoMain",
         })
-      ).toBe("kmvsd")
+      ).toBe("default")
       expect(
         inferChannelProfileFromUploadMeta({
-          authorUrl: "https://www.youtube.com/@kmvsd.motion",
+          authorUrl: "https://www.youtube.com/@demo.motion",
+          primaryHandle: "@DemoMain",
         })
-      ).toBe("kmvsd-motion")
+      ).toBe("demo-motion")
       expect(
         inferChannelProfileFromUploadMeta({
-          authorUrl: "https://www.youtube.com/@KMVSD",
+          authorUrl: "https://www.youtube.com/@DemoMain",
+          primaryHandle: "@DemoMain",
         })
-      ).toBe("kmvsd")
+      ).toBe("default")
       expect(
         inferChannelProfileFromUploadMeta({
-          authorName: "KMVSD Motion",
+          authorName: "Demo Motion",
+          primaryHandle: "@DemoMain",
         })
-      ).toBe("kmvsd-motion")
+      ).toBe("demo-motion")
+      // Email addresses in notes must not be mistaken for YouTube @handles
+      expect(
+        inferChannelProfileFromUploadMeta({
+          notes: "Sponsor inquiry: contact@example.com (Public)",
+          fallbackHandle: "default",
+          primaryHandle: "@DemoMain",
+        })
+      ).toBe("default")
     })
 
     test("backfills YouTube upload ledger from Studio data JSON without network when useOEmbed=false", async () => {
       const tmp = mkdtempSync(join(tmpdir(), "yt-backfill-"))
+      const prevYtHandle = process.env.REMOTION_YOUTUBE_HANDLE
       try {
+        process.env.REMOTION_YOUTUBE_HANDLE = "@DemoMain"
         const studioPath = join(tmp, ".studio-data.json")
         const ledgerPath = join(tmp, ".youtube-uploads.json")
         writeFileSync(
@@ -342,10 +386,10 @@ describe("YouTube Policy Guardrails", () => {
                 title: "Flutter in 2026",
                 performance: {
                   yt: {
-                    externalId: "akAI7y94-6E",
-                    url: "https://www.youtube.com/shorts/akAI7y94-6E",
+                    externalId: "VIDEO_ID_01",
+                    url: "https://www.youtube.com/shorts/VIDEO_ID_01",
                     publishedAt: "2026-12-06T11:37:00Z",
-                    notes: "@kmvsd (Public)",
+                    notes: "@DemoMain (Public)",
                   },
                 },
               },
@@ -353,10 +397,10 @@ describe("YouTube Policy Guardrails", () => {
                 title: "เงาอีสาน EP.01",
                 performance: {
                   yt: {
-                    externalId: "oDgQ14UQRYc",
-                    url: "https://www.youtube.com/watch?v=oDgQ14UQRYc",
+                    externalId: "VIDEO_ID_02",
+                    url: "https://www.youtube.com/watch?v=VIDEO_ID_02",
                     publishedAt: "2026-12-06T10:17:37Z",
-                    notes: "@kmvsd.motion (Public)",
+                    notes: "@demo.motion (Public)",
                   },
                 },
               },
@@ -369,9 +413,11 @@ describe("YouTube Policy Guardrails", () => {
           ledgerPath,
         })
         expect(res.totalEntries).toBe(2)
-        expect(res.entries.find((e) => e.projectId === "flutter-2026")?.channel).toBe("kmvsd")
-        expect(res.entries.find((e) => e.projectId === "isan-ghost-ep01")?.channel).toBe("kmvsd-motion")
+        expect(res.entries.find((e) => e.projectId === "flutter-2026")?.channel).toBe("default")
+        expect(res.entries.find((e) => e.projectId === "isan-ghost-ep01")?.channel).toBe("demo-motion")
       } finally {
+        if (prevYtHandle === undefined) delete process.env.REMOTION_YOUTUBE_HANDLE
+        else process.env.REMOTION_YOUTUBE_HANDLE = prevYtHandle
         rmSync(tmp, { recursive: true, force: true })
       }
     })
@@ -477,7 +523,7 @@ describe("YouTube Policy Guardrails", () => {
       ).toBe(false)
       const techAudit = auditYouTubePolicy({
         projectId: "browser-cookies",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         title: "How browsers treat cookies and how to diagnose auth bugs",
         narration: { engine: "local", voice: "creator", beats: [{ text: "Let's diagnose the bug." }] },
         hasNarration: true,
@@ -488,21 +534,21 @@ describe("YouTube Policy Guardrails", () => {
       let spacedLedger: YouTubeUploadLedger = { version: 1, uploads: [] }
       spacedLedger = recordYouTubeUpload(spacedLedger, {
         projectId: "history-ep01",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         aspect: "16:9",
         uploadedAt: "2026-12-07T10:00:00.000Z",
         publishAt: "2026-12-10T10:00:00.000Z",
       })
       spacedLedger = recordYouTubeUpload(spacedLedger, {
         projectId: "history-ep02",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         aspect: "16:9",
         uploadedAt: "2026-12-07T10:05:00.000Z",
         publishAt: "2026-12-17T10:00:00.000Z",
       })
       const ep3Audit = auditYouTubePolicy({
         projectId: "history-ep03",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         title: "History Episode 3",
         narration: { engine: "local", voice: "creator", beats: [{ text: "History episode 3." }] },
         hasNarration: true,

@@ -212,21 +212,12 @@ function extractSeries(id: string, visualsCode: string): { series?: string; epis
       return { series: name, episode: epRaw ? Number(epRaw) : undefined }
     }
   }
-  if (/^isan-(ghost|s2)-ep(\d+)/i.test(id)) {
-    const m = id.match(/ep(\d+)/i)
-    const season = id.includes("-s2-") ? "S2" : "S1"
-    return { series: `เงาอีสาน ${season}`, episode: m ? Number(m[1]) : undefined }
+  const epMatch = id.match(/^([a-z0-9-]+?)[-_](?:s(\d+)[-_])?ep(\d+)/i)
+  if (epMatch) {
+    const rawPrefix = epMatch[1].replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+    const season = epMatch[2] ? ` S${epMatch[2]}` : ""
+    return { series: `${rawPrefix}${season}`, episode: Number(epMatch[3]) }
   }
-  if (/^horoscope-2027-ep(\d+)/i.test(id)) {
-    const m = id.match(/ep(\d+)/i)
-    return { series: "รหัสดาว 2570", episode: m ? Number(m[1]) : undefined }
-  }
-  if (/^palo-gen-e2-ep(\d+)/i.test(id)) {
-    const m = id.match(/ep(\d+)/i)
-    return { series: "Palo Gen E2", episode: m ? Number(m[1]) : undefined }
-  }
-  if (id === "kmvsd-motion-intro") return { series: "KMVSD", episode: 1 }
-  if (id === "knight-capital-bug-v2") return { series: "KMVSD", episode: 2 }
   return {}
 }
 
@@ -535,17 +526,14 @@ function usesGenericEdgeTts(narration: RawNarration | null): boolean {
 
 function normalizeLedgerChannel(raw?: unknown): string {
   const cleaned = typeof raw === "string" ? raw.trim().toLowerCase().replace(/^@+/, "") : ""
-  if (!cleaned || ["default", "kmvsd", "legacy", "main"].includes(cleaned)) {
-    return "kmvsd"
-  }
-  if (["kmvsd-motion", "kmvsd.motion", "motion", "tiktok"].includes(cleaned)) {
-    return "kmvsd-motion"
+  if (!cleaned || ["default", "legacy", "main", "primary"].includes(cleaned)) {
+    return "default"
   }
   const slug = cleaned
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/\.+/g, "-")
     .replace(/^-+|-+$/g, "")
-  return slug || "kmvsd"
+  return slug || "default"
 }
 
 function countUploadedYouTubeChannels(

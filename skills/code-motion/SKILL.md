@@ -92,8 +92,8 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    YouTube thumbnail) and export social metadata with `bun run social <id>`. Output is in `out/<id>.mp4`
    (or `projects/<id>/out/`).
 8. **Ship.** Commit on a branch. Push, open a PR, or run `bun run schedule` / `bun run pipeline`
-   (Safe Mode by default; `--publish` only when asked). Route animated stories to the TikTok-aligned
-   YouTube channel with `--channel kmvsd-motion` (authorize once via `bun run upload:yt --auth-only --channel kmvsd-motion`),
+   (Safe Mode by default; `--publish` only when asked). Route animated stories to a dedicated
+   secondary YouTube channel with `--channel <profile>` (authorize once via `bun run upload:yt --auth-only --channel <profile>`),
    and pass `--no-notify` when testing an off-niche topic on an existing channel.
 
 ## Edit a video
@@ -126,7 +126,7 @@ sound but is not byte-identical (float rounding moves a few audio samples by 1 L
 Revive older evergreen YouTube tutorials and talks without re-uploading MP4s (see
 [docs/youtube-reboost-guide.md](../../docs/youtube-reboost-guide.md) for the full playbook):
 
-1. **Audit & triage.** Run `bun run reboost:yt --audit --playlist <playlistId> --channel kmvsd` (or
+1. **Audit & triage.** Run `bun run reboost:yt --audit --playlist <playlistId> --channel default` (or
    `--videos <id1,id2,...>`) and pair with Studio CTR vs. retention:
    - **High retention (>35–40%) + low CTR (<4%)** or **steady Search impressions:** top re-boost targets.
    - **Obsolete / version-locked tutorials** (e.g., legacy migration guides or outdated SDK setups) or
@@ -144,9 +144,9 @@ Revive older evergreen YouTube tutorials and talks without re-uploading MP4s (se
    reorganization (splitting off-topic talks out of tutorial playlists and renaming playlists for search):
 
 ```bash
-bun run reboost:yt --audit --playlist <playlistId> --channel kmvsd
-bun run reboost:yt --manifest ./reboost.json --channel kmvsd            # dry-run
-bun run reboost:yt --manifest ./reboost.json --channel kmvsd --apply    # live update + thumbnails.set
+bun run reboost:yt --audit --playlist <playlistId> --channel default
+bun run reboost:yt --manifest ./reboost.json --channel default            # dry-run
+bun run reboost:yt --manifest ./reboost.json --channel default --apply    # live update + thumbnails.set
 bun run reboost:yt --manifest ./reboost.json --thumbnails-only --apply  # upload custom thumbnails only
 ```
 
@@ -210,8 +210,8 @@ Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome
   in `social.json`) so AI coding badges don't break viewer immersion.
 - **YouTube Shorts retention & mixed-audience hygiene:** Target >65% Stayed to Watch and >80% Average
   Percentage Viewed by cutting slow intros, opening mid-action at `t = 0`, keeping standalone explainers
-  tight (25–45s) with `--loop`, and routing Code Motion stories to `--channel kmvsd-motion` (aligned with
-  TikTok `@kmvsd.motion`) instead of mixing entertainment into a legacy dev channel.
+  tight (25–45s) with `--loop`, and routing animated stories to a dedicated channel profile (`--channel <profile>`)
+  instead of mixing unrelated entertainment into a dev/tutorial channel.
 - Deterministic frames: seeded RNG only, never `Math.random()` or `Date.now()`.
 - Self-host fonts in `public/fonts/` so renders work offline and stay the same. If the style's
   fonts lack the video's script (Thai, Japanese…), add a matching font for that script only; see

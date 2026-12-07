@@ -1,8 +1,8 @@
-// bun run track:yt [--channel kmvsd-motion|kmvsd|all] [--watch-hours <hours>] [--json] [--no-save]
+// bun run track:yt [--channel default|<profile>|all] [--watch-hours <hours>] [--json] [--no-save]
 // Tracks YouTube subscriber count, 90-day public uploads, 90-day Shorts views, and
 // YouTube Partner Program (YPP) Tier 1 (Fan Funding) & Tier 2 (Ad Revenue) eligibility.
 // Persists history to projects/youtube-growth-log.json and renders projects/YOUTUBE-MONETIZATION-TRACKER.md.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 import { resolveYouTubeChannelProfile, resolveYouTubeTokenPath } from "./youtube-meta"
@@ -415,8 +415,8 @@ async function main() {
 Usage: bun run track:yt [options]
 
 Options:
-  --channel <profile>     Channel profile to track (kmvsd-motion | kmvsd | all; default: REMOTION_YOUTUBE_CHANNEL or kmvsd-motion)
-  --all                   Track all authorized channel profiles (kmvsd-motion + kmvsd)
+  --channel <profile>     Channel profile to track (default | custom slug | all; default: REMOTION_YOUTUBE_CHANNEL or default)
+  --all                   Track all authorized channel profiles discovered from .youtube-token*.json
   --watch-hours <hours>   Optional 365-day public watch hours copied from YouTube Studio -> Earn
   --json                  Print raw JSON snapshot(s)
   --no-save               Print metrics without updating projects/youtube-growth-log.json or tracker markdown
@@ -424,7 +424,7 @@ Options:
 Examples:
   bun run track:yt
   bun run track:yt --all
-  bun run track:yt --channel kmvsd-motion --watch-hours 12.5
+  bun run track:yt --channel default --watch-hours 12.5
 `)
     process.exit(0)
   }
@@ -436,12 +436,28 @@ Examples:
       ? Number(flags["watch-hours"])
       : null
 
+  const discoverAuthorizedProfiles = (): string[] => {
+    const found = new Set<string>()
+    if (existsSync(resolveYouTubeTokenPath(root, "default", process.env))) {
+      found.add("default")
+    }
+    try {
+      for (const name of readdirSync(root)) {
+        const m = name.match(/^\.youtube-token\.([a-z0-9._-]+)\.json$/i)
+        if (m?.[1]) found.add(m[1])
+      }
+    } catch {
+      // Ignore unreadable dir
+    }
+    return Array.from(found)
+  }
+
   const targetProfiles: string[] = trackAll
-    ? ["kmvsd-motion", "kmvsd"].filter((p) => existsSync(resolveYouTubeTokenPath(root, p, process.env)))
-    : [resolveYouTubeChannelProfile(rawChannel ?? process.env.REMOTION_YOUTUBE_CHANNEL ?? "kmvsd-motion", process.env).id]
+    ? discoverAuthorizedProfiles()
+    : [resolveYouTubeChannelProfile(rawChannel ?? process.env.REMOTION_YOUTUBE_CHANNEL ?? "default", process.env).id]
 
   if (targetProfiles.length === 0) {
-    throw new Error("No authorized YouTube channel tokens found. Run `bun run upload:yt --auth-only --channel kmvsd-motion`.")
+    throw new Error("No authorized YouTube channel tokens found. Run `bun run upload:yt --auth-only`.")
   }
 
   const logPath = join(repoRoot, "projects", "youtube-growth-log.json")

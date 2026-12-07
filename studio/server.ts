@@ -356,7 +356,7 @@ function buildStatePayload() {
     studioData.serviceBudget
   )
   const defaultYt = normalizeYouTubeHandle(
-    process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || "@KMVSD"
+    process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || ""
   )
   return {
     projects,
@@ -1935,6 +1935,14 @@ const server = Bun.serve({
         const syncedPlatforms: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
 
         for (const p of SOCIAL_CHANNEL_PLATFORMS) {
+          if (p === "yt" && !channels.yt.handle) {
+            results.push({
+              platform: p,
+              ok: false,
+              detail: "Set your YouTube @handle or REMOTION_YOUTUBE_HANDLE first",
+            })
+            continue
+          }
           if (p !== "yt" && !channels[p].apiConfigured) {
             results.push({
               platform: p,
@@ -2475,6 +2483,7 @@ void (async () => {
     const synced: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
 
     for (const p of SOCIAL_CHANNEL_PLATFORMS) {
+      if (p === "yt" && !channels.yt.handle) continue
       if (p !== "yt" && !channels[p].apiConfigured) continue
       const last = channels[p].lastSyncedAt ? Date.parse(channels[p].lastSyncedAt!) : 0
       if (Date.now() - last <= 10 * 60_000) continue

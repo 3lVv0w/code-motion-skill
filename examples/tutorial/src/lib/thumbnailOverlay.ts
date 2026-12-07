@@ -399,30 +399,32 @@ export function drawThumbnailOverlay(ctx: CanvasRenderingContext2D, input: Thumb
     ctx.restore()
   }
 
-  // 5. Creator handle pill at bottom of safe zone
-  const handleText = input.handle?.trim() || "@kmvsd.motion"
+  // 5. Creator handle pill at bottom of safe zone (rendered when configured)
+  const handleText = input.handle?.trim() || ""
   const handleFontSize = box.isPortrait ? 26 : 22
-  ctx.save()
-  ctx.font = `700 ${handleFontSize}px "IBM Plex Mono", "Inter", monospace`
-  const hw = ctx.measureText(handleText).width
-  const hPadX = 22
   const hPillH = Math.round(handleFontSize * 1.9)
-  const hPillW = hw + hPadX * 2
-  const hx = box.isPortrait ? (W - hPillW) / 2 : box.x
   const hy = box.isPortrait ? box.y + box.h - hPillH : box.y + box.h - hPillH
+  if (handleText) {
+    ctx.save()
+    ctx.font = `700 ${handleFontSize}px "IBM Plex Mono", "Inter", monospace`
+    const hw = ctx.measureText(handleText).width
+    const hPadX = 22
+    const hPillW = hw + hPadX * 2
+    const hx = box.isPortrait ? (W - hPillW) / 2 : box.x
 
-  ctx.fillStyle = "rgba(9, 11, 20, 0.84)"
-  roundedRect(ctx, hx, hy, hPillW, hPillH, hPillH / 2)
-  ctx.fill()
-  ctx.strokeStyle = theme.accent
-  ctx.lineWidth = 2
-  ctx.stroke()
+    ctx.fillStyle = "rgba(9, 11, 20, 0.84)"
+    roundedRect(ctx, hx, hy, hPillW, hPillH, hPillH / 2)
+    ctx.fill()
+    ctx.strokeStyle = theme.accent
+    ctx.lineWidth = 2
+    ctx.stroke()
 
-  ctx.fillStyle = "#FFFFFF"
-  ctx.textAlign = "center"
-  ctx.textBaseline = "middle"
-  ctx.fillText(handleText, hx + hPillW / 2, hy + hPillH / 2 + 1)
-  ctx.restore()
+    ctx.fillStyle = "#FFFFFF"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    ctx.fillText(handleText, hx + hPillW / 2, hy + hPillH / 2 + 1)
+    ctx.restore()
+  }
 
   // 5b. Optional "Build with AI Platform" logo + hashtag pill
   const ai = input.aiPlatform !== undefined ? detectAiPlatform({ override: input.aiPlatform }) : null

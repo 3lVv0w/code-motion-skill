@@ -43,13 +43,13 @@
     "verify": "bun scripts/verify.ts"
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.548",
-    "@remotion/cli": "4.0.548",
-    "@remotion/renderer": "4.0.548",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "msedge-tts": "^2.1.0",
     "react": "19.2.7",
     "react-dom": "19.2.7",
-    "remotion": "4.0.548"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

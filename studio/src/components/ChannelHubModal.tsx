@@ -349,7 +349,7 @@ export function ChannelHubModal({
                   </span>
                 </div>
                 <div style={{ fontSize: 10, color: "var(--ink-muted)", display: "flex", justifyContent: "space-between" }}>
-                  <span>{ch.handle}</span>
+                  <span>{ch.handle || "Not set"}</span>
                   <strong style={{ color: ch.followerCount !== undefined ? "var(--accent-lime)" : "var(--ink-muted)" }}>
                     {ch.followerCount !== undefined ? formatNumber(ch.followerCount) : "—"}
                   </strong>
@@ -405,25 +405,38 @@ export function ChannelHubModal({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={syncing || (platform !== "yt" && !(current.apiConfigured || (platform === "tt" && ttAuth?.connected)))}
+              disabled={
+                syncing ||
+                (platform === "yt"
+                  ? !handleInput.trim() && !current.handle
+                  : !(current.apiConfigured || (platform === "tt" && ttAuth?.connected)))
+              }
               onClick={() => void handleSyncOne()}
               title={
-                platform !== "yt" && !(current.apiConfigured || (platform === "tt" && ttAuth?.connected))
-                  ? `Add ${current.missingEnvKeys.join(" & ")} to examples/tutorial/.env`
-                  : `Sync ${meta.name} now`
+                platform === "yt" && !handleInput.trim() && !current.handle
+                  ? "Enter your YouTube @handle or channel URL first"
+                  : platform !== "yt" && !(current.apiConfigured || (platform === "tt" && ttAuth?.connected))
+                    ? `Add ${current.missingEnvKeys.join(" & ")} to examples/tutorial/.env`
+                    : `Sync ${meta.name} now`
               }
             >
               {syncing ? "Syncing..." : `Sync ${meta.short} API`}
             </button>
 
-            <a
-              className="btn btn-ghost"
-              href={safeHref(current.profileUrl)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Profile ↗
-            </a>
+            {current.profileUrl ? (
+              <a
+                className="btn btn-ghost"
+                href={safeHref(current.profileUrl)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Profile ↗
+              </a>
+            ) : (
+              <span className="btn btn-ghost" style={{ opacity: 0.45, pointerEvents: "none" }}>
+                Profile ↗
+              </span>
+            )}
           </form>
 
           {/* TikTok Login Kit for Desktop (PKCE) Connection Controls */}
@@ -540,7 +553,7 @@ export function ChannelHubModal({
                   className="input"
                   placeholder={
                     platform === "tt"
-                      ? "https://www.tiktok.com/@kmvsd.motion/video/..."
+                      ? "https://www.tiktok.com/@yourhandle/video/..."
                       : platform === "ig"
                         ? "https://www.instagram.com/reel/..."
                         : "https://www.facebook.com/reel/..."

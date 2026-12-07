@@ -257,7 +257,7 @@ export function auditTikTokPolicy(input: TikTokPolicyInput): PlatformPolicyAudit
       code: "TIKTOK_COMPETITOR_WATERMARK",
       severity: "warn",
       message: `Detected off-platform/competitor branding (${reasons.join(", ")}). TikTok's API forbids third-party overlays and suppresses off-platform CTAs.`,
-      remediation: "Use clean watermark-safe CTA mode on 9:16 renders (default) and keep TikTok captions native to @kmvsd.motion.",
+      remediation: "Use clean watermark-safe CTA mode on 9:16 renders (default) and keep TikTok captions native to your TikTok account.",
     })
   }
 

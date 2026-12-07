@@ -17,17 +17,24 @@ import { resolveBrandOverlay } from "../src/lib/brandOverlay"
 
 describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
   test("brandOverlay defaults 9:16 portrait to watermark-safe clean CTA (no competitor logos)", () => {
+    const demoAccounts = [
+      { short: "YT", platform: "YouTube", handle: "@DemoChannel", url: "https://www.youtube.com/@DemoChannel" },
+      { short: "TT", platform: "TikTok", handle: "@demo.motion", url: "https://www.tiktok.com/@demo.motion" },
+      { short: "IG", platform: "Instagram", handle: "@demo.ig", url: "https://www.instagram.com/demo.ig/" },
+      { short: "FB", platform: "Facebook", handle: "demo.page", url: "https://www.facebook.com/demo.page/" },
+    ]
     const portrait = resolveBrandOverlay({
       id: "knight-capital-bug-v2-vertical",
       duration: 62,
       t: 60,
       width: 1080,
       height: 1920,
+      config: { socialHandle: "", socialAccounts: demoAccounts },
     })
     expect(portrait.ctaMode).toBe("clean")
     expect(portrait.socialAccounts).toHaveLength(0)
     expect(portrait.ctaHeadline).toBe("Follow for More")
-    expect(portrait.ctaSubtext).toBe("@kmvsd.motion")
+    expect(portrait.ctaSubtext).toBe("@demo.motion")
     expect(portrait.ctaSubtext).not.toContain("YT")
     expect(portrait.ctaSubtext).not.toContain("IG")
     expect(portrait.ctaSubtext).not.toContain("FB")
@@ -39,6 +46,7 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
       t: 60,
       width: 1080,
       height: 1920,
+      config: { socialAccounts: demoAccounts },
       brand: { ctaMode: "multi-platform" },
     })
     expect(multiOverride.ctaMode).toBe("multi-platform")
@@ -46,17 +54,23 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
   })
 
   test("appendBrandFooter keeps TikTok, Instagram, and Facebook captions native-only", () => {
-    const tt = appendBrandFooter("Pure code animation!", "tiktok")
-    expect(tt).toContain("@kmvsd.motion")
+    const demoAccounts = [
+      { short: "YT", platform: "YouTube", handle: "@DemoChannel", url: "https://www.youtube.com/@DemoChannel" },
+      { short: "TT", platform: "TikTok", handle: "@demo.motion", url: "https://www.tiktok.com/@demo.motion" },
+      { short: "IG", platform: "Instagram", handle: "@demo.ig", url: "https://www.instagram.com/demo.ig/" },
+      { short: "FB", platform: "Facebook", handle: "demo.page", url: "https://www.facebook.com/demo.page/" },
+    ]
+    const tt = appendBrandFooter("Pure code animation!", "tiktok", { socialAccounts: demoAccounts })
+    expect(tt).toContain("@demo.motion")
     expect(tt).not.toMatch(/\b(?:YT|IG|FB):/i)
     expect(tt).not.toContain("Subscribe")
 
-    const ig = appendBrandFooter("Pure code animation!", "instagram")
-    expect(ig).toContain("@krseisenh")
+    const ig = appendBrandFooter("Pure code animation!", "instagram", { socialAccounts: demoAccounts })
+    expect(ig).toContain("@demo.ig")
     expect(ig).not.toMatch(/\b(?:YT|TT|FB):/i)
 
-    const fb = appendBrandFooter("Pure code animation!", "facebook")
-    expect(fb).toContain("krseisenh.m.vivek")
+    const fb = appendBrandFooter("Pure code animation!", "facebook", { socialAccounts: demoAccounts })
+    expect(fb).toContain("demo.page")
     expect(fb).not.toMatch(/\b(?:YT|TT|IG):/i)
   })
 
@@ -70,7 +84,7 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
 
     const ytAudit = auditYouTubePolicy({
       projectId: "coca-cola-refresh",
-      channel: "kmvsd-motion",
+      channel: "demo-motion",
       title: "Coca-Cola Original Sensory Commercial",
       hasNarration: false,
       hasLegacyVoiceFile: true,
@@ -85,7 +99,7 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
   test("auditTikTokPolicy blocks undisclosed realistic AI, flags <60s payout cliff, engagement bait, and commercial toggles", () => {
     const res = auditTikTokPolicy({
       projectId: "songkran-splash-mv",
-      caption: "Vote in the comments: A or B! Watch full video on youtube.com/@KMVSD",
+      caption: "Vote in the comments: A or B! Watch full video on youtube.com/@DemoChannel",
       durationSec: 59.6,
       containsSyntheticMedia: true,
       isAigcConfigured: false,
@@ -118,7 +132,7 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
     const igBlocked = auditMetaPolicy({
       platform: "ig",
       projectId: "songkran-splash-mv",
-      caption: "Follow TT: @kmvsd.motion! Comment A or B below!",
+      caption: "Follow TT: @demo.motion! Comment A or B below!",
       durationSec: 222.4,
       containsSyntheticMedia: true,
       hasVerticalVideoPath: true,
@@ -167,14 +181,14 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
   test("shared detectors and 4-platform orchestrator parse and format cleanly", () => {
     expect(parsePolicyPlatforms("yt,tt,meta")).toEqual(["yt", "tt", "ig", "fb"])
     expect(detectEngagementBait("พิมพ์เอถ้ารู้แล้ว หรือบีถ้าเพิ่งรู้วันนี้ครับ").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("ig", "Watch on TikTok @kmvsd.motion").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("ig", "Watch on TikTok @demo.motion").detected).toBe(true)
     expect(detectCommercialPromo({ projectId: "code-motion-launch", title: "Launch" })).toBe(true)
 
     const combined = auditAllPlatformsPolicy({
       platforms: ["yt", "tt", "ig", "fb"],
       youtubeInput: {
         projectId: "thai-constitution-day",
-        channel: "kmvsd-motion",
+        channel: "demo-motion",
         title: "วันรัฐธรรมนูญ 10 ธ.ค.",
         narration: { engine: "paxa", voice: "khanomkrok", beats: [{ text: "ประวัติศาสตร์รัฐธรรมนูญไทย" }] },
         hasNarration: true,
@@ -209,12 +223,12 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
 
   test("regression: catches YT:/IG:/FB: handles, quoted A/B bait, avoids false positives, validates platforms, and flags TikTok brand-content + SELF_ONLY", () => {
     // Competitor handle detection with colons & spaces/@
-    expect(detectCompetitorPlatformMentions("tt", "Watch more YT: @KMVSD").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("tt", "IG: @krseisenh").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("tt", "FB: krseisenh.m.vivek").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("ig", "YT: @KMVSD").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("ig", "FB: krseisenh.m.vivek").detected).toBe(true)
-    expect(detectCompetitorPlatformMentions("fb", "YT: @KMVSD").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("tt", "Watch more YT: @DemoChannel").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("tt", "IG: @demo.ig").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("tt", "FB: demo.page").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("ig", "YT: @DemoChannel").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("ig", "FB: demo.page").detected).toBe(true)
+    expect(detectCompetitorPlatformMentions("fb", "YT: @DemoChannel").detected).toBe(true)
 
     // Quoted A/B bait & Thai false-positive guards
     expect(detectEngagementBait('Comment "A"!').detected).toBe(true)

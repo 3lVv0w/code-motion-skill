@@ -250,8 +250,9 @@ Examples:
   ].filter(Boolean)
   const srtPath = srtCandidates.find((p) => existsSync(p))
 
+  const ttHandleLabel = process.env.REMOTION_TIKTOK_HANDLE?.trim() || "TikTok"
   console.log(`\n======================================================`)
-  console.log(`🎵 TikTok Creator Publishing (@kmvsd.motion): ${id}`)
+  console.log(`🎵 TikTok Creator Publishing (${ttHandleLabel}): ${id}`)
   console.log(`======================================================`)
   console.log(`📹 Video: ${videoPath} (${(fileSize / (1024 * 1024)).toFixed(2)} MB)`)
   console.log(`📝 Caption Length: ${caption.length} chars`)
@@ -289,7 +290,7 @@ Examples:
       JSON.stringify(
         {
           id,
-          handle: process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion",
+          handle: process.env.REMOTION_TIKTOK_HANDLE?.trim() || "",
           video: `${id}-vertical.mp4`,
           cover: coverPath ? `${id}-cover-vertical.png` : null,
           srt: srtPath ? `${id}.srt` : null,

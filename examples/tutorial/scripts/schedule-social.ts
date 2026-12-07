@@ -205,7 +205,7 @@ Options:
                            (default: auto -> Thai slots for Thai content, Global slots for English)
   --day-offset <N>         Shift --schedule auto forward by N days (default: 0)
   --publish                Publish live immediately on all targets (default is safe mode: private/scheduled/draft)
-  --channel <profile>      YouTube channel profile (e.g. kmvsd-motion aligned with TikTok @kmvsd.motion, or kmvsd)
+  --channel <profile>      YouTube channel profile (default: default; or custom channel slug)
   --no-notify              Disable YouTube subscriber notifications (notifySubscribers=false)
   --landscape              Prefer 16:9 landscape video where supported (YT / X / LinkedIn)
   --square                 Prefer 1:1 square video where supported (YT / IG / X / LinkedIn)

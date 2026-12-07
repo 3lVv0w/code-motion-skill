@@ -36,7 +36,7 @@ Modes:
   --video <videoId|url>         Single-video update target
 
 Options:
-  --channel <profile>           YouTube channel profile & token (default: kmvsd; e.g. kmvsd-motion)
+  --channel <profile>           YouTube channel profile & token (default: default; or custom channel slug)
   --videos <id1,id2,...>        Comma-separated video IDs/URLs for --audit
   --playlist <playlistId>       Playlist ID to inspect during --audit
   --lang <th|en>                Target audience language for --audit (default: th)
@@ -55,13 +55,13 @@ Options:
 
 Examples:
   # Audit an entire playlist for re-boost wins
-  bun run reboost:yt --audit --playlist PL3s6Odp1p6uxU70G7yUAYWYAENQ81Uvpx --channel kmvsd
+  bun run reboost:yt --audit --playlist <PLAYLIST_ID> --channel default
 
   # Dry-run a single thumbnail upload
-  bun run reboost:yt --video OeyJQUwUpLU --thumbnail ./thumb_ep3_upgrade_branded.jpg --channel kmvsd
+  bun run reboost:yt --video <VIDEO_ID> --thumbnail ./thumb_upgrade_branded.jpg --channel default
 
   # Live-apply a batch manifest (thumbnails only)
-  bun run reboost:yt --manifest ./reboost.json --thumbnails-only --channel kmvsd --apply
+  bun run reboost:yt --manifest ./reboost.json --thumbnails-only --channel default --apply
 `)
   process.exit(0)
 }

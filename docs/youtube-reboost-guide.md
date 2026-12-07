@@ -20,8 +20,8 @@ Run the built-in CLI audit to flag packaging issues automatically:
 
 ```bash
 cd examples/tutorial
-bun run reboost:yt --audit --playlist <PLAYLIST_ID> --channel kmvsd
-bun run reboost:yt --audit --videos OeyJQUwUpLU,M_P-KbJwINc,kyeQMxUMOl8 --channel kmvsd
+bun run reboost:yt --audit --playlist <PLAYLIST_ID> --channel default
+bun run reboost:yt --audit --videos VIDEO_ID_01,VIDEO_ID_02,VIDEO_ID_03 --channel default
 ```
 
 ---
@@ -47,7 +47,7 @@ Never leave auto-captured terminal walls, empty OS desktops, or blinking StreamY
 - **Safe corners:**
   - **Top-left:** Compact series badge (`EP.3`, `EP.6`) — optional.
   - **Top-right:** Pixel-exact community / series logo badge (e.g., Thailand Flutter Developer logo inside a clean rounded frame).
-  - **Bottom-left:** Subtle **`© KMVSD`** branding/copyright pill with circular avatar.
+  - **Bottom-left:** Subtle **`© YourBrand`** branding/copyright pill with circular avatar.
   - **Bottom-right:** **Keep clear** — YouTube places the video duration timestamp here.
 - **Typography:** 2–4 huge bold words on the left, clean visual motif on the right; never echo the full video title word-for-word.
 
@@ -63,53 +63,53 @@ Never leave auto-captured terminal walls, empty OS desktops, or blinking StreamY
 cd examples/tutorial
 
 # 1. Single-video thumbnail upload (dry-run first, then --apply)
-bun run reboost:yt --video OeyJQUwUpLU --thumbnail /path/to/thumb_ep3_upgrade_branded.jpg --channel kmvsd
-bun run reboost:yt --video OeyJQUwUpLU --thumbnail /path/to/thumb_ep3_upgrade_branded.jpg --channel kmvsd --apply
+bun run reboost:yt --video VIDEO_ID_01 --thumbnail /path/to/thumb_ep3_upgrade_branded.jpg --channel default
+bun run reboost:yt --video VIDEO_ID_01 --thumbnail /path/to/thumb_ep3_upgrade_branded.jpg --channel default --apply
 
 # 2. Batch manifest (metadata + thumbnails + comments + playlists)
-bun run reboost:yt --manifest ./reboost.json --channel kmvsd
-bun run reboost:yt --manifest ./reboost.json --channel kmvsd --apply
+bun run reboost:yt --manifest ./reboost.json --channel default
+bun run reboost:yt --manifest ./reboost.json --channel default --apply
 
 # 3. Upload custom thumbnails only (when metadata is already updated)
-bun run reboost:yt --manifest ./reboost.json --thumbnails-only --channel kmvsd --apply
+bun run reboost:yt --manifest ./reboost.json --thumbnails-only --channel default --apply
 ```
 
 ### Example `reboost.json` Manifest
 
 ```json
 {
-  "channel": "kmvsd",
+  "channel": "default",
   "videos": [
     {
-      "videoId": "OeyJQUwUpLU",
+      "videoId": "VIDEO_ID_01",
       "label": "Flutter EP3",
       "title": "วิธีอัปเกรดและดาวน์เกรด Flutter (Upgrade / Downgrade SDK) | Flutter EP3",
       "description": "สอนวิธีอัปเกรด (Upgrade) และดาวน์เกรด (Downgrade) Flutter SDK แบบละเอียด...",
-      "tags": ["flutter", "สอน flutter", "flutter upgrade", "flutter downgrade", "kmvsd"],
+      "tags": ["flutter", "สอน flutter", "flutter upgrade", "flutter downgrade"],
       "thumbnail": "./thumbnails/thumb_ep3_upgrade_branded.jpg",
-      "comment": "ถ้าต้องทำงานหลายโปรเจกต์ที่ใช้ Flutter คนละเวอร์ชัน แนะนำดู EP6 เรื่อง FVM ต่อเลยครับ 👉 https://youtu.be/M_P-KbJwINc"
+      "comment": "ถ้าต้องทำงานหลายโปรเจกต์ที่ใช้ Flutter คนละเวอร์ชัน แนะนำดู EP6 เรื่อง FVM ต่อเลยครับ 👉 https://youtu.be/VIDEO_ID_02"
     }
   ],
   "playlists": {
     "create": [
       {
-        "title": "KKP Flutter Meetup 2024",
-        "description": "รวมบันทึกการบรรยายจากงาน KKP Flutter Meetup 2024",
+        "title": "Flutter Community Meetup",
+        "description": "รวมบันทึกการบรรยายจากงาน Flutter Community Meetup",
         "privacyStatus": "public"
       }
     ],
     "update": [
       {
-        "playlistId": "PL3s6Odp1p6uxU70G7yUAYWYAENQ81Uvpx",
+        "playlistId": "PL_EXAMPLE_PLAYLIST_ID",
         "title": "สอน Flutter ภาษาไทย ตั้งแต่พื้นฐาน (Flutter Learning)",
         "description": "รวมคลิปสอน Flutter ภาษาไทย ตั้งแต่พื้นฐานจนใช้งานจริง"
       }
     ],
     "move": [
       {
-        "fromPlaylistId": "PL3s6Odp1p6uxU70G7yUAYWYAENQ81Uvpx",
-        "toPlaylistTitle": "KKP Flutter Meetup 2024",
-        "videoIds": ["9aNw4N0rdpw", "lL20gUqDXzk", "ybfBJOl7GJs", "bsGWy31sidQ"]
+        "fromPlaylistId": "PL_EXAMPLE_PLAYLIST_ID",
+        "toPlaylistTitle": "Flutter Community Meetup",
+        "videoIds": ["VIDEO_ID_11", "VIDEO_ID_12", "VIDEO_ID_13", "VIDEO_ID_14"]
       }
     ]
   }

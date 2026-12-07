@@ -12,7 +12,7 @@ import {
 
 export interface SocialConfig {
   youtube?: {
-    /** Optional YouTube channel profile (e.g. "kmvsd-motion" aligned with TikTok @kmvsd.motion, or "kmvsd") */
+    /** Optional YouTube channel profile (e.g. "default" or a custom secondary channel slug) */
     channel?: string
     /** Set false to suppress subscriber feed notifications on off-niche tests (YouTube API notifySubscribers=false) */
     notifySubscribers?: boolean
@@ -38,7 +38,7 @@ export interface SocialConfig {
     selfDeclaredMadeForKids?: boolean
     /** Official YouTube Data API v3 `status.containsSyntheticMedia` disclosure boolean (true for realistic altered/synthetic media) */
     containsSyntheticMedia?: boolean
-    /** Human-authorship provenance footer in description (true/false or custom line; defaults to true on @kmvsd.motion) */
+    /** Human-authorship provenance footer in description (true/false or custom line; defaults to true on secondary channels) */
     provenance?: boolean | string
     /** Optional automatic first/pinned engagement comment posted right after YouTube upload */
     pinnedComment?: string
@@ -180,41 +180,72 @@ export function resolveSocialBrandFromEnv(opts?: {
   aiPlatform?: AiPlatformOverride
 } {
   const ytProfile = resolveYouTubeChannelProfile(opts?.youtubeChannel, process.env)
-  const owner = process.env.REMOTION_COPYRIGHT_OWNER?.trim() || "KMVSD"
-  const year = process.env.REMOTION_COPYRIGHT_YEAR?.trim() || "2026"
+  const owner = process.env.REMOTION_COPYRIGHT_OWNER?.trim() || ""
+  const year = process.env.REMOTION_COPYRIGHT_YEAR?.trim() || String(new Date().getFullYear())
+  const ttHandle = process.env.REMOTION_TIKTOK_HANDLE?.trim() || ""
+  const ttUrl =
+    process.env.REMOTION_TIKTOK_URL?.trim() ||
+    (ttHandle ? `https://www.tiktok.com/${ttHandle.startsWith("@") ? ttHandle : `@${ttHandle}`}` : "")
+  const igHandle = process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || ""
+  const igUrl =
+    process.env.REMOTION_INSTAGRAM_URL?.trim() ||
+    (igHandle ? `https://www.instagram.com/${igHandle.replace(/^@+/, "")}/` : "")
+  const fbHandle = process.env.REMOTION_FACEBOOK_HANDLE?.trim() || ""
+  const fbUrl =
+    process.env.REMOTION_FACEBOOK_URL?.trim() ||
+    (fbHandle ? `https://www.facebook.com/${fbHandle.replace(/^@+/, "")}/` : "")
+
   const handle =
     process.env.REMOTION_SOCIAL_HANDLE?.trim() ||
-    (ytProfile.id !== "kmvsd" ? ytProfile.handle : "@KMVSD")
+    ytProfile.handle ||
+    ttHandle ||
+    ""
   const rawPlatforms = process.env.REMOTION_SOCIAL_PLATFORMS?.trim() || "YouTube,TikTok,Instagram,Facebook"
   const platforms = rawPlatforms
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
   const socialAccounts: SocialAccountInfo[] = [
-    {
-      short: "YT",
-      platform: "YouTube",
-      handle: ytProfile.handle,
-      url: ytProfile.url,
-    },
-    {
-      short: "TT",
-      platform: "TikTok",
-      handle: process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion",
-      url: process.env.REMOTION_TIKTOK_URL?.trim() || "https://www.tiktok.com/@kmvsd.motion",
-    },
-    {
-      short: "IG",
-      platform: "Instagram",
-      handle: process.env.REMOTION_INSTAGRAM_HANDLE?.trim() || "@krseisenh",
-      url: process.env.REMOTION_INSTAGRAM_URL?.trim() || "https://www.instagram.com/krseisenh/",
-    },
-    {
-      short: "FB",
-      platform: "Facebook",
-      handle: process.env.REMOTION_FACEBOOK_HANDLE?.trim() || "krseisenh.m.vivek",
-      url: process.env.REMOTION_FACEBOOK_URL?.trim() || "https://www.facebook.com/krseisenh.m.vivek/",
-    },
+    ...(ytProfile.handle || ytProfile.url
+      ? [
+          {
+            short: "YT",
+            platform: "YouTube",
+            handle: ytProfile.handle,
+            url: ytProfile.url,
+          },
+        ]
+      : []),
+    ...(ttHandle || ttUrl
+      ? [
+          {
+            short: "TT",
+            platform: "TikTok",
+            handle: ttHandle,
+            url: ttUrl,
+          },
+        ]
+      : []),
+    ...(igHandle || igUrl
+      ? [
+          {
+            short: "IG",
+            platform: "Instagram",
+            handle: igHandle,
+            url: igUrl,
+          },
+        ]
+      : []),
+    ...(fbHandle || fbUrl
+      ? [
+          {
+            short: "FB",
+            platform: "Facebook",
+            handle: fbHandle,
+            url: fbUrl,
+          },
+        ]
+      : []),
     ...(process.env.REMOTION_X_HANDLE?.trim() || process.env.REMOTION_X_URL?.trim()
       ? [
           {
@@ -277,8 +308,14 @@ export function formatSocialFooter(
 
   if (platform === "x") {
     const xAcc = opts.socialAccounts.find((a) => a.short === "X")
-    const primaryHandle = xAcc?.handle || opts.socialHandle || "@KMVSD"
-    ctaLine = lang === "th" ? `ติดตาม ${primaryHandle}` : `Follow ${primaryHandle}`
+    const primaryHandle = xAcc?.handle || opts.socialHandle || ""
+    ctaLine = primaryHandle
+      ? lang === "th"
+        ? `ติดตาม ${primaryHandle}`
+        : `Follow ${primaryHandle}`
+      : lang === "th"
+        ? "ติดตามเพื่อไม่พลาดคลิปใหม่"
+        : "Follow for more videos"
   } else if (useStructured && (platform === "youtube" || platform === "linkedin")) {
     const header =
       lang === "th"
@@ -290,29 +327,41 @@ export function formatSocialFooter(
     // Platform-native footer only: omit competitor platform names/handles to avoid Meta/TikTok cross-platform demotion
     const targetShort = platform === "tiktok" ? "TT" : platform === "instagram" ? "IG" : "FB"
     const nativeAcc = opts.socialAccounts.find((a) => a.short.toUpperCase() === targetShort)
-    const nativeHandle = nativeAcc?.handle || opts.socialHandle || "@kmvsd.motion"
-    ctaLine =
-      lang === "th"
+    const nativeHandle = nativeAcc?.handle || opts.socialHandle || ""
+    ctaLine = nativeHandle
+      ? lang === "th"
         ? `🔔 กดติดตาม ${nativeHandle} เพื่อไม่พลาดคลิปใหม่ทุกตอน`
         : `🔔 Follow ${nativeHandle} for more videos`
+      : lang === "th"
+        ? "🔔 กดติดตามเพื่อไม่พลาดคลิปใหม่ทุกตอน"
+        : "🔔 Follow for more videos"
   } else {
     const isShortFeed = platform === "tiktok" || platform === "instagram" || platform === "facebook"
     const channels = isShortFeed ? "" : opts.platforms.join(" · ")
     const handleAndChannels = [opts.socialHandle, channels].filter(Boolean).join(" | ")
-    ctaLine =
-      lang === "th"
+    ctaLine = handleAndChannels
+      ? lang === "th"
         ? platform === "youtube"
           ? `🔔 กดติดตาม (Subscribe) และติดตามเราบนโซเชียลมีเดียเพื่อไม่พลาดวิดีโอใหม่: ${handleAndChannels}`
           : `🔔 กดติดตาม ${handleAndChannels} เพื่อไม่พลาดคลิปใหม่ทุกตอน`
         : platform === "youtube"
           ? `🔔 Subscribe & follow on social media for more videos: ${handleAndChannels}`
           : `🔔 Follow ${handleAndChannels} for more videos`
+      : lang === "th"
+        ? platform === "youtube"
+          ? "🔔 กดติดตาม (Subscribe) เพื่อไม่พลาดวิดีโอใหม่"
+          : "🔔 กดติดตามเพื่อไม่พลาดคลิปใหม่ทุกตอน"
+        : platform === "youtube"
+          ? "🔔 Subscribe for more videos"
+          : "🔔 Follow for more videos"
   }
 
-  const copyrightLine =
-    lang === "th"
-      ? `© ${opts.copyrightYear} ${opts.copyrightOwner}. สงวนลิขสิทธิ์`
-      : `© ${opts.copyrightYear} ${opts.copyrightOwner}. All Rights Reserved.`
+  const owner = opts.copyrightOwner.trim()
+  const copyrightLine = owner
+    ? lang === "th"
+      ? `© ${opts.copyrightYear} ${owner}. สงวนลิขสิทธิ์`
+      : `© ${opts.copyrightYear} ${owner}. All Rights Reserved.`
+    : ""
 
   return { ctaLine, copyrightLine }
 }
@@ -342,10 +391,10 @@ export function appendBrandFooter(
 
   const { ctaLine, copyrightLine } = formatSocialFooter(effectiveLang, merged, platform)
   const linesToAdd: string[] = []
-  if (!HAS_CTA_RE.test(text)) {
+  if (ctaLine && !HAS_CTA_RE.test(text)) {
     linesToAdd.push(ctaLine)
   }
-  if (!HAS_COPYRIGHT_RE.test(text)) {
+  if (copyrightLine && !HAS_COPYRIGHT_RE.test(text)) {
     linesToAdd.push(copyrightLine)
   }
 

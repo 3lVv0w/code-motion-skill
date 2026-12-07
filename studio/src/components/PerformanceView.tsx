@@ -35,9 +35,9 @@ type SortKey =
   | "updated"
 
 const SAMPLE_CSV = `projectId,platform,views,likes,comments,shares,saves,followersGained,avgWatchPercent,ctrPercent
-kmvsd-motion-intro,tt,18400,1420,118,245,390,264,84.5,
-knight-capital-bug-v2,yt,12600,890,94,160,210,185,79.2,7.4
-knight-capital-bug-v2,tt,24800,2150,182,410,620,390,88.1,`
+my-channel-intro,tt,18400,1420,118,245,390,264,84.5,
+tech-explainer-ep02,yt,12600,890,94,160,210,185,79.2,7.4
+tech-explainer-ep02,tt,24800,2150,182,410,620,390,88.1,`
 
 export function PerformanceView({
   projects,
@@ -281,6 +281,28 @@ export function PerformanceView({
                 <span>Total AI Tokens</span>
                 <span style={{ fontSize: 18, color: "var(--accent-cyan)" }}>
                   {formatTokens(cs.totalTokens)}
+                </span>
+              </div>
+              <div
+                className="proof-metric-item"
+                style={{ cursor: "pointer" }}
+                onClick={onJumpToBudget}
+                title={`Active USD credit pools: ${formatCost(serviceBudget.creditsSummary.usedCreditPoolUsd, costRates)} used of ${formatCost(serviceBudget.creditsSummary.totalCreditPoolUsd, costRates)}`}
+              >
+                <span>Credits Remaining</span>
+                <span
+                  style={{
+                    fontSize: 18,
+                    color:
+                      serviceBudget.creditsSummary.creditPoolUsedPct >= 95
+                        ? "var(--accent-signal)"
+                        : serviceBudget.creditsSummary.creditPoolUsedPct >=
+                            serviceBudget.config.alertThresholdPct
+                          ? "var(--accent-amber)"
+                          : "var(--accent-lime)",
+                  }}
+                >
+                  {formatCost(serviceBudget.creditsSummary.remainingCreditPoolUsd, costRates)}
                 </span>
               </div>
             </div>

@@ -1,5 +1,5 @@
-// bun run lint:policy <projectId> [--platforms yt,tt,ig,fb] [--channel kmvsd|kmvsd-motion] [--strict] [--json]
-// bun run lint:policy --all [--platforms yt,tt,ig,fb] [--channel kmvsd|kmvsd-motion] [--strict] [--json]
+// bun run lint:policy <projectId> [--platforms yt,tt,ig,fb] [--channel default|<profile>] [--strict] [--json]
+// bun run lint:policy --all [--platforms yt,tt,ig,fb] [--channel default|<profile>] [--strict] [--json]
 // bun run lint:policy --backfill-ledger [--no-oembed]
 // Standalone 4-platform (YouTube, TikTok, Instagram Reels, Facebook Reels) 2025–2026 policy compliance audit.
 import { execFileSync } from "node:child_process"
@@ -438,7 +438,7 @@ export async function backfillYouTubeUploadLedger(opts?: {
     return { ledgerPath, totalEntries: ledger.uploads.length, addedOrUpdated: 0, entries: ledger.uploads }
   }
 
-  // 1. Backfill from Studio project overrides (includes published & scheduled videos on both @KMVSD & @kmvsd.motion)
+  // 1. Backfill from Studio project overrides (includes published & scheduled videos across channels)
   for (const [projectId, ov] of Object.entries(studioData.overrides ?? {})) {
     const yt = ov?.performance?.yt
     if (!yt?.externalId && !yt?.url) continue
@@ -450,7 +450,7 @@ export async function backfillYouTubeUploadLedger(opts?: {
 
     let authorUrl: string | undefined
     let authorName: string | undefined
-    if (useOEmbed && videoUrl && !/(?:@kmvsd\.motion|@kmvsd\b)/i.test(yt.notes ?? "")) {
+    if (useOEmbed && videoUrl && !/(?:^|[\s([{"'])@[a-zA-Z0-9._-]{2,}/.test(yt.notes ?? "")) {
       const oembed = await fetchYouTubeOEmbedAuthor(videoUrl)
       authorUrl = oembed.authorUrl
       authorName = oembed.authorName
@@ -460,7 +460,7 @@ export async function backfillYouTubeUploadLedger(opts?: {
       notes: yt.notes,
       authorUrl,
       authorName,
-      fallbackHandle: "kmvsd",
+      fallbackHandle: "default",
     })
 
     const isShort = Boolean(videoUrl && /\/shorts\//i.test(videoUrl))
@@ -494,7 +494,7 @@ export async function backfillYouTubeUploadLedger(opts?: {
   const syncHandle = studioData.youtubeSync?.handle
   for (const vid of studioData.youtubeSync?.videos ?? []) {
     if (!vid.matchedProjectId || !vid.videoId) continue
-    const channel = inferChannelProfileFromUploadMeta({ fallbackHandle: syncHandle || "kmvsd" })
+    const channel = inferChannelProfileFromUploadMeta({ fallbackHandle: syncHandle || "default" })
     const alreadyRecorded = ledger.uploads.some(
       (u) => u.projectId === vid.matchedProjectId && u.channel === channel && u.videoId === vid.videoId
     )
@@ -551,7 +551,7 @@ Options:
   --platforms <list>    Comma-separated targets: yt,tt,ig,fb (default: yt,tt,ig,fb; also accepts meta, all)
   --backfill-ledger     Populate projects/.youtube-uploads.json from existing Studio YouTube links
   --no-oembed           Skip YouTube oEmbed channel lookups during --backfill-ledger
-  --channel <profile>   Override YouTube channel profile (kmvsd | kmvsd-motion)
+  --channel <profile>   Override YouTube channel profile (default | custom slug)
   --tv                  Run Connected TV & Global Long-Form readiness checks (1080p/4K, 8m+ mid-roll, spoken keywords, localizations, CC)
   --landscape           Check 16:9 rendered video hash instead of 9:16
   --square              Check 1:1 rendered video hash

@@ -40,7 +40,7 @@ export function getPlatformDefaults(
   switch (platform) {
     case "yt": {
       const norm = normalizeYouTubeHandle(
-        process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || "@KMVSD"
+        process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || ""
       )
       const apiConfigured = Boolean(process.env.YOUTUBE_API_KEY || ytTokenExists)
       return {
@@ -52,10 +52,10 @@ export function getPlatformDefaults(
       }
     }
     case "tt": {
-      const handle = (process.env.REMOTION_TIKTOK_HANDLE || "@kmvsd.motion").trim()
-      const clean = handle.startsWith("@") ? handle : `@${handle}`
+      const rawHandle = (process.env.REMOTION_TIKTOK_HANDLE || "").trim()
+      const clean = rawHandle ? (rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`) : ""
       const profileUrl =
-        (process.env.REMOTION_TIKTOK_URL || `https://www.tiktok.com/${clean}`).trim()
+        (process.env.REMOTION_TIKTOK_URL || (clean ? `https://www.tiktok.com/${clean}` : "")).trim()
       const tutorialRoot = join(repoRoot, "examples", "tutorial")
       const ttTokenExists = existsSync(getTikTokTokenPath(tutorialRoot))
       const ttClient = loadTikTokClientConfig()
@@ -78,11 +78,11 @@ export function getPlatformDefaults(
       }
     }
     case "ig": {
-      const handle = (process.env.REMOTION_INSTAGRAM_HANDLE || "@krseisenh").trim()
-      const clean = handle.startsWith("@") ? handle : `@${handle}`
+      const rawHandle = (process.env.REMOTION_INSTAGRAM_HANDLE || "").trim()
+      const clean = rawHandle ? (rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`) : ""
       const bare = clean.replace(/^@/, "")
       const profileUrl =
-        (process.env.REMOTION_INSTAGRAM_URL || `https://www.instagram.com/${bare}/`).trim()
+        (process.env.REMOTION_INSTAGRAM_URL || (bare ? `https://www.instagram.com/${bare}/` : "")).trim()
       const missing: string[] = []
       if (!process.env.INSTAGRAM_USER_ID) missing.push("INSTAGRAM_USER_ID")
       if (!process.env.INSTAGRAM_ACCESS_TOKEN) missing.push("INSTAGRAM_ACCESS_TOKEN")
@@ -96,9 +96,9 @@ export function getPlatformDefaults(
       }
     }
     case "fb": {
-      const handle = (process.env.REMOTION_FACEBOOK_HANDLE || "krseisenh.m.vivek").trim()
+      const handle = (process.env.REMOTION_FACEBOOK_HANDLE || "").trim()
       const profileUrl =
-        (process.env.REMOTION_FACEBOOK_URL || `https://www.facebook.com/${handle}/`).trim()
+        (process.env.REMOTION_FACEBOOK_URL || (handle ? `https://www.facebook.com/${handle}/` : "")).trim()
       const missing: string[] = []
       if (!process.env.FACEBOOK_PAGE_ID) missing.push("FACEBOOK_PAGE_ID")
       if (!process.env.FACEBOOK_PAGE_ACCESS_TOKEN) missing.push("FACEBOOK_PAGE_ACCESS_TOKEN")
@@ -488,7 +488,10 @@ export async function syncTikTokApi(
       externalId: id,
       title: rawTitle.slice(0, 140),
       description: String(v.video_description || v.title || ""),
-      url: String(v.share_url || `https://www.tiktok.com/${handle || "@kmvsd.motion"}/video/${id}`),
+      url: String(
+        v.share_url ||
+          (handle ? `https://www.tiktok.com/${handle}/video/${id}` : `https://www.tiktok.com/video/${id}`)
+      ),
       thumbnailUrl: v.cover_image_url || undefined,
       publishedAt:
         typeof v.create_time === "number"
@@ -976,6 +979,13 @@ export function updateChannelProfileState(
     const norm = normalizeChannelHandle(platform, patch.handleOrUrl, repoRoot)
     cur.handle = norm.handle
     cur.profileUrl = norm.profileUrl
+    if (platform === "yt" && studioData.youtubeSync) {
+      studioData.youtubeSync = {
+        ...studioData.youtubeSync,
+        handle: norm.handle,
+        channelUrl: norm.profileUrl,
+      }
+    }
   }
 
   if (typeof patch.followerCount === "number" && Number.isFinite(patch.followerCount)) {

@@ -64,6 +64,7 @@ export function ServiceBudgetModal({
     String(service?.usedUsdManualOffset ?? 0)
   )
   const [enabled, setEnabled] = useState(service?.enabled ?? true)
+  const [expiresAt, setExpiresAt] = useState(service?.expiresAt ?? "")
   const [notes, setNotes] = useState(service?.notes ?? "")
 
   // Top-up fields
@@ -123,10 +124,12 @@ export function ServiceBudgetModal({
         billingCycle,
         monthlyBudgetUsd: parsedBudget,
         creditUnit,
-        totalCredits: creditUnit === "usd" && parsedTotalCredits === 0 ? parsedBudget : parsedTotalCredits,
+        totalCredits:
+          creditUnit === "usd" && totalCredits.trim() === "" ? parsedBudget : parsedTotalCredits,
         usedCreditsManualOffset: parsedCredOffset,
         usedUsdManualOffset: parsedUsdOffset,
-        notes: notes.trim() || undefined,
+        expiresAt: expiresAt.trim(),
+        notes: notes.trim(),
         clearLiveSnapshot: clearLiveSnapshot || undefined,
       })
       onClose()
@@ -360,6 +363,17 @@ export function ServiceBudgetModal({
                   value={usedUsdOffset}
                   onChange={(e) => setUsedUsdOffset(e.target.value)}
                   title="Add subscription fee or external USD spend outside workspace tracking"
+                />
+              </div>
+
+              <div className="field">
+                <label>Credit Expiry Date (optional)</label>
+                <input
+                  className="input"
+                  type="date"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
+                  title="Optional credit grant expiration date for countdown alerts"
                 />
               </div>
 

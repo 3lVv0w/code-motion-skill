@@ -52,7 +52,7 @@ export const FONT_SPECS = [
 ]
 // Text that covers the scripts on screen, so the right font files load.
 export const FONT_SAMPLE = "AaZz09 © ติดตั้งอนุมัติ กดติดตามสงวนลิขสิทธิ์"
-export const LOGO = "images/logos/kmvsd-motion-logo.png"
+export const LOGO = readEnv("REMOTION_LOGO_PATH") ?? ""
 
 export type BrandLanguage = "en" | "th" | "auto"
 export type CtaPosition = "auto" | "top-right" | "top-center" | "bottom-center"
@@ -63,7 +63,7 @@ export interface SocialAccount {
   short: string
   /** Platform display name (e.g. "YouTube", "Instagram", "Facebook") */
   platform: string
-  /** Account handle or slug shown on video (e.g. "@KMVSD", "@krseisenh") */
+  /** Account handle or slug shown on video (e.g. "@yourchannel", "@yourhandle") */
   handle: string
   /** Full profile URL used in YouTube descriptions & social metadata */
   url: string
@@ -136,40 +136,49 @@ function parseNumber(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
+function buildEnvSocialAccount(
+  short: string,
+  platform: string,
+  handleKey: string,
+  urlKey: string,
+  deriveUrl: (handle: string) => string
+): SocialAccount | null {
+  const handle = readEnv(handleKey) ?? ""
+  const url = readEnv(urlKey) ?? (handle ? deriveUrl(handle) : "")
+  if (!handle && !url) return null
+  return { short, platform, handle, url }
+}
+
 const DEFAULT_SOCIAL_ACCOUNTS: SocialAccount[] = [
-  {
-    short: "YT",
-    platform: "YouTube",
-    handle: readEnv("REMOTION_YOUTUBE_HANDLE") ?? "@KMVSD",
-    url: readEnv("REMOTION_YOUTUBE_URL") ?? "https://www.youtube.com/@KMVSD",
-  },
-  {
-    short: "TT",
-    platform: "TikTok",
-    handle: readEnv("REMOTION_TIKTOK_HANDLE") ?? "@kmvsd.motion",
-    url: readEnv("REMOTION_TIKTOK_URL") ?? "https://www.tiktok.com/@kmvsd.motion",
-  },
-  {
-    short: "IG",
-    platform: "Instagram",
-    handle: readEnv("REMOTION_INSTAGRAM_HANDLE") ?? "@krseisenh",
-    url: readEnv("REMOTION_INSTAGRAM_URL") ?? "https://www.instagram.com/krseisenh/",
-  },
-  {
-    short: "FB",
-    platform: "Facebook",
-    handle: readEnv("REMOTION_FACEBOOK_HANDLE") ?? "krseisenh.m.vivek",
-    url: readEnv("REMOTION_FACEBOOK_URL") ?? "https://www.facebook.com/krseisenh.m.vivek/",
-  },
-]
+  buildEnvSocialAccount("YT", "YouTube", "REMOTION_YOUTUBE_HANDLE", "REMOTION_YOUTUBE_URL", (h) => {
+    const clean = h.startsWith("@") ? h : `@${h}`
+    return `https://www.youtube.com/${clean}`
+  }),
+  buildEnvSocialAccount("TT", "TikTok", "REMOTION_TIKTOK_HANDLE", "REMOTION_TIKTOK_URL", (h) => {
+    const clean = h.startsWith("@") ? h : `@${h}`
+    return `https://www.tiktok.com/${clean}`
+  }),
+  buildEnvSocialAccount("IG", "Instagram", "REMOTION_INSTAGRAM_HANDLE", "REMOTION_INSTAGRAM_URL", (h) => {
+    const bare = h.replace(/^@+/, "")
+    return `https://www.instagram.com/${bare}/`
+  }),
+  buildEnvSocialAccount("FB", "Facebook", "REMOTION_FACEBOOK_HANDLE", "REMOTION_FACEBOOK_URL", (h) => {
+    const bare = h.replace(/^@+/, "")
+    return `https://www.facebook.com/${bare}/`
+  }),
+].filter((a): a is SocialAccount => a !== null)
 
 // Default branding overlay applied automatically to every rendered video via VideoCanvas.
-// Customize directly here or via REMOTION_* variables in examples/tutorial/.env.
+// Customize via REMOTION_* variables in examples/tutorial/.env.
 export const BRAND: BrandConfig = {
   enabled: parseBool(readEnv("REMOTION_BRAND_ENABLED"), true),
-  copyrightOwner: readEnv("REMOTION_COPYRIGHT_OWNER") ?? "KMVSD",
-  copyrightYear: readEnv("REMOTION_COPYRIGHT_YEAR") ?? "2026",
-  socialHandle: readEnv("REMOTION_SOCIAL_HANDLE") ?? "@KMVSD",
+  copyrightOwner: readEnv("REMOTION_COPYRIGHT_OWNER") ?? "",
+  copyrightYear: readEnv("REMOTION_COPYRIGHT_YEAR") ?? String(new Date().getFullYear()),
+  socialHandle:
+    readEnv("REMOTION_SOCIAL_HANDLE") ??
+    readEnv("REMOTION_YOUTUBE_HANDLE") ??
+    readEnv("REMOTION_TIKTOK_HANDLE") ??
+    "",
   platforms: (readEnv("REMOTION_SOCIAL_PLATFORMS") ?? "YouTube,TikTok,Instagram,Facebook")
     .split(",")
     .map((s) => s.trim())

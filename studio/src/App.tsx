@@ -750,8 +750,8 @@ export function App() {
             data-tooltip={`Budget & Credits · ${
               sb.remainingBudgetUsd < 0
                 ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates)} over`
-                : `${formatCost(sb.remainingBudgetUsd, state.costRates)} left`
-            } (${sb.budgetUsedPct}% used)`}
+                : `${formatCost(sb.remainingBudgetUsd, state.costRates)} budget left`
+            } · Credits ${formatCost(sb.creditsSummary.remainingCreditPoolUsd, state.costRates)} / ${formatCost(sb.creditsSummary.totalCreditPoolUsd, state.costRates)}`}
             onClick={() => setView("budget")}
           >
             <IconWallet size={16} />

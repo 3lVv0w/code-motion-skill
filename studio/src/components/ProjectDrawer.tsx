@@ -79,7 +79,7 @@ const CHECKLIST_LABELS: Array<{ key: keyof ReviewChecklist; label: string }> = [
   { key: "ctaAndSeries", label: "CTA, Poll & Series Cliffhanger" },
   { key: "syntheticDisclosureReviewed", label: "YT Synthetic Media Disclosure Checked" },
   { key: "originalVoiceAndScript", label: "Human Script & Non-Generic Voiceover" },
-  { key: "channelUnique", label: "Unique to Target Channel (@KMVSD vs @kmvsd.motion)" },
+  { key: "channelUnique", label: "Unique to Target Channel (no cross-channel duplicate upload)" },
 ]
 
 export function ProjectDrawer({
@@ -1264,7 +1264,7 @@ export function ProjectDrawer({
                       className="input"
                       value={series}
                       onChange={(e) => setSeries(e.target.value)}
-                      placeholder="KMVSD / เงาอีสาน"
+                      placeholder="My Series / Season 1"
                     />
                   </div>
                   <div className="field">

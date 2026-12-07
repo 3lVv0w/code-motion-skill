@@ -1,5 +1,5 @@
 import { Composition } from "remotion"
-import { FPS, HEIGHT, SAMPLE_RATE, WIDTH } from "./config"
+import { BRAND, FPS, HEIGHT, LOGO, SAMPLE_RATE, WIDTH } from "./config"
 import { ThumbnailCanvas, type ThumbnailCanvasProps } from "./ThumbnailCanvas"
 import { VideoCanvas } from "./VideoCanvas"
 import { VIDEOS, type Variant } from "./videos"
@@ -28,9 +28,9 @@ const DEFAULT_THUMB_PROPS: ThumbnailCanvasProps = {
   title: "CODE YOUR VIDEOS",
   subtitle: "60 FPS Canvas + Web Audio",
   badge: "EP. 01",
-  handle: "@kmvsd.motion",
+  handle: BRAND.socialHandle,
   theme: "neon-cyan",
-  logoPath: "images/logos/kmvsd-motion-logo.png",
+  logoPath: LOGO,
   showSafeGrid: false,
   variant: {},
   width: WIDTH,

@@ -26,8 +26,13 @@ export function normalizeYouTubeHandle(raw: string | undefined): {
   channelUrl: string
   channelIdDirect?: string
 } {
-  const fallback = "@KMVSD"
-  const input = (raw || "").trim() || fallback
+  const input = (raw || "").trim()
+  if (!input) {
+    return {
+      handle: "",
+      channelUrl: "",
+    }
+  }
 
   // Direct UC... channel ID
   if (/^UC[a-zA-Z0-9_-]{22}$/.test(input)) {
@@ -454,7 +459,7 @@ const STOP_WORDS = new Set([
   "the", "and", "for", "with", "this", "that", "from", "into", "your", "you", "how",
   "why", "what", "when", "where", "who", "are", "was", "were", "have", "has", "not",
   "but", "all", "can", "will", "just", "more", "about", "shorts", "short", "video",
-  "videos", "youtube", "loop", "vertical", "square", "code", "motion", "kmvsd", "every",
+  "videos", "youtube", "loop", "vertical", "square", "code", "motion", "every",
   "one", "two", "minutes", "minute", "seconds", "second", "explained",
 ])
 
@@ -696,10 +701,17 @@ export async function syncYouTubeChannel(
   loadWorkspaceEnv(repoRoot)
   const rawTarget =
     requestedHandleOrUrl?.trim() ||
-    studioData.youtubeSync?.handle ||
-    process.env.REMOTION_YOUTUBE_URL ||
-    process.env.REMOTION_YOUTUBE_HANDLE ||
-    "@KMVSD"
+    studioData.channelSyncs?.yt?.handle?.trim() ||
+    studioData.youtubeSync?.handle?.trim() ||
+    process.env.REMOTION_YOUTUBE_URL?.trim() ||
+    process.env.REMOTION_YOUTUBE_HANDLE?.trim() ||
+    ""
+
+  if (!rawTarget) {
+    throw new Error(
+      "No YouTube channel configured. Enter your YouTube @handle or channel URL in Channel Hub, or set REMOTION_YOUTUBE_HANDLE in examples/tutorial/.env."
+    )
+  }
 
   const { handle, channelUrl, channelIdDirect } = normalizeYouTubeHandle(rawTarget)
   const auth = await getYouTubeApiAuth(repoRoot)

@@ -2255,6 +2255,34 @@ a:hover {
   gap: 8px;
 }
 
+.credit-breakdown-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.credit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.credit-chip strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.credit-chip .muted {
+  color: var(--ink-muted);
+}
+
 .budget-burn-track {
   position: relative;
   height: 10px;

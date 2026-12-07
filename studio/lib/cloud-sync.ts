@@ -1143,7 +1143,7 @@ export function buildIntegrationChecks(
       label: "Video Brand Overlay",
       configured: true,
       source: process.env.REMOTION_COPYRIGHT_OWNER ? ".env" : "config.ts defaults",
-      detail: `${process.env.REMOTION_COPYRIGHT_OWNER || "KMVSD"} · ${process.env.REMOTION_SOCIAL_HANDLE || "@KMVSD"} · AI badge: ${process.env.REMOTION_AI_PLATFORM || "auto"}`,
+      detail: `${process.env.REMOTION_COPYRIGHT_OWNER || "Unset (set REMOTION_COPYRIGHT_OWNER)"} · ${process.env.REMOTION_SOCIAL_HANDLE || process.env.REMOTION_YOUTUBE_HANDLE || "Unset"} · AI badge: ${process.env.REMOTION_AI_PLATFORM || "auto"}`,
     },
   ]
 }

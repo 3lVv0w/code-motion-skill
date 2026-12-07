@@ -140,7 +140,7 @@ describe("scripts/music.ts pipeline helpers", () => {
     expect(inferPresetFromContext("cyberpunk coding hud", "flutter-2026")).toBe("tech")
     expect(inferPresetFromContext("chill study beats", "demo")).toBe("lofi")
     expect(inferPresetFromContext("epic WWII trailer", "wwii-history")).toBe("cinematic")
-    expect(inferPresetFromContext("fun tiktok intro", "kmvsd-motion-intro")).toBe("upbeat")
+    expect(inferPresetFromContext("fun tiktok intro", "channel-motion-intro")).toBe("upbeat")
 
     expect(
       resolveAutoProvider({ acestepHealthy: true, hfSpaceConfigured: true, hasGeminiKey: true, hasElevenLabsKey: true })
@@ -168,8 +168,8 @@ describe("scripts/music.ts pipeline helpers", () => {
       duration: 32,
       loop: true,
     })
-    const resolved = resolveMusicSpec("kmvsd-motion-intro-vertical", specFile, {}, 30, {})
-    expect(resolved.output).toBe("kmvsd-motion-intro-music.mp3")
+    const resolved = resolveMusicSpec("channel-motion-intro-vertical", specFile, {}, 30, {})
+    expect(resolved.output).toBe("channel-motion-intro-music.mp3")
     expect(resolved.preset).toBe("tech")
     expect(resolved.duration).toBe(32)
     expect(resolved.loop).toBe(true)

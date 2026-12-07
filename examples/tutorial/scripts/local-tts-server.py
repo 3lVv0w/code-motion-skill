@@ -11,7 +11,7 @@ Auto-routing (when model == "auto"):
   - Thai text ([\u0E00-\u0E7F]) -> F5-TTS-TH (`f5-tts-th`, zero-shot Thai voice cloning)
   - English / non-Thai text:
       * If `ref_audio` is provided OR `voice` matches a recorded sample in $LOCAL_TTS_VOICES_DIR
-        (e.g. `vivek`, `my-voice`, `narrator` — any non-Kokoro named voice):
+        (e.g. `creator`, `my-voice`, `narrator` — any non-Kokoro named voice):
         -> `mlx-audio` zero-shot voice cloning (Qwen3-TTS-12Hz-1.7B-Base-8bit on Apple Silicon)
       * Otherwise (preset Kokoro voice like `af_heart` or `default`):
         -> `mlx-audio` Kokoro-82M (fast preset narration)
@@ -21,7 +21,7 @@ Voice cloning files (shared by Thai F5-TTS-TH & English Qwen3-TTS):
   Drop a 4-10s mono 24kHz WAV + matching transcript TXT inside:
     $LOCAL_TTS_VOICES_DIR/<voice>.wav
     $LOCAL_TTS_VOICES_DIR/<voice>.txt
-  Example: default.wav + default.txt (or vivek.wav + vivek.txt, narrator.wav + narrator.txt).
+  Example: default.wav + default.txt (or creator.wav + creator.txt, narrator.wav + narrator.txt).
 """
 
 from __future__ import annotations

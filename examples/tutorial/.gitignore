@@ -3,15 +3,32 @@ out/
 .env
 *.env
 .env.*
+!.env.example
 .DS_Store
 .remotion/
 *.token.json
+*-token.json
+*-token.*.json
 .youtube-token.json
+.youtube-token.*.json
 .tiktok-token.json
+.tiktok-token.*.json
+.gdrive-token.json
 .x-token.json
 .linkedin-token.json
+.facebook-token.json
+.instagram-token.json
 .pipeline-state.json
+.studio-data.json
+.studio-secrets.json
+.aipass-quota.json
+.youtube-uploads.json
 client_secrets.json
+client_secret*.json
+*service-account*.json
+*.pem
+*.key
+reboost*.json
 
 # Generated media assets (never commit rendered audio or video)
 *.wav

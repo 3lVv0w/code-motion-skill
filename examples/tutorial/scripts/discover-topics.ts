@@ -945,7 +945,7 @@ export async function discoverTopics(opts: DiscoverOptions = {}): Promise<{
   const langMode: DiscoverLangMode = opts.lang ?? "auto"
   const aspect: AspectMode = opts.aspect ?? "both"
   const platforms = opts.platforms ?? resolveTargetPlatforms("yt,ig,tt,x,li", env)
-  const series = opts.series ?? "KMVSD"
+  const series = opts.series ?? (process.env.REMOTION_DEFAULT_SERIES?.trim() || "Series")
   const episodeStart = Math.max(1, opts.episodeStart ?? 1)
 
   const requestedSources =
@@ -1156,7 +1156,7 @@ Options:
   --query <keywords>     Optional comma/space-separated topic filter (e.g. "ai,postgres,rust")
   --lang <auto|en|th>    Language mode: auto keeps Thai for Thai blogs like somkiat.cc (default: auto)
   --provider <name>      auto | aipass | gemini | anthropic | openai | none (default: auto)
-  --series <name>        Series label for episodic badges (default: KMVSD)
+  --series <name>        Series label for episodic badges (default: REMOTION_DEFAULT_SERIES or "Series")
   --episode-start <N>    Starting episode number (default: 1)
   --aspect <mode>        9:16 | 16:9 | both (default: both)
   --platforms <list>     Default target platforms (default: yt,ig,tt,x,li)
@@ -1223,7 +1223,10 @@ async function main() {
     typeof flags.platforms === "string" ? flags.platforms : "yt,ig,tt,x,li",
     process.env
   )
-  const series = typeof flags.series === "string" ? flags.series : "KMVSD"
+  const series =
+    typeof flags.series === "string"
+      ? flags.series
+      : process.env.REMOTION_DEFAULT_SERIES?.trim() || "Series"
   const episodeStart = typeof flags["episode-start"] === "string" ? Number(flags["episode-start"]) || 1 : 1
   const query = typeof flags.query === "string" ? flags.query : undefined
   const outPath = typeof flags.out === "string" ? resolve(process.cwd(), flags.out) : DEFAULT_OUT_PATH

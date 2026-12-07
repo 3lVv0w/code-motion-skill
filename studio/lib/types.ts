@@ -16,12 +16,12 @@ export const PLATFORM_META: Record<
   PlatformCode,
   { name: string; short: string; color: string; handleHint: string }
 > = {
-  yt: { name: "YouTube", short: "YT", color: "#FF4D2E", handleHint: "@KMVSD" },
-  tt: { name: "TikTok", short: "TT", color: "#22D3EE", handleHint: "@kmvsd.motion" },
-  ig: { name: "Instagram", short: "IG", color: "#F472B6", handleHint: "@krseisenh" },
-  fb: { name: "Facebook", short: "FB", color: "#60A5FA", handleHint: "krseisenh.m.vivek" },
-  x: { name: "X / Twitter", short: "X", color: "#E5E7EB", handleHint: "@kmvsd" },
-  li: { name: "LinkedIn", short: "LI", color: "#38BDF8", handleHint: "LinkedIn" },
+  yt: { name: "YouTube", short: "YT", color: "#FF4D2E", handleHint: "@yourchannel" },
+  tt: { name: "TikTok", short: "TT", color: "#22D3EE", handleHint: "@yourhandle" },
+  ig: { name: "Instagram", short: "IG", color: "#F472B6", handleHint: "@yourhandle" },
+  fb: { name: "Facebook", short: "FB", color: "#60A5FA", handleHint: "yourpage" },
+  x: { name: "X / Twitter", short: "X", color: "#E5E7EB", handleHint: "@yourhandle" },
+  li: { name: "LinkedIn", short: "LI", color: "#38BDF8", handleHint: "your-profile" },
 }
 
 export const WORKFLOW_COLUMNS: Array<{
@@ -850,6 +850,8 @@ export interface ServiceBudgetConfig {
   liveSyncedAt?: string
   liveTier?: string
   liveNextResetAt?: string
+  /** Optional grant/credit expiration date (YYYY-MM-DD) */
+  expiresAt?: string
   notes?: string
   updatedAt?: string
 }
@@ -860,6 +862,32 @@ export interface ServiceBudgetSettings {
   alertThresholdPct: number
   cycleStartDate?: string
   services: Record<string, ServiceBudgetConfig>
+}
+
+export interface ServiceUsageBreakdownItem {
+  kind: "llm" | "tts" | "music" | "other"
+  label: string
+  units: string
+  spendUsd: number
+}
+
+export interface CreditMetricsSummary {
+  totalCreditPoolUsd: number
+  usedCreditPoolUsd: number
+  remainingCreditPoolUsd: number
+  creditPoolUsedPct: number
+  geminiPoolUsd: number
+  geminiUsedUsd: number
+  geminiRemainingUsd: number
+  geminiUsedPct: number
+  geminiLlmTokens: number
+  geminiLlmSpendUsd: number
+  geminiTtsChars: number
+  geminiTtsSpendUsd: number
+  geminiLyriaMinutes: number
+  geminiLyriaSpendUsd: number
+  meteredServicesCount: number
+  estCreditRunwayVideos: number | null
 }
 
 export interface ServiceUsageRow {
@@ -893,6 +921,8 @@ export interface ServiceUsageRow {
   liveSyncedAt?: string
   liveTier?: string
   liveNextResetAt?: string
+  expiresAt?: string
+  usageBreakdown?: ServiceUsageBreakdownItem[]
   notes?: string
 }
 
@@ -909,6 +939,7 @@ export interface ServiceBudgetSummary {
   estRemainingVideos: number | null
   warningServicesCount: number
   criticalServicesCount: number
+  creditsSummary: CreditMetricsSummary
   services: ServiceUsageRow[]
 }
 

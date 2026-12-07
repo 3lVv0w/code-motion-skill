@@ -18,17 +18,17 @@ import {
 
 describe("youtube-reboost-lib", () => {
   test("extractYouTubeVideoId parses raw IDs and YouTube URLs", () => {
-    expect(extractYouTubeVideoId("OeyJQUwUpLU")).toBe("OeyJQUwUpLU")
-    expect(extractYouTubeVideoId("https://youtu.be/CsFAqF3snLc")).toBe("CsFAqF3snLc")
-    expect(extractYouTubeVideoId("https://www.youtube.com/watch?v=kyeQMxUMOl8&t=12")).toBe("kyeQMxUMOl8")
-    expect(extractYouTubeVideoId("https://studio.youtube.com/video/M_P-KbJwINc/edit")).toBe("M_P-KbJwINc")
-    expect(extractYouTubeVideoId("https://www.youtube.com/shorts/o37SDdNRxhw")).toBe("o37SDdNRxhw")
+    expect(extractYouTubeVideoId("DEMO_VID_01")).toBe("DEMO_VID_01")
+    expect(extractYouTubeVideoId("https://youtu.be/DEMO_VID_02")).toBe("DEMO_VID_02")
+    expect(extractYouTubeVideoId("https://www.youtube.com/watch?v=DEMO_VID_03&t=12")).toBe("DEMO_VID_03")
+    expect(extractYouTubeVideoId("https://studio.youtube.com/video/DEMO_VID_04/edit")).toBe("DEMO_VID_04")
+    expect(extractYouTubeVideoId("https://www.youtube.com/shorts/DEMO_VID_05")).toBe("DEMO_VID_05")
     expect(extractYouTubeVideoId("invalid")).toBeNull()
   })
 
   test("cleanYouTubeTags deduplicates, trims, and respects 500-char cap", () => {
-    const cleaned = cleanYouTubeTags("  Flutter , flutter,  สอน   Flutter , , FVM , kmvsd ")
-    expect(cleaned).toEqual(["Flutter", "สอน Flutter", "FVM", "kmvsd"])
+    const cleaned = cleanYouTubeTags("  Flutter , flutter,  สอน   Flutter , , FVM , demo ")
+    expect(cleaned).toEqual(["Flutter", "สอน Flutter", "FVM", "demo"])
 
     const huge = Array.from({ length: 80 }, (_, i) => `flutter tutorial keyword number ${i}`)
     const capped = cleanYouTubeTags(huge)
@@ -51,11 +51,11 @@ describe("youtube-reboost-lib", () => {
       defaultAudioLanguage: "th",
     }
     const longTitle = "วิธีอัปเกรดและดาวน์เกรด Flutter ".repeat(10)
-    const payload = buildVideoSnippetUpdatePayload("OeyJQUwUpLU", existing, {
+    const payload = buildVideoSnippetUpdatePayload("DEMO_VID_01", existing, {
       title: longTitle,
       tags: ["flutter", "Flutter", "สอน flutter"],
     })
-    expect(payload.id).toBe("OeyJQUwUpLU")
+    expect(payload.id).toBe("DEMO_VID_01")
     expect(payload.snippet.categoryId).toBe("27")
     expect(payload.snippet.defaultLanguage).toBe("th")
     expect(payload.snippet.defaultAudioLanguage).toBe("th")
@@ -99,23 +99,23 @@ describe("youtube-reboost-lib", () => {
   test("parseReboostManifest resolves relative thumbnails and playlists", () => {
     const manifest = parseReboostManifest(
       {
-        channel: "kmvsd",
+        channel: "default",
         videos: [
           {
-            url: "https://youtu.be/OeyJQUwUpLU",
+            url: "https://youtu.be/DEMO_VID_01",
             title: "วิธีอัปเกรดและดาวน์เกรด Flutter | Flutter EP3",
             tags: "flutter, Flutter, สอน flutter",
             thumbnail: "./thumbs/ep3.jpg",
           },
         ],
         playlists: {
-          create: [{ title: "KKP Flutter Meetup 2024", privacyStatus: "public" }],
-          update: [{ playlistId: "PL3s6Odp1p6uxU70G7yUAYWYAENQ81Uvpx", title: "สอน Flutter ภาษาไทย" }],
+          create: [{ title: "Flutter Community Meetup", privacyStatus: "public" }],
+          update: [{ playlistId: "PL_DEMO_PLAYLIST_000001", title: "สอน Flutter ภาษาไทย" }],
           move: [
             {
-              fromPlaylistId: "PL3s6Odp1p6uxU70G7yUAYWYAENQ81Uvpx",
-              toPlaylistTitle: "KKP Flutter Meetup 2024",
-              videoIds: ["https://youtu.be/9aNw4N0rdpw", "lL20gUqDXzk"],
+              fromPlaylistId: "PL_DEMO_PLAYLIST_000001",
+              toPlaylistTitle: "Flutter Community Meetup",
+              videoIds: ["https://youtu.be/DEMO_VID_11", "DEMO_VID_12"],
             },
           ],
         },
@@ -123,19 +123,19 @@ describe("youtube-reboost-lib", () => {
       "/tmp/reboost-base"
     )
 
-    expect(manifest.channel).toBe("kmvsd")
+    expect(manifest.channel).toBe("default")
     expect(manifest.videos).toHaveLength(1)
-    expect(manifest.videos[0]!.videoId).toBe("OeyJQUwUpLU")
+    expect(manifest.videos[0]!.videoId).toBe("DEMO_VID_01")
     expect(manifest.videos[0]!.thumbnail).toBe("/tmp/reboost-base/thumbs/ep3.jpg")
     expect(manifest.videos[0]!.tags).toEqual(["flutter", "สอน flutter"])
-    expect(manifest.playlists?.move?.[0]!.videoIds).toEqual(["9aNw4N0rdpw", "lL20gUqDXzk"])
+    expect(manifest.playlists?.move?.[0]!.videoIds).toEqual(["DEMO_VID_11", "DEMO_VID_12"])
   })
 
   test("auditVideoForReboost prioritizes evergreen videos and skips obsolete migrations", () => {
     const ep3 = auditVideoForReboost({
-      videoId: "OeyJQUwUpLU",
+      videoId: "DEMO_VID_01",
       title: "Flutter Learning EP3: Flutter Upgrade Flutter Downgrade",
-      description: "Free Content for Thailand Flutter Developer Community",
+      description: "Free Content for Flutter Developer Community",
       tags: ["flutter", "thailand"],
       durationSec: 1326,
       views: 1588,
@@ -150,7 +150,7 @@ describe("youtube-reboost-lib", () => {
     expect(codes).toContain("missing-chapters")
 
     const ep5 = auditVideoForReboost({
-      videoId: "vFzqvFAi3n0",
+      videoId: "DEMO_VID_05",
       title: "Flutter Learning EP5: Migrate existing application to sound null safety",
       description: "Null safety migration guide",
       tags: ["flutter"],
@@ -165,6 +165,6 @@ describe("youtube-reboost-lib", () => {
     const report = formatReboostAuditReport([ep3, ep5])
     expect(report).toContain("HIGH")
     expect(report).toContain("SKIP")
-    expect(report).toContain("OeyJQUwUpLU")
+    expect(report).toContain("DEMO_VID_01")
   })
 })

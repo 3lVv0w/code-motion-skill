@@ -366,7 +366,11 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
   const palette = resolvePalette(style)
   const id = input.id ? slugifyTopic(input.id) : slugifyTopic(input.topic)
   const facts = (input.facts || []).map((f) => f.trim()).filter(Boolean)
-  const handle = process.env.REMOTION_TIKTOK_HANDLE?.trim() || "@kmvsd.motion"
+  const handle =
+    process.env.REMOTION_TIKTOK_HANDLE?.trim() ||
+    process.env.REMOTION_SOCIAL_HANDLE?.trim() ||
+    process.env.REMOTION_YOUTUBE_HANDLE?.trim() ||
+    ""
 
   const ai = detectAiPlatform({
     override: input.aiPlatform,
@@ -825,7 +829,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
     highlightWords,
     series: input.series || input.episode
       ? {
-          name: input.series || "KMVSD",
+          name: input.series || process.env.REMOTION_DEFAULT_SERIES?.trim() || "Series",
           episode: input.episode || 1,
           nextTitle: input.nextTitle,
         }
@@ -1889,7 +1893,7 @@ Options:
   --ai-platform <id>       Override AI platform badge/hashtag (gemini|claude|codex|cursor|...|auto|none)
   --facts "<f1|f2|f3>"     Pipe-separated facts or product selling points
   --tags "<a,b,c>"         Comma-separated SEO tags
-  --series "<name>"        Series name for episode badge (e.g. "KMVSD")
+  --series "<name>"        Series name for episode badge (e.g. "Tech Stories")
   --episode <n>            Episode number
   --next-title "<title>"   Cliffhanger next episode title
   --brand "<name>"         [ad] Brand / advertiser name

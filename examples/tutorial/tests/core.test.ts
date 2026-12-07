@@ -1109,6 +1109,7 @@ describe("brandOverlay & social footer", () => {
       t: 0,
       width: 1280,
       height: 720,
+      config: { copyrightOwner: "Demo Studio", copyrightYear: "2026" },
     })
     expect(enEarly.enabled).toBe(true)
     expect(enEarly.lang).toBe("en")
@@ -1117,22 +1118,49 @@ describe("brandOverlay & social footer", () => {
     expect(enEarly.ctaActive).toBe(false)
     expect(enEarly.ctaPosition).toBe("top-right")
 
+    const demoAccounts = [
+      { short: "YT", platform: "YouTube", handle: "@DemoChannel", url: "https://www.youtube.com/@DemoChannel" },
+      { short: "TT", platform: "TikTok", handle: "@demo.motion", url: "https://www.tiktok.com/@demo.motion" },
+      { short: "IG", platform: "Instagram", handle: "@demo.ig", url: "https://www.instagram.com/demo.ig/" },
+      { short: "FB", platform: "Facebook", handle: "demo.page", url: "https://www.facebook.com/demo.page/" },
+    ]
     const enLate = resolveBrandOverlay({
       id: "tutorial",
       duration: 34,
       t: 31.5,
       width: 1280,
       height: 720,
+      config: {
+        copyrightOwner: "Demo Studio",
+        copyrightYear: "2026",
+        socialHandle: "@DemoChannel",
+        socialAccounts: demoAccounts,
+      },
     })
     expect(enLate.ctaActive).toBe(true)
     expect(enLate.ctaEnter).toBeGreaterThan(0.9)
     expect(enLate.ctaHeadline).toContain("Subscribe")
-    const expectedYtHandle = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
-    expect(enLate.ctaSubtext).toContain(`YT ${expectedYtHandle}`)
-    expect(enLate.ctaSubtext).toContain("TT @kmvsd.motion")
-    expect(enLate.ctaSubtext).toContain("IG @krseisenh")
-    expect(enLate.ctaSubtext).toContain("FB krseisenh.m.vivek")
-    expect(enLate.copyrightText).toContain("KMVSD")
+    expect(enLate.ctaSubtext).toContain("YT @DemoChannel")
+    expect(enLate.ctaSubtext).toContain("TT @demo.motion")
+    expect(enLate.ctaSubtext).toContain("IG @demo.ig")
+    expect(enLate.ctaSubtext).toContain("FB demo.page")
+    expect(enLate.copyrightText).toContain("Demo Studio")
+
+    // Unconfigured workspace omits personal copyright owner and handles cleanly
+    const unconfigured = resolveBrandOverlay({
+      id: "tutorial",
+      duration: 34,
+      t: 31.5,
+      width: 1280,
+      height: 720,
+      config: {
+        copyrightOwner: "",
+        socialHandle: "",
+        socialAccounts: [],
+      },
+    })
+    expect(unconfigured.copyrightText).toBe("")
+    expect(unconfigured.showCopyright).toBe(false)
 
     const thVert = resolveBrandOverlay({
       id: "isan-ghost-ep01-vertical",
@@ -1140,6 +1168,10 @@ describe("brandOverlay & social footer", () => {
       t: 58,
       width: 1080,
       height: 1920,
+      config: {
+        copyrightOwner: "Demo Studio",
+        socialAccounts: demoAccounts,
+      },
     })
     expect(thVert.lang).toBe("th")
     expect(thVert.copyrightText).toContain("สงวนลิขสิทธิ์")
@@ -1199,6 +1231,7 @@ describe("brandOverlay & social footer", () => {
       t: 2,
       width: 1280,
       height: 720,
+      brand: { copyrightOwner: "Demo Studio", socialHandle: "@demo" },
     })
     expect(drawnEarly.some((s) => s.includes("©"))).toBe(true)
     expect(drawnEarly.some((s) => s.includes("Subscribe"))).toBe(false)
@@ -1231,7 +1264,7 @@ describe("brandOverlay & social footer", () => {
       t: 25,
       width: 1080,
       height: 1080,
-      brand: { attribution: "Imagery © Esri" },
+      brand: { copyrightOwner: "Demo Studio", attribution: "Imagery © Esri" },
     })
     expect(drawnSquare.some((s) => s.includes("©"))).toBe(true)
     expect(drawnSquare.some((s) => s.includes("Imagery © Esri"))).toBe(true)
@@ -1239,21 +1272,59 @@ describe("brandOverlay & social footer", () => {
   })
 
   test("appendBrandFooter adds adaptive copyright and Subscribe/Follow invite without duplication", () => {
-    const expectedYtUrl = process.env.REMOTION_YOUTUBE_URL?.trim() || "https://www.youtube.com/@KMVSD"
-    const expectedYtHandle = process.env.REMOTION_YOUTUBE_HANDLE?.trim() || "@KMVSD"
-    const defaultYt = appendBrandFooter("Default accounts check.", "youtube")
-    expect(defaultYt).toContain(expectedYtUrl)
-    expect(defaultYt).toContain("https://www.tiktok.com/@kmvsd.motion")
-    expect(defaultYt).toContain("https://www.instagram.com/krseisenh/")
-    expect(defaultYt).toContain("https://www.facebook.com/krseisenh.m.vivek/")
-    expect(defaultYt).toContain("© 2026 KMVSD")
+    const envKeys = [
+      "REMOTION_COPYRIGHT_OWNER",
+      "REMOTION_COPYRIGHT_YEAR",
+      "REMOTION_SOCIAL_HANDLE",
+      "REMOTION_YOUTUBE_CHANNEL",
+      "REMOTION_YOUTUBE_HANDLE",
+      "REMOTION_YOUTUBE_URL",
+      "REMOTION_TIKTOK_HANDLE",
+      "REMOTION_TIKTOK_URL",
+      "REMOTION_INSTAGRAM_HANDLE",
+      "REMOTION_INSTAGRAM_URL",
+      "REMOTION_FACEBOOK_HANDLE",
+      "REMOTION_FACEBOOK_URL",
+    ] as const
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]))
+    try {
+      // 1. Empty env produces clean generic footer with zero hardcoded personal data
+      for (const k of envKeys) delete process.env[k]
+      const cleanYt = appendBrandFooter("Clean env check.", "youtube", { aiPlatform: "none" })
+      expect(cleanYt).toContain("Subscribe")
+      expect(cleanYt).not.toContain("©")
 
-    // Instagram / TikTok / Facebook footers stay platform-native (no competitor handles)
-    const defaultIg = appendBrandFooter("Default accounts check.", "instagram")
-    expect(defaultIg).toContain("@krseisenh")
-    expect(defaultIg).not.toContain(`YT: ${expectedYtHandle}`)
-    expect(defaultIg).not.toContain("TT: @kmvsd.motion")
-    expect(defaultIg).not.toContain("FB: krseisenh.m.vivek")
+      // 2. User-configured env produces their own handles & copyright
+      process.env.REMOTION_COPYRIGHT_OWNER = "Demo Studio"
+      process.env.REMOTION_COPYRIGHT_YEAR = "2026"
+      process.env.REMOTION_YOUTUBE_HANDLE = "@DemoChannel"
+      process.env.REMOTION_YOUTUBE_URL = "https://www.youtube.com/@DemoChannel"
+      process.env.REMOTION_TIKTOK_HANDLE = "@demo.motion"
+      process.env.REMOTION_TIKTOK_URL = "https://www.tiktok.com/@demo.motion"
+      process.env.REMOTION_INSTAGRAM_HANDLE = "@demo.ig"
+      process.env.REMOTION_INSTAGRAM_URL = "https://www.instagram.com/demo.ig/"
+      process.env.REMOTION_FACEBOOK_HANDLE = "demo.page"
+      process.env.REMOTION_FACEBOOK_URL = "https://www.facebook.com/demo.page/"
+
+      const defaultYt = appendBrandFooter("Default accounts check.", "youtube")
+      expect(defaultYt).toContain("https://www.youtube.com/@DemoChannel")
+      expect(defaultYt).toContain("https://www.tiktok.com/@demo.motion")
+      expect(defaultYt).toContain("https://www.instagram.com/demo.ig/")
+      expect(defaultYt).toContain("https://www.facebook.com/demo.page/")
+      expect(defaultYt).toContain("© 2026 Demo Studio")
+
+      // Instagram / TikTok / Facebook footers stay platform-native (no competitor handles)
+      const defaultIg = appendBrandFooter("Default accounts check.", "instagram")
+      expect(defaultIg).toContain("@demo.ig")
+      expect(defaultIg).not.toContain("YT: @DemoChannel")
+      expect(defaultIg).not.toContain("TT: @demo.motion")
+      expect(defaultIg).not.toContain("FB: demo.page")
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k]
+        else process.env[k] = saved[k]
+      }
+    }
 
     const enDesc = appendBrandFooter("A quick explainer about time zones.", "youtube", {
       copyrightOwner: "Acme Studio",

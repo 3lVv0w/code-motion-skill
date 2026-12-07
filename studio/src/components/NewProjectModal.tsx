@@ -32,7 +32,7 @@ export function NewProjectModal({ styles, initialDate, onClose, onSubmit }: Prop
   const [id, setId] = useState("")
   const [style, setStyle] = useState("wireframe")
   const [lang, setLang] = useState<"en" | "th" | "bilingual">("en")
-  const [series, setSeries] = useState("KMVSD")
+  const [series, setSeries] = useState("")
   const [episode, setEpisode] = useState("")
   const [hookText, setHookText] = useState("")
   const [notes, setNotes] = useState("")
@@ -198,7 +198,7 @@ export function NewProjectModal({ styles, initialDate, onClose, onSubmit }: Prop
               <label>Series Name</label>
               <input
                 className="input"
-                placeholder="KMVSD / เงาอีสาน S3"
+                placeholder="My Series / Season 1"
                 value={series}
                 onChange={(e) => setSeries(e.target.value)}
               />

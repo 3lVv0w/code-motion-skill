@@ -45,13 +45,13 @@ describe("Automated Generation & Multi-Platform Social Pipeline", () => {
     expect(truncated.endsWith("…")).toBe(true)
 
     const withFooter = appendBrandFooter("Quick 30s explainer on DNS routing #tech", "x", {
-      copyrightOwner: "KMVSD",
+      copyrightOwner: "Demo Studio",
       copyrightYear: "2026",
-      socialHandle: "@kmvsd",
+      socialHandle: "@demostudio",
       lang: "en",
     })
     expect(withFooter.length).toBeLessThanOrEqual(280)
-    expect(withFooter).toContain("Follow @kmvsd")
+    expect(withFooter).toContain("Follow @demostudio")
 
     const chunks = planByteChunks(10 * 1024 * 1024, 4 * 1024 * 1024)
     expect(chunks).toEqual([
@@ -119,7 +119,7 @@ describe("Automated Generation & Multi-Platform Social Pipeline", () => {
       topic: "How DNS Works in 20ms",
       style: "wireframe",
       facts: ["Resolver cache hits in 1ms", "Anycast routes to nearest root node"],
-      series: "KMVSD",
+      series: "Tech Stories",
       episode: 5,
     })
     expect(bp.beats.length).toBe(6)

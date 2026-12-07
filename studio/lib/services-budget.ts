@@ -3,6 +3,7 @@ import { loadWorkspaceEnv } from "./metrics"
 import type {
   CostRates,
   CostSummary,
+  CreditMetricsSummary,
   ProjectRecord,
   ServiceBillingCycle,
   ServiceBudgetConfig,
@@ -10,6 +11,7 @@ import type {
   ServiceBudgetSummary,
   ServiceCategory,
   ServiceCreditUnit,
+  ServiceUsageBreakdownItem,
   ServiceUsageRow,
 } from "./types"
 
@@ -284,6 +286,9 @@ export function sanitizeServiceBudgetConfig(
   if (typeof src.liveNextResetAt === "string" && src.liveNextResetAt.trim()) {
     out.liveNextResetAt = src.liveNextResetAt.trim()
   }
+  if (typeof src.expiresAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(src.expiresAt.trim())) {
+    out.expiresAt = src.expiresAt.trim()
+  }
 
   return out
 }
@@ -365,6 +370,12 @@ interface ServiceUsageAccumulator {
   rawUnits: number
   credits: number
   unitKind: string
+  llmTokens: number
+  llmSpendUsd: number
+  ttsChars: number
+  ttsSpendUsd: number
+  musicMinutes: number
+  musicSpendUsd: number
 }
 
 function getOrInitAcc(
@@ -380,6 +391,12 @@ function getOrInitAcc(
     rawUnits: 0,
     credits: 0,
     unitKind,
+    llmTokens: 0,
+    llmSpendUsd: 0,
+    ttsChars: 0,
+    ttsSpendUsd: 0,
+    musicMinutes: 0,
+    musicSpendUsd: 0,
   }
   map.set(id, created)
   return created
@@ -441,6 +458,8 @@ export function buildServiceBudgetSummary(
         acc.videos.add(p.id)
         acc.spendUsd += usdPerPart
         acc.rawUnits += charsPerPart
+        acc.ttsChars += charsPerPart
+        acc.ttsSpendUsd += usdPerPart
         if (targetId === "elevenlabs") {
           const mult = isElevenFlash ? 0.5 : 1.0
           const ratePer1k = config.services.elevenlabs?.creditsPer1kUnits ?? 1000
@@ -468,9 +487,12 @@ export function buildServiceBudgetSummary(
       acc.credits += tracks * creditsPerTrack
     } else if (mProv === "lyria") {
       const acc = getOrInitAcc(accMap, "gemini", "tokens/chars")
+      const lyriaMins = Math.max(0.5, (p.durationSec || 45) / 60) * Math.max(1, p.cost.musicRuns)
       acc.videos.add(p.id)
       acc.spendUsd += p.cost.musicUsd
       acc.credits += p.cost.musicUsd
+      acc.musicMinutes += lyriaMins
+      acc.musicSpendUsd += p.cost.musicUsd
     } else if (mProv === "elevenlabs") {
       const acc = getOrInitAcc(accMap, "elevenlabs", "chars")
       acc.videos.add(p.id)
@@ -497,6 +519,8 @@ export function buildServiceBudgetSummary(
         acc.videos.add(p.id)
         acc.spendUsd += ev.costUsd ?? 0
         acc.rawUnits += tokTotal
+        acc.llmTokens += tokTotal
+        acc.llmSpendUsd += ev.costUsd ?? 0
         acc.credits += prov === "aipass" ? tokTotal : ev.costUsd ?? 0
       }
     } else if (p.cost.aiUsd > 0 || p.cost.totalTokens > 0) {
@@ -511,6 +535,8 @@ export function buildServiceBudgetSummary(
         acc.videos.add(p.id)
         acc.spendUsd += p.cost.aiUsd
         acc.rawUnits += p.cost.totalTokens
+        acc.llmTokens += p.cost.totalTokens
+        acc.llmSpendUsd += p.cost.aiUsd
         acc.credits += aiProv === "aipass" ? p.cost.totalTokens : p.cost.aiUsd
       }
     }
@@ -624,7 +650,42 @@ export function buildServiceBudgetSummary(
             ? "units"
             : svc.creditUnit === "minutes"
               ? "min"
-              : "chars"
+              : svc.creditUnit === "credits" && svc.category !== "tts"
+                ? "credits"
+                : "chars"
+
+    const usageBreakdown: ServiceUsageBreakdownItem[] = []
+    if (acc) {
+      if (acc.llmTokens > 0 || acc.llmSpendUsd > 0) {
+        usageBreakdown.push({
+          kind: "llm",
+          label: "LLM",
+          units: formatUnitsCompact(acc.llmTokens, "tok"),
+          spendUsd: round4(acc.llmSpendUsd),
+        })
+      }
+      if (acc.ttsChars > 0 || acc.ttsSpendUsd > 0) {
+        usageBreakdown.push({
+          kind: "tts",
+          label: "TTS",
+          units: formatUnitsCompact(acc.ttsChars, "chars"),
+          spendUsd: round4(acc.ttsSpendUsd),
+        })
+      }
+      if (acc.musicMinutes > 0 || acc.musicSpendUsd > 0) {
+        usageBreakdown.push({
+          kind: "music",
+          label: id === "gemini" ? "Lyria" : "Music",
+          units: `${Math.round(acc.musicMinutes * 10) / 10} min`,
+          spendUsd: round4(acc.musicSpendUsd),
+        })
+      }
+    }
+
+    const trackedUnitsLabel =
+      id === "gemini" && usageBreakdown.length > 0
+        ? usageBreakdown.map((b) => `${b.label} ${b.units}`).join(" · ")
+        : formatUnitsCompact(trackedUnits, unitLabel)
 
     rows.push({
       id: svc.id,
@@ -640,7 +701,7 @@ export function buildServiceBudgetSummary(
       trackedVideosCount,
       trackedSpendUsd,
       trackedUnits,
-      trackedUnitsLabel: formatUnitsCompact(trackedUnits, unitLabel),
+      trackedUnitsLabel,
       trackedCredits,
       usedCreditsManualOffset: svc.usedCreditsManualOffset,
       usedUsdManualOffset: svc.usedUsdManualOffset,
@@ -657,9 +718,48 @@ export function buildServiceBudgetSummary(
       liveSyncedAt,
       liveTier,
       liveNextResetAt,
+      expiresAt: svc.expiresAt,
+      ...(usageBreakdown.length > 0 ? { usageBreakdown } : {}),
       notes: svc.notes,
     })
   }
+
+  // Aggregate USD credit pools & Gemini multi-modality credit burn metrics
+  let totalCreditPoolUsd = 0
+  let usedCreditPoolUsd = 0
+  let remainingCreditPoolUsd = 0
+  let meteredServicesCount = 0
+  for (const row of rows) {
+    if (!row.enabled) continue
+    if (row.creditUnit === "usd" && row.totalCredits > 0) {
+      totalCreditPoolUsd += row.totalCredits
+      usedCreditPoolUsd += row.usedCredits
+      remainingCreditPoolUsd += row.remainingCredits ?? Math.max(0, row.totalCredits - row.usedCredits)
+    } else if (row.creditUnit !== "usd" && row.totalCredits > 0) {
+      meteredServicesCount += 1
+    }
+  }
+  totalCreditPoolUsd = round4(totalCreditPoolUsd)
+  usedCreditPoolUsd = round4(usedCreditPoolUsd)
+  remainingCreditPoolUsd = round4(remainingCreditPoolUsd)
+  const creditPoolUsedPct =
+    totalCreditPoolUsd > 0
+      ? Math.min(999, Math.round((usedCreditPoolUsd / totalCreditPoolUsd) * 1000) / 10)
+      : 0
+
+  const geminiRow = rows.find((r) => r.id === "gemini")
+  const geminiAcc = accMap.get("gemini")
+  const geminiPoolUsd = round4(geminiRow?.creditUnit === "usd" ? geminiRow.totalCredits : 0)
+  const geminiUsedUsd = round4(geminiRow?.creditUnit === "usd" ? geminiRow.usedCredits : 0)
+  const geminiRemainingUsd = round4(
+    geminiRow?.creditUnit === "usd"
+      ? (geminiRow.remainingCredits ?? Math.max(0, geminiPoolUsd - geminiUsedUsd))
+      : 0
+  )
+  const geminiUsedPct =
+    geminiPoolUsd > 0
+      ? Math.min(999, Math.round((geminiUsedUsd / geminiPoolUsd) * 1000) / 10)
+      : 0
 
   // Include any unattributed custom/render/AI spend from CostSummary so Total Budget reflects actual studio spend
   const unattributedCatalogSpendUsd = Math.max(
@@ -679,6 +779,34 @@ export function buildServiceBudgetSummary(
   const avgCost = costSummary.avgCostPerVideoUsd
   const estRemainingVideos =
     avgCost > 0 && remainingBudgetUsd > 0 ? Math.floor(remainingBudgetUsd / avgCost) : null
+  const countedVideos = costSummary.paidVideosCount + costSummary.freeVideosCount
+  const avgApiCost =
+    countedVideos > 0 && costSummary.totalApiOnlyUsd > 0
+      ? costSummary.totalApiOnlyUsd / countedVideos
+      : avgCost
+  const estCreditRunwayVideos =
+    avgApiCost > 0 && remainingCreditPoolUsd > 0
+      ? Math.floor(remainingCreditPoolUsd / avgApiCost)
+      : null
+
+  const creditsSummary: CreditMetricsSummary = {
+    totalCreditPoolUsd,
+    usedCreditPoolUsd,
+    remainingCreditPoolUsd,
+    creditPoolUsedPct,
+    geminiPoolUsd,
+    geminiUsedUsd,
+    geminiRemainingUsd,
+    geminiUsedPct,
+    geminiLlmTokens: Math.round(geminiAcc?.llmTokens ?? 0),
+    geminiLlmSpendUsd: round4(geminiAcc?.llmSpendUsd ?? 0),
+    geminiTtsChars: Math.round(geminiAcc?.ttsChars ?? 0),
+    geminiTtsSpendUsd: round4(geminiAcc?.ttsSpendUsd ?? 0),
+    geminiLyriaMinutes: Math.round((geminiAcc?.musicMinutes ?? 0) * 10) / 10,
+    geminiLyriaSpendUsd: round4(geminiAcc?.musicSpendUsd ?? 0),
+    meteredServicesCount,
+    estCreditRunwayVideos,
+  }
 
   return {
     config,
@@ -693,6 +821,7 @@ export function buildServiceBudgetSummary(
     estRemainingVideos,
     warningServicesCount,
     criticalServicesCount,
+    creditsSummary,
     services: rows,
   }
 }

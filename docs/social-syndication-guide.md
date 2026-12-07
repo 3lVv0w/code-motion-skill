@@ -119,16 +119,20 @@ GEMINI_API_KEY=your_gemini_api_key
 # OPENAI_API_KEY=...
 
 # Copyright, Subscribe/Follow Overlay & Auto AI Platform Badge Defaults
-REMOTION_COPYRIGHT_OWNER=KMVSD
+REMOTION_COPYRIGHT_OWNER=Your Studio
 REMOTION_COPYRIGHT_YEAR=2026
-REMOTION_YOUTUBE_HANDLE=@KMVSD
-REMOTION_YOUTUBE_URL=https://www.youtube.com/@KMVSD
-REMOTION_TIKTOK_HANDLE=@kmvsd.motion
-REMOTION_TIKTOK_URL=https://www.tiktok.com/@kmvsd.motion
-REMOTION_INSTAGRAM_HANDLE=@krseisenh
-REMOTION_INSTAGRAM_URL=https://www.instagram.com/krseisenh/
-REMOTION_FACEBOOK_HANDLE=krseisenh.m.vivek
-REMOTION_FACEBOOK_URL=https://www.facebook.com/krseisenh.m.vivek/
+# Optional creator name used in YouTube description provenance footer
+# REMOTION_CREATOR_NAME=Your Name
+# Optional default logo path relative to examples/tutorial/public/
+# REMOTION_LOGO_PATH=images/logos/your-logo.png
+REMOTION_YOUTUBE_HANDLE=@yourchannel
+REMOTION_YOUTUBE_URL=https://www.youtube.com/@yourchannel
+REMOTION_TIKTOK_HANDLE=@yourhandle
+REMOTION_TIKTOK_URL=https://www.tiktok.com/@yourhandle
+REMOTION_INSTAGRAM_HANDLE=@yourhandle
+REMOTION_INSTAGRAM_URL=https://www.instagram.com/yourhandle/
+REMOTION_FACEBOOK_HANDLE=yourpage
+REMOTION_FACEBOOK_URL=https://www.facebook.com/yourpage/
 REMOTION_BRAND_LANG=auto
 # auto (detects active AI agent/IDE) | gemini | claude | codex | cursor | windsurf | copilot | antigravity | none
 REMOTION_AI_PLATFORM=auto

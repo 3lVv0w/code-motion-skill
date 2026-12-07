@@ -167,15 +167,15 @@ export const LOGO = "logo.svg"
 // Automatic copyright watermark + final-4s Subscribe/Follow social CTA (overridable via REMOTION_* in .env)
 export const BRAND = {
   enabled: true,
-  copyrightOwner: "KMVSD",
+  copyrightOwner: "Your Studio",
   copyrightYear: "2026",
-  socialHandle: "@KMVSD",
+  socialHandle: "@yourchannel",
   platforms: ["YouTube", "TikTok", "Instagram", "Facebook"],
   socialAccounts: [
-    { short: "YT", platform: "YouTube", handle: "@KMVSD", url: "https://www.youtube.com/@KMVSD" },
-    { short: "TT", platform: "TikTok", handle: "@kmvsd.motion", url: "https://www.tiktok.com/@kmvsd.motion" },
-    { short: "IG", platform: "Instagram", handle: "@krseisenh", url: "https://www.instagram.com/krseisenh/" },
-    { short: "FB", platform: "Facebook", handle: "krseisenh.m.vivek", url: "https://www.facebook.com/krseisenh.m.vivek/" },
+    { short: "YT", platform: "YouTube", handle: "@yourchannel", url: "https://www.youtube.com/@yourchannel" },
+    { short: "TT", platform: "TikTok", handle: "@yourhandle", url: "https://www.tiktok.com/@yourhandle" },
+    { short: "IG", platform: "Instagram", handle: "@yourhandle", url: "https://www.instagram.com/yourhandle/" },
+    { short: "FB", platform: "Facebook", handle: "yourpage", url: "https://www.facebook.com/yourpage/" },
   ],
   defaultLang: "auto" as const,
   ctaDurationSec: 4.0,
