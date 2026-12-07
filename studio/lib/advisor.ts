@@ -754,6 +754,7 @@ Existing catalog (${projects.length} projects): ${JSON.stringify(catalogDigest)}
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         generationConfig: { responseMimeType: "application/json", temperature: 0.7 },
       }),
+      signal: AbortSignal.timeout(60_000),
     })
     if (!res.ok) throw new Error(`Gemini API error (${res.status}): ${(await res.text()).slice(0, 200)}`)
     const json = (await res.json()) as {
@@ -764,7 +765,7 @@ Existing catalog (${projects.length} projects): ${JSON.stringify(catalogDigest)}
     const u = extractGeminiUsage(json)
     if (u) tokenUsage = { model, ...u }
   } else if (ai.provider === "anthropic") {
-    const model = process.env.ANTHROPIC_MODEL || "claude-3-5-sonnet-latest"
+    const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-20250514"
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -778,6 +779,7 @@ Existing catalog (${projects.length} projects): ${JSON.stringify(catalogDigest)}
         system: systemInstruction,
         messages: [{ role: "user", content: userPrompt }],
       }),
+      signal: AbortSignal.timeout(60_000),
     })
     if (!res.ok) throw new Error(`Anthropic API error (${res.status}): ${(await res.text()).slice(0, 200)}`)
     const json = (await res.json()) as {

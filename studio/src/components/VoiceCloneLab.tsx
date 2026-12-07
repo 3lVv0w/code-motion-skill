@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react"
 import type { LocalTtsServerStatus, LocalTtsVoiceRecord } from "../../lib/types"
 import { api } from "../api"
+import { formatBytes } from "../utils/format"
 
 interface Props {
   localTts: LocalTtsServerStatus
@@ -60,12 +61,6 @@ function pickSupportedRecorderMime(): string | undefined {
     "audio/ogg;codecs=opus",
   ]
   return candidates.find((m) => MediaRecorder.isTypeSupported(m))
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function sanitizeVoiceInput(raw: string): string {

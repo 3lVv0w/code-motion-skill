@@ -276,12 +276,14 @@ async function getValidAccessToken(channelArg?: string): Promise<string> {
         tokens.expiry_date = Date.now() + tokens.expires_in * 1000
         writeYouTubeTokenFile(tokenPath, tokens)
 
+        const escapeHtml = (s: string) =>
+          s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
         res.end(`
           <html>
             <body style="font-family: system-ui, sans-serif; text-align: center; padding: 60px; background: #0f0f0f; color: #fff;">
               <h1 style="color: #4ade80;">🎉 Authorization Successful!</h1>
-              <p style="font-size: 18px; color: #aaa;">YouTube channel profile <strong>${channelProfile.handle}</strong> saved to <code>${channelProfile.tokenFileName}</code>.</p>
+              <p style="font-size: 18px; color: #aaa;">YouTube channel profile <strong>${escapeHtml(channelProfile.handle)}</strong> saved to <code>${escapeHtml(channelProfile.tokenFileName)}</code>.</p>
               <p>You can close this tab and return to your terminal.</p>
             </body>
           </html>

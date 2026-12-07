@@ -190,7 +190,9 @@ async function run() {
 
   // 1. Start upload session
   console.log(`\n[Facebook] 1/3 Initializing Facebook Reels upload session...`)
-  const startRes = await fetch(`https://graph.facebook.com/v21.0/${pageId}/video_reels`, {
+  const startRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/video_reels`,
+    {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -232,7 +234,9 @@ async function run() {
     finishBody.scheduled_publish_time = scheduledUnix
   }
 
-  const finishRes = await fetch(`https://graph.facebook.com/v21.0/${pageId}/video_reels`, {
+  const finishRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/video_reels`,
+    {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(finishBody),

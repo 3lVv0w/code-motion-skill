@@ -166,12 +166,11 @@ export const api = {
     }
     return await res.blob()
   },
-  getPreviewAssets: (id: string, files: string[] = []) => {
-    const qs = files.length > 0 ? `?${files.map((f) => `file=${encodeURIComponent(f)}`).join("&")}` : ""
-    return requestJson<PreviewAssetsInfo>(
-      `/api/projects/${encodeURIComponent(id)}/preview-assets${qs}`
-    )
-  },
+  getPreviewAssets: (id: string, files: string[] = []) =>
+    requestJson<PreviewAssetsInfo>(`/api/projects/${encodeURIComponent(id)}/preview-assets`, {
+      method: "POST",
+      body: JSON.stringify({ files }),
+    }),
   createProject: (payload: {
     id?: string
     title: string

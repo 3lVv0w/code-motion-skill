@@ -16,7 +16,8 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { basename, extname, join, resolve } from "node:path"
+import { basename, extname, join, relative, resolve, sep } from "node:path"
+import { getContentType } from "./mime"
 import type { LocalTtsServerStatus, LocalTtsVoiceRecord } from "./types"
 
 const FALLBACK_PORT = 8880
@@ -625,14 +626,16 @@ export function sanitizeLocalTtsVoiceName(raw: string): string {
 function isSafeTargetInVoicesDir(voicesDir: string, candidatePath: string): boolean {
   const resolvedDir = resolve(voicesDir)
   const resolvedCandidate = resolve(candidatePath)
-  if (!resolvedCandidate.startsWith(`${resolvedDir}/`)) return false
+  const rel = relative(resolvedDir, resolvedCandidate)
+  if (!rel || rel.startsWith("..") || rel.startsWith(sep)) return false
   try {
     const realDir = existsSync(resolvedDir) ? realpathSync(resolvedDir) : resolvedDir
     if (existsSync(resolvedCandidate)) {
       const lst = lstatSync(resolvedCandidate)
       if (lst.isSymbolicLink()) return false
       const realCandidate = realpathSync(resolvedCandidate)
-      return realCandidate.startsWith(`${realDir}/`)
+      const realRel = relative(realDir, realCandidate)
+      return Boolean(realRel) && !realRel.startsWith("..") && !realRel.startsWith(sep)
     }
     return true
   } catch {
@@ -814,15 +817,7 @@ export function resolveLocalTtsVoiceAudio(
     const candidate = resolve(resolvedDir, `${name}${ext}`)
     if (!isSafeTargetInVoicesDir(resolvedDir, candidate)) continue
     if (existsSync(candidate)) {
-      const contentType =
-        ext === ".wav"
-          ? "audio/wav"
-          : ext === ".mp3"
-            ? "audio/mpeg"
-            : ext === ".m4a"
-              ? "audio/mp4"
-              : "audio/flac"
-      return { path: candidate, contentType }
+      return { path: candidate, contentType: getContentType(candidate) }
     }
   }
   return null

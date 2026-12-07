@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs"
 import { extname, relative, resolve, sep } from "node:path"
-import type { PlatformCode, ProjectOverride, ReviewChecklist, StudioDataFile, WorkflowStatus } from "./types"
+import type { IdeaSuggestion, PlatformCode, ProjectOverride, ReviewChecklist, StudioDataFile, WorkflowStatus } from "./types"
 import { ALL_PLATFORMS } from "./types"
 
 export const ALLOWED_MEDIA_EXTENSIONS = new Set([
@@ -428,9 +428,57 @@ export function isAllowedHostHeader(
   boundHost: string,
   port: number
 ): boolean {
-  if (!hostHeader) return true
+  if (!hostHeader) return false
   const normalized = hostHeader.trim().toLowerCase()
+  if (!normalized) return false
   return getAllowedHosts(boundHost, port).has(normalized)
+}
+
+/**
+ * Returns true if a hostname refers to a loopback, link-local, or private RFC1918/ULA address.
+ * Used to guard outbound SSRF targets such as cloud storage test endpoints.
+ */
+export function isPrivateOrLoopbackHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, "")
+  if (!host) return true
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1"
+  ) {
+    return true
+  }
+  if (host.includes(":")) {
+    if (
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe8") ||
+      host.startsWith("fe9") ||
+      host.startsWith("fea") ||
+      host.startsWith("feb") ||
+      host.startsWith("::ffff:127.") ||
+      host.startsWith("::ffff:10.") ||
+      host.startsWith("::ffff:192.168.") ||
+      host.startsWith("::ffff:169.254.") ||
+      /^::ffff:172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return true
+    }
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+  }
+  return false
 }
 
 /**
@@ -543,4 +591,84 @@ export function resolveUniqueProjectId(
     if (!existingIds.has(candidate)) return candidate
   }
   return `${baseId.slice(0, 40)}-${Date.now().toString(36)}`
+}
+
+const VALID_IDEA_LANGS = new Set(["en", "th", "bilingual"])
+const VALID_IDEA_SOURCES = new Set(["heuristic", "remake", "ai"])
+
+/**
+ * Whitelists and validates an `IdeaSuggestion` payload for `POST /api/ideas/save`
+ * and `POST /api/ideas/promote`, preventing arbitrary client keys or oversized fields
+ * from being persisted to `.studio-data.json`.
+ */
+export function sanitizeIdeaSuggestion(
+  raw: unknown
+): { ok: true; idea: IdeaSuggestion } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Idea payload must be a JSON object." }
+  }
+  const src = raw as Record<string, unknown>
+  const title = typeof src.title === "string" ? src.title.trim().slice(0, 240) : ""
+  if (!title) {
+    return { ok: false, error: "Idea title required" }
+  }
+
+  const str = (key: string, max: number, fallback = ""): string =>
+    typeof src[key] === "string" ? (src[key] as string).trim().slice(0, max) : fallback
+
+  const optStr = (key: string, max: number): string | undefined => {
+    const v = str(key, max)
+    return v ? v : undefined
+  }
+
+  const clampNum = (key: string, min: number, max: number, fallback: number): number => {
+    const n = Number(src[key])
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback
+  }
+
+  const rawLang = str("lang", 20, "en")
+  const lang = (VALID_IDEA_LANGS.has(rawLang) ? rawLang : "en") as "en" | "th" | "bilingual"
+
+  const rawSource = str("source", 20, "heuristic")
+  const source = (VALID_IDEA_SOURCES.has(rawSource) ? rawSource : "heuristic") as
+    | "heuristic"
+    | "remake"
+    | "ai"
+
+  const rawPlatforms = Array.isArray(src.platforms)
+    ? Array.from(
+        new Set(
+          src.platforms.filter(
+            (p): p is PlatformCode => typeof p === "string" && ALL_PLATFORMS.includes(p as PlatformCode)
+          )
+        )
+      )
+    : []
+
+  const id = str("id", 120) || `idea-${Date.now().toString(36)}`
+  const style = str("style", 64, "tech-glow") || "tech-glow"
+
+  const idea: IdeaSuggestion = {
+    id,
+    title,
+    hook: str("hook", 400),
+    pillar: str("pillar", 120, "General") || "General",
+    style,
+    styleName: str("styleName", 120, style) || style,
+    lang,
+    targetDurationSec: clampNum("targetDurationSec", 5, 7200, 45),
+    series: optStr("series", 120),
+    pollPrompt: optStr("pollPrompt", 400),
+    rationale: str("rationale", 1000),
+    followerAngle: str("followerAngle", 600),
+    viralScore: clampNum("viralScore", 0, 100, 70),
+    followerScore: clampNum("followerScore", 0, 100, 70),
+    source,
+    remakeOf: optStr("remakeOf", 120),
+    platforms: rawPlatforms.length > 0 ? rawPlatforms : ["yt", "tt", "ig"],
+    saved: typeof src.saved === "boolean" ? src.saved : true,
+    promotedProjectId: optStr("promotedProjectId", 120),
+  }
+
+  return { ok: true, idea }
 }

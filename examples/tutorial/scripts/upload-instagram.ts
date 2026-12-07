@@ -205,7 +205,9 @@ async function run() {
     initParams.append("thumb_offset", String(thumbOffsetMs))
   }
 
-  const initRes = await fetch(`https://graph.facebook.com/v21.0/${igUserId}/media`, {
+  const initRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(igUserId)}/media`,
+    {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: initParams.toString(),
@@ -254,7 +256,7 @@ async function run() {
     await sleep(5000)
 
     const statusRes = await fetch(
-      `https://graph.facebook.com/v21.0/${containerId}?fields=status_code,status`,
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(containerId)}?fields=status_code,status`,
       { headers: { Authorization: `Bearer ${igAccessToken}` } }
     )
 
@@ -281,7 +283,9 @@ async function run() {
 
   // 5. Finalize Publish / Schedule
   console.log(`[Instagram] 4/4 Publishing/Scheduling container ${containerId}...`)
-  const publishRes = await fetch(`https://graph.facebook.com/v21.0/${igUserId}/media_publish`, {
+  const publishRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(igUserId)}/media_publish`,
+    {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({

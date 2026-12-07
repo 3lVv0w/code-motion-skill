@@ -159,20 +159,30 @@ export async function startRemotionStudio(
       for (const line of carry.split("\n")) pushStudioLog(line)
     }
 
-    void Promise.all([pump(proc.stdout), pump(proc.stderr), proc.exited]).then(([, , code]) => {
-      if (activeProc === proc) {
-        activeProc = null
-        const wasStopped = activeState.status === "stopped"
-        if (!wasStopped) {
-          activeState.status = code === 0 ? "stopped" : "error"
-          if (code !== 0) {
-            activeState.error = `Remotion Studio exited with code ${code}`
+    void Promise.all([pump(proc.stdout), pump(proc.stderr), proc.exited])
+      .then(([, , code]) => {
+        if (activeProc === proc) {
+          activeProc = null
+          const wasStopped = activeState.status === "stopped"
+          if (!wasStopped) {
+            activeState.status = code === 0 ? "stopped" : "error"
+            if (code !== 0) {
+              activeState.error = `Remotion Studio exited with code ${code}`
+            }
+            pushStudioLog(`[Remotion Studio exited with code ${code}]`)
           }
-          pushStudioLog(`[Remotion Studio exited with code ${code}]`)
+          activeState.pid = undefined
         }
-        activeState.pid = undefined
-      }
-    })
+      })
+      .catch((err) => {
+        if (activeProc === proc) {
+          activeProc = null
+          activeState.status = "error"
+          activeState.error = err instanceof Error ? err.message : String(err)
+          activeState.pid = undefined
+          pushStudioLog(`[ERR] Remotion Studio stream error: ${activeState.error}`)
+        }
+      })
 
     // Brief wait to see if the server comes up quickly
     for (let i = 0; i < 6; i++) {

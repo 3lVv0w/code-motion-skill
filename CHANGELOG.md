@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-07
+
+### Changed
+
+- **Modular Studio Server Architecture (`studio/server.ts`, `studio/routes/*`, `studio/lib/mime.ts`)**:
+  - Split the 2,517-line `studio/server.ts` monolith down to ~218 lines by extracting 10 domain route modules (`studio/routes/{context,static,runtime,local-tts,settings-cloud,budget-costs,projects,oauth,channels,growth}.ts`) with a unified PKCE OAuth state store (TikTok & Google Drive), shared `streamFileWithRange` helper, strict `parseJsonBody`/`safeDecodeParam` returning HTTP 400 on malformed requests, and a shared MIME table (`studio/lib/mime.ts`).
+- **Studio Frontend Component & Hook Decomposition (`studio/src/App.tsx`, `studio/src/components/ProjectDrawer.tsx`, `SettingsModal.tsx`, `TopControlRail.tsx`, `TelemetryRibbon.tsx`, `drawer/*`, `settings/*`, `hooks/*`, `utils/format.ts`)**:
+  - Split `ProjectDrawer.tsx` (2,018 → 314 lines) into `drawer/{ReviewTab,WorkflowTab,PerformanceTab,CostTab}.tsx`, `SettingsModal.tsx` (1,636 → 636 lines) into `settings/{GeneralSettingsTab,RemotionLocalTtsTab,CloudSyncTab,IntegrationsTab}.tsx`, and `App.tsx` (1,258 → 765 lines) into `TopControlRail.tsx`, `TelemetryRibbon.tsx`, `hooks/useToast.ts` (proper unmount timer cleanup), and `hooks/useStudioPolling.ts` (uniform `cancelled` + `inFlight` overlap guards).
+  - Extracted shared `formatBytes` and `safeHref` into `studio/src/utils/format.ts` (deduplicating `SettingsModal`, `VoiceCloneLab`, `ChannelHubModal`, and wrapping cloud `publicUrls` links in `WorkflowTab`).
+- **2027 Product & Architecture Roadmap (`ROADMAP.md`)**:
+  - Re-baselined `ROADMAP.md` from `v0.7.0` to `v0.7.10+`, reconciled the MIT Community Core vs. Pro vs. Cloud boundaries with all shipped capabilities, and added the Q1 `v0.8.0` monorepo extraction (`packages/shared`, `packages/core`, `packages/cli`, `packages/studio`), toolchain consolidation, renderer licensing decision, and TH-AI Passport activation milestones.
+
+### Fixed
+
+- **Security Hardening — SSRF, Credential Exfiltration, DNS Rebinding & Containment (`studio/lib/cloud-sync.ts`, `studio/lib/server-helpers.ts`, `studio/server.ts`, `studio/src/api.ts`, `examples/tutorial/scripts/local-tts-server.py`, `examples/tutorial/scripts/project-paths.ts`, `studio/tests/studio.test.ts`)**:
+  - Added `isPrivateOrLoopbackHost` and `validateCloudEndpoint` to block loopback/RFC1918/metadata SSRF targets and non-HTTPS endpoints on S3/R2 cloud sync (opt-in local emulators via `STUDIO_ALLOW_LOCAL_S3_ENDPOINT=1`) and refuse attaching stored credentials when testing an unsaved endpoint origin.
+  - Hardened `validateLocalMirrorDir` and `pullCloudSync` to block workspace source directories (`studio/`, `examples/`), sensitive dot-directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gcloud`), and symlink escapes, and made `/api/cloud-sync/test` strictly read-only (no `mkdirSync`).
+  - Enforced `isAllowedHostHeader` globally across all static, media, and API routes (rejecting missing/empty `Host` headers), switched preview asset sync to `POST /api/projects/:id/preview-assets` (keeping `GET` read-only), added path-traversal validation to `resolveProjectDir`, and blocked escaping symlinks in `syncProjectAssetsToPublic`.
+  - Restricted `ref_audio` in `local-tts-server.py` to `VOICES_DIR` by default (opt-in `LOCAL_TTS_ALLOW_ARBITRARY_REF_AUDIO=1` for CLI) and added loopback `Host`-header validation middleware.
+  - Added `sanitizeIdeaSuggestion` to whitelist and bound fields accepted by `/api/ideas/save` and `/api/ideas/promote`, and added a dedicated security regression test suite in `studio/tests/studio.test.ts`.
+- **Reliability & Drift Fixes (`studio/lib/youtube.ts`, `studio/lib/advisor.ts`, `studio/lib/remotion-studio.ts`, `studio/lib/local-tts.ts`, `examples/tutorial/scripts/social-utils.ts`, `upload-youtube.ts`, `upload-facebook.ts`, `upload-instagram.ts`)**:
+  - Fixed ISO-8601 duration parsing in `studio/lib/youtube.ts` so videos `>= 1h` (`PT1H...`) parse accurately instead of falling back to `999s`.
+  - Updated `studio/lib/advisor.ts` default Anthropic model to `claude-sonnet-4-20250514` and added 60s fetch timeouts to Gemini/Anthropic requests.
+  - Added `.catch()` error handling to the `remotion-studio.ts` child process promise chain, guarded `loadSocialEnv` against unreadable files and empty keys, escaped HTML interpolations in `upload-youtube.ts` OAuth callbacks, and URL-encoded Graph API path parameters in `upload-facebook.ts` and `upload-instagram.ts`.
+
 ## [0.7.10] - 2026-12-07
 
 ### Added

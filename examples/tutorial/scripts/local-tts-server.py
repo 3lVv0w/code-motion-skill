@@ -36,8 +36,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 HOST = os.environ.get("LOCAL_TTS_HOST", "127.0.0.1")
@@ -66,11 +66,33 @@ ALLOW_CUSTOM_MODELS = os.environ.get("LOCAL_TTS_ALLOW_CUSTOM_MODELS", "").strip(
     "true",
     "yes",
 )
+ALLOW_ARBITRARY_REF_AUDIO = os.environ.get(
+    "LOCAL_TTS_ALLOW_ARBITRARY_REF_AUDIO", ""
+).strip().lower() in ("1", "true", "yes")
+ALLOWED_LOCAL_HOSTS = {
+    "127.0.0.1",
+    "localhost",
+    "[::1]",
+    HOST.strip().lower(),
+}
 
 HAS_F5_THAI = importlib.util.find_spec("f5_tts_th") is not None
 HAS_MLX_AUDIO = importlib.util.find_spec("mlx_audio") is not None
 
 app = FastAPI(title="Code Motion Local TTS", version="1.0.0")
+
+
+@app.middleware("http")
+async def _enforce_loopback_host(request: Request, call_next: Any) -> Any:
+    raw_host = (request.headers.get("host") or "").strip().lower()
+    if raw_host:
+        if raw_host.startswith("["):
+            host_only = raw_host.split("]", 1)[0] + "]"
+        else:
+            host_only = raw_host.split(":", 1)[0]
+        if host_only not in ALLOWED_LOCAL_HOSTS:
+            return JSONResponse(status_code=403, content={"detail": "Forbidden host header."})
+    return await call_next(request)
 _infer_lock = asyncio.Lock()
 _f5_tts_instance: Any = None
 _mlx_models: dict[str, Any] = {}
@@ -114,20 +136,42 @@ def _is_kokoro_preset_voice(voice: str) -> bool:
     return bool(KOKORO_VOICE_RE.match(voice.strip()))
 
 
+def _is_within_voices_dir(candidate: Path) -> bool:
+    try:
+        candidate.relative_to(VOICES_DIR)
+        return True
+    except ValueError:
+        return False
+
+
 def _resolve_reference_voice(
     voice: str, ref_audio: Optional[str], ref_text: Optional[str]
 ) -> tuple[Path, str]:
     if ref_audio:
-        candidate = Path(ref_audio).expanduser().resolve()
-        if not candidate.is_file():
+        raw_path = Path(ref_audio).expanduser()
+        candidate = raw_path.resolve()
+        if not ALLOW_ARBITRARY_REF_AUDIO and not _is_within_voices_dir(candidate):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "ref_audio must reside inside LOCAL_TTS_VOICES_DIR "
+                    "(or set LOCAL_TTS_ALLOW_ARBITRARY_REF_AUDIO=1 for CLI paths)."
+                ),
+            )
+        if raw_path.is_symlink() and not ALLOW_ARBITRARY_REF_AUDIO:
+            raise HTTPException(
+                status_code=403,
+                detail="Symbolic link ref_audio paths are not allowed.",
+            )
+        if not candidate.is_file() or candidate.suffix.lower() not in {".wav", ".mp3", ".m4a", ".flac"}:
             raise HTTPException(
                 status_code=400,
-                detail=f"ref_audio file not found: {candidate}",
+                detail="ref_audio must be an existing .wav, .mp3, .m4a, or .flac file.",
             )
         txt = (ref_text or "").strip()
         if not txt:
             sidecar = candidate.with_suffix(".txt")
-            if sidecar.is_file():
+            if sidecar.is_file() and (ALLOW_ARBITRARY_REF_AUDIO or _is_within_voices_dir(sidecar.resolve())):
                 txt = sidecar.read_text(encoding="utf-8").strip()
         return candidate, txt
 

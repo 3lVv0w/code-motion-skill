@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
+import { getProjectCalendarSlot } from "../lib/calendar"
 import type {
   CloudSyncConfig,
   CostRates,
@@ -15,28 +16,12 @@ import type {
   TokenUsageEvent,
   WorkflowStatus,
 } from "../lib/types"
-import { getProjectCalendarSlot } from "../lib/calendar"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../lib/types"
-import { api, formatCost, formatNumber, type StudioStateResponse } from "./api"
+import { api, formatNumber, type StudioStateResponse } from "./api"
 import { CalendarView } from "./components/CalendarView"
 import { CostRatesModal } from "./components/CostRatesModal"
 import { GrowthLabView } from "./components/GrowthLabView"
 import { MetricModal } from "./components/MetricModal"
-import {
-  IconBarChart,
-  IconCalendar,
-  IconClapper,
-  IconKanban,
-  IconMic,
-  IconPlus,
-  IconRescan,
-  IconSettings,
-  IconSliders,
-  IconSparkles,
-  IconStop,
-  IconSync,
-  IconWallet,
-} from "./components/NavIcons"
 import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
@@ -44,8 +29,10 @@ import { ProjectDrawer } from "./components/ProjectDrawer"
 import { ScheduleModal } from "./components/ScheduleModal"
 import { ServicesBudgetView } from "./components/ServicesBudgetView"
 import { SettingsModal, type SettingsTabId } from "./components/SettingsModal"
-
-type ActiveView = "pipeline" | "calendar" | "performance" | "growth" | "budget"
+import { TelemetryRibbon } from "./components/TelemetryRibbon"
+import { TopControlRail, type ActiveView } from "./components/TopControlRail"
+import { useStudioPolling } from "./hooks/useStudioPolling"
+import { useToast } from "./hooks/useToast"
 
 export function App() {
   const [state, setState] = useState<StudioStateResponse | null>(null)
@@ -72,14 +59,8 @@ export function App() {
     project: ProjectRecord
     platform?: PlatformCode
   } | null>(null)
-  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null)
 
-  const notify = useCallback((text: string, isError = false) => {
-    setToast({ text, isError })
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev))
-    }, 3600)
-  }, [])
+  const { toast, notify } = useToast()
 
   const refresh = useCallback(async () => {
     try {
@@ -97,48 +78,7 @@ export function App() {
     void refresh()
   }, [refresh])
 
-  // Poll jobs while any engine action is running, and refresh full state when a job finishes
-  const hasRunningJobs = useMemo(
-    () => Boolean(state?.jobs.some((j) => j.status === "running")),
-    [state?.jobs]
-  )
-
-  useEffect(() => {
-    if (!hasRunningJobs) return
-    const timer = window.setInterval(async () => {
-      try {
-        const { jobs } = await api.getJobs()
-        const stillRunning = jobs.some((j) => j.status === "running")
-        if (!stillRunning) {
-          await refresh()
-          notify("Engine job finished — workspace rescanned.")
-        } else {
-          setState((prev) => (prev ? { ...prev, jobs } : prev))
-        }
-      } catch {
-        // Ignore transient poll error
-      }
-    }, 900)
-    return () => window.clearInterval(timer)
-  }, [hasRunningJobs, refresh, notify])
-
-  // Poll Remotion Studio status while starting so the UI flips to ready automatically
-  const remotionStudioStatus = state?.remotionStudio?.status
-  useEffect(() => {
-    if (remotionStudioStatus !== "starting") return
-    const timer = window.setInterval(async () => {
-      try {
-        const { remotionStudio } = await api.getRemotionStudio()
-        setState((prev) => (prev ? { ...prev, remotionStudio } : prev))
-        if (remotionStudio.status === "running") {
-          notify(`Remotion Studio ready at ${remotionStudio.url}`)
-        }
-      } catch {
-        // Ignore transient poll error
-      }
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [remotionStudioStatus, notify])
+  useStudioPolling({ state, setState, refresh, notify })
 
   const handleStartRemotionStudio = useCallback(async () => {
     setRemotionStudioBusy(true)
@@ -170,79 +110,28 @@ export function App() {
     }
   }, [notify])
 
-  const hasLoadedState = state !== null
-  const autoStartLocalTtsCheckedRef = useRef(false)
-  const autoStartLocalTtsEnabled = Boolean(state?.settings?.localTts?.autoStartWithStudio)
-  const localTtsStatus = state?.localTts?.status
-
-  // Catch startup auto-start completion shortly after initial mount
-  useEffect(() => {
-    if (!hasLoadedState || autoStartLocalTtsCheckedRef.current) return
-    autoStartLocalTtsCheckedRef.current = true
-    if (!autoStartLocalTtsEnabled || localTtsStatus !== "stopped") return
-    let cancelled = false
-    const timer = window.setTimeout(async () => {
+  const handleStartLocalTts = useCallback(
+    async (port?: number) => {
+      setLocalTtsBusy(true)
       try {
-        const { localTts } = await api.getLocalTts()
-        if (cancelled) return
+        const { localTts } = await api.startLocalTts(port)
         setState((prev) => (prev ? { ...prev, localTts } : prev))
-      } catch {
-        // Ignore transient startup check errors
-      }
-    }, 1200)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [hasLoadedState, autoStartLocalTtsEnabled, localTtsStatus])
-
-  useEffect(() => {
-    if (localTtsStatus !== "starting") return
-    let cancelled = false
-    let inFlight = false
-    const timer = window.setInterval(async () => {
-      if (inFlight || cancelled) return
-      inFlight = true
-      try {
-        const { localTts } = await api.getLocalTts()
-        if (cancelled) return
-        setState((prev) => (prev ? { ...prev, localTts } : prev))
-        if (localTts.status === "running") {
-          notify(`Local TTS ready at ${localTts.url}`)
-        } else if (localTts.status === "error") {
-          notify(localTts.error || "Failed to start Local TTS", true)
-        }
-      } catch {
-        // Ignore transient polling failures
+        notify(
+          localTts.status === "running"
+            ? `Local TTS ready at ${localTts.url}`
+            : localTts.status === "error"
+              ? localTts.error || "Failed to start Local TTS"
+              : `Starting Local TTS on port ${localTts.port}...`,
+          localTts.status === "error"
+        )
+      } catch (err) {
+        notify(err instanceof Error ? err.message : String(err), true)
       } finally {
-        inFlight = false
+        setLocalTtsBusy(false)
       }
-    }, 1500)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [localTtsStatus, notify])
-
-  const handleStartLocalTts = useCallback(async (port?: number) => {
-    setLocalTtsBusy(true)
-    try {
-      const { localTts } = await api.startLocalTts(port)
-      setState((prev) => (prev ? { ...prev, localTts } : prev))
-      notify(
-        localTts.status === "running"
-          ? `Local TTS ready at ${localTts.url}`
-          : localTts.status === "error"
-            ? localTts.error || "Failed to start Local TTS"
-            : `Starting Local TTS on port ${localTts.port}...`,
-        localTts.status === "error"
-      )
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true)
-    } finally {
-      setLocalTtsBusy(false)
-    }
-  }, [notify])
+    },
+    [notify]
+  )
 
   const handleStopLocalTts = useCallback(async () => {
     setLocalTtsBusy(true)
@@ -262,25 +151,24 @@ export function App() {
     [state?.projects, selectedProjectId]
   )
 
-  const handleMoveStatus = async (id: string, nextStatus: WorkflowStatus) => {
+  const runStateAction = async (
+    action: () => Promise<{ state: StudioStateResponse }>,
+    successMsg: string
+  ) => {
     try {
-      const { state: next } = await api.updateProject(id, { status: nextStatus })
+      const { state: next } = await action()
       setState(next)
-      notify(`Moved "${id}" → ${nextStatus}`)
+      notify(successMsg)
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true)
     }
   }
 
-  const handleUpdateProject = async (id: string, patch: Record<string, unknown>) => {
-    try {
-      const { state: next } = await api.updateProject(id, patch)
-      setState(next)
-      notify(`Saved changes to "${id}"`)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true)
-    }
-  }
+  const handleMoveStatus = (id: string, nextStatus: WorkflowStatus) =>
+    runStateAction(() => api.updateProject(id, { status: nextStatus }), `Moved "${id}" → ${nextStatus}`)
+
+  const handleUpdateProject = (id: string, patch: Record<string, unknown>) =>
+    runStateAction(() => api.updateProject(id, patch), `Saved changes to "${id}"`)
 
   const handleSaveSchedule = async (
     id: string,
@@ -371,9 +259,7 @@ export function App() {
       const { id, state: next } = await api.promoteIdea(idea, scaffold)
       setState(next)
       notify(
-        scaffold
-          ? `Promoted "${id}" and started bun run generate`
-          : `Added "${id}" to Draft column`
+        scaffold ? `Promoted "${id}" and started bun run generate` : `Added "${id}" to Draft column`
       )
       setSelectedProjectId(id)
     } catch (err) {
@@ -463,10 +349,7 @@ export function App() {
     )
   }
 
-  const handleImportChannelPost = async (
-    platform: SocialChannelPlatform,
-    externalId: string
-  ) => {
+  const handleImportChannelPost = async (platform: SocialChannelPlatform, externalId: string) => {
     const { id, state: next } = await api.importChannelPost(platform, externalId)
     setState(next)
     notify(`Imported ${PLATFORM_META[platform].name} post as Published ("${id}")`)
@@ -581,25 +464,14 @@ export function App() {
     notify(`Backfilled cost.json for ${written.length} videos`)
   }
 
-  const handleLogProjectTokens = async (id: string, payload: Partial<TokenUsageEvent>) => {
-    try {
-      const { state: next } = await api.logProjectTokens(id, payload)
-      setState(next)
-      notify(`Logged token usage for "${id}"`)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true)
-    }
-  }
+  const handleLogProjectTokens = (id: string, payload: Partial<TokenUsageEvent>) =>
+    runStateAction(() => api.logProjectTokens(id, payload), `Logged token usage for "${id}"`)
 
-  const handleDeleteProjectTokenEvent = async (id: string, eventId: string) => {
-    try {
-      const { state: next } = await api.deleteProjectTokenEvent(id, eventId)
-      setState(next)
-      notify(`Removed token log from "${id}"`)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true)
-    }
-  }
+  const handleDeleteProjectTokenEvent = (id: string, eventId: string) =>
+    runStateAction(
+      () => api.deleteProjectTokenEvent(id, eventId),
+      `Removed token log from "${id}"`
+    )
 
   const handleImportLocalTokens = async () => {
     try {
@@ -615,18 +487,14 @@ export function App() {
     }
   }
 
-  const handleUpdateProjectCost = async (
+  const handleUpdateProjectCost = (
     id: string,
     patch: Partial<ProjectCostOverride> & { reset?: boolean }
-  ) => {
-    try {
-      const { state: next } = await api.updateProjectCost(id, patch)
-      setState(next)
-      notify(patch.reset ? `Reset cost overrides for "${id}"` : `Updated cost settings for "${id}"`)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true)
-    }
-  }
+  ) =>
+    runStateAction(
+      () => api.updateProjectCost(id, patch),
+      patch.reset ? `Reset cost overrides for "${id}"` : `Updated cost settings for "${id}"`
+    )
 
   if (loading && !state) {
     return (
@@ -645,12 +513,7 @@ export function App() {
   }
 
   if (!state) return null
-  const s = state.growth.summary
-  const runningJobs = state.jobs.filter((j) => j.status === "running")
-  const runningCount = runningJobs.length
-  const primaryRunningJob = runningJobs.find((j) => j.progress) ?? runningJobs[0]
-  const remotionStudio = state.remotionStudio
-  const localTts = state.localTts
+
   const totalCrossPlatformAudience = SOCIAL_CHANNEL_PLATFORMS.reduce(
     (sum, p) => sum + (state.channels[p]?.followerCount ?? 0),
     0
@@ -663,387 +526,39 @@ export function App() {
     if (p.status !== "scheduled") return false
     return Boolean(getProjectCalendarSlot(p)?.isOverdue)
   }).length
-  const sb = state.serviceBudget
 
   return (
     <>
-      {/* Top Broadcast Control Rail */}
-      <header className="control-rail">
-        <div
-          className="brand-lockup has-tip"
-          data-tooltip="Code-Motion Studio · Broadcast Pipeline & Growth Deck"
-          data-tip-align="left"
-        >
-          <span className="rec-dot" />
-          <span className="brand-title">CODE-MOTION</span>
-        </div>
+      <TopControlRail
+        state={state}
+        view={view}
+        setView={setView}
+        overdueScheduledCount={overdueScheduledCount}
+        syncingChannels={syncingChannels}
+        remotionStudioBusy={remotionStudioBusy}
+        localTtsBusy={localTtsBusy}
+        onStartRemotionStudio={handleStartRemotionStudio}
+        onStopRemotionStudio={handleStopRemotionStudio}
+        onStartLocalTts={handleStartLocalTts}
+        onSyncAllChannels={handleSyncAllChannels}
+        onRefresh={refresh}
+        onOpenCostRates={() => setShowCostRatesModal(true)}
+        onOpenSettings={(tab) => setSettingsModal({ tab })}
+        onOpenNewProject={() => {
+          setNewModalInitialDate(undefined)
+          setShowNewModal(true)
+        }}
+      />
 
-        <nav className="nav-tabs" aria-label="Studio views">
-          <button
-            type="button"
-            className={`nav-tab has-tip ${view === "pipeline" ? "active" : ""}`}
-            aria-label={`Pipeline Board (${s.totalProjects} projects)`}
-            aria-current={view === "pipeline" ? "page" : undefined}
-            data-tooltip={`Pipeline Board · ${s.totalProjects} videos`}
-            onClick={() => setView("pipeline")}
-          >
-            <IconKanban size={16} />
-            <span className="nav-tab-label">Pipeline</span>
-            <span className="nav-micro-count">{s.totalProjects}</span>
-          </button>
+      <TelemetryRibbon
+        state={state}
+        overdueScheduledCount={overdueScheduledCount}
+        totalCrossPlatformAudience={totalCrossPlatformAudience}
+        audienceBreakdown={audienceBreakdown}
+        onSelectView={setView}
+        onOpenChannels={() => setSettingsModal({ tab: "channels", channelPlatform: "yt" })}
+      />
 
-          <button
-            type="button"
-            className={`nav-tab has-tip ${view === "calendar" ? "active" : ""}`}
-            aria-label={`Content Calendar (${s.countsByStatus.scheduled} scheduled)`}
-            aria-current={view === "calendar" ? "page" : undefined}
-            data-tooltip={
-              overdueScheduledCount > 0
-                ? `Content Calendar · ${s.countsByStatus.scheduled} scheduled (${overdueScheduledCount} overdue)`
-                : `Content Calendar · ${s.countsByStatus.scheduled} scheduled`
-            }
-            onClick={() => setView("calendar")}
-          >
-            <IconCalendar size={16} />
-            <span className="nav-tab-label">Calendar</span>
-            {(s.countsByStatus.scheduled > 0 || overdueScheduledCount > 0) && (
-              <span
-                className={`nav-micro-count ${
-                  overdueScheduledCount > 0 ? "alert" : "violet"
-                }`}
-              >
-                {s.countsByStatus.scheduled}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-tab has-tip ${view === "performance" ? "active" : ""}`}
-            aria-label={`Performance (${formatNumber(s.totalViews)} views)`}
-            aria-current={view === "performance" ? "page" : undefined}
-            data-tooltip={`Performance · ${formatNumber(s.totalViews)} total views`}
-            onClick={() => setView("performance")}
-          >
-            <IconBarChart size={16} />
-            <span className="nav-tab-label">Performance</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-tab has-tip ${view === "growth" ? "active" : ""}`}
-            aria-label={`Growth & Ideas (${state.growth.ideas.length} ideas)`}
-            aria-current={view === "growth" ? "page" : undefined}
-            data-tooltip={`Growth & Ideas · ${state.growth.ideas.length} ideas · ${s.readyToShipCount} ready`}
-            onClick={() => setView("growth")}
-          >
-            <IconSparkles size={16} />
-            <span className="nav-tab-label">Growth</span>
-            {s.readyToShipCount > 0 && <span className="nav-status-dot amber" />}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-tab has-tip ${view === "budget" ? "active" : ""}`}
-            aria-label={`Budget & Credits (${formatCost(sb.remainingBudgetUsd, state.costRates)} remaining)`}
-            aria-current={view === "budget" ? "page" : undefined}
-            data-tooltip={`Budget & Credits · ${
-              sb.remainingBudgetUsd < 0
-                ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates)} over`
-                : `${formatCost(sb.remainingBudgetUsd, state.costRates)} budget left`
-            } · Credits ${formatCost(sb.creditsSummary.remainingCreditPoolUsd, state.costRates)} / ${formatCost(sb.creditsSummary.totalCreditPoolUsd, state.costRates)}`}
-            onClick={() => setView("budget")}
-          >
-            <IconWallet size={16} />
-            <span className="nav-tab-label">Budget</span>
-            {(sb.overBudget || sb.criticalServicesCount > 0 || sb.warningServicesCount > 0) && (
-              <span
-                className={`nav-status-dot ${
-                  sb.overBudget || sb.criticalServicesCount > 0 ? "signal" : "amber"
-                }`}
-              />
-            )}
-          </button>
-        </nav>
-
-        <div className="rail-actions">
-          {runningCount > 0 && (
-            <span
-              className="tab-badge live has-tip"
-              data-tooltip={primaryRunningJob?.progress?.label ?? primaryRunningJob?.command ?? "Engine job running"}
-              data-tip-align="right"
-            >
-              ●{" "}
-              {primaryRunningJob?.progress
-                ? `${primaryRunningJob.progress.pct}%`
-                : runningCount}
-            </span>
-          )}
-
-          <div className="rail-icon-group">
-            {remotionStudio.status === "running" ? (
-              <>
-                <a
-                  className="icon-btn has-tip active-lime"
-                  href={remotionStudio.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`Open Remotion Studio (${remotionStudio.url})`}
-                  data-tooltip={`Open Remotion Studio (:${remotionStudio.port}) ↗`}
-                  data-tip-align="right"
-                >
-                  <IconClapper size={16} />
-                  <span className="icon-btn-dot lime" />
-                </a>
-                {!remotionStudio.external && (
-                  <button
-                    type="button"
-                    className="icon-btn has-tip"
-                    disabled={remotionStudioBusy}
-                    onClick={() => void handleStopRemotionStudio()}
-                    aria-label="Stop managed Remotion Studio server"
-                    data-tooltip="Stop Remotion Studio"
-                    data-tip-align="right"
-                  >
-                    <IconStop size={14} />
-                  </button>
-                )}
-              </>
-            ) : (
-              <button
-                type="button"
-                className="icon-btn has-tip"
-                disabled={remotionStudioBusy || remotionStudio.status === "starting"}
-                onClick={() => void handleStartRemotionStudio()}
-                aria-label={`Launch Remotion Studio on port ${remotionStudio.port}`}
-                data-tooltip={
-                  remotionStudio.status === "starting" || remotionStudioBusy
-                    ? `Starting Remotion Studio (:${remotionStudio.port})...`
-                    : `Launch Remotion Studio (:${remotionStudio.port})`
-                }
-                data-tip-align="right"
-              >
-                <IconClapper
-                  size={16}
-                  className={
-                    remotionStudio.status === "starting" || remotionStudioBusy ? "icon-pulse" : undefined
-                  }
-                />
-              </button>
-            )}
-
-            {localTts.status === "running" ? (
-              <button
-                type="button"
-                className="icon-btn has-tip active-lime"
-                disabled={localTtsBusy}
-                onClick={() => setSettingsModal({ tab: "voices" })}
-                aria-label={`Voice Clone Studio · Local TTS running on port ${localTts.port}`}
-                data-tooltip={`Voice Clone Studio · Local TTS Running (:${localTts.port}${localTts.external ? " ext" : ""} · $0)`}
-                data-tip-align="right"
-              >
-                <IconMic size={16} />
-                <span className="icon-btn-dot lime" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`icon-btn has-tip ${localTts.status === "error" ? "active-signal" : ""}`}
-                disabled={localTtsBusy || localTts.status === "starting"}
-                onClick={() => void handleStartLocalTts()}
-                aria-label={
-                  localTts.status === "error"
-                    ? `Local TTS error on port ${localTts.port}: ${localTts.error || "Failed to start"}`
-                    : `Start Local TTS server on port ${localTts.port}`
-                }
-                data-tooltip={
-                  localTts.status === "starting" || localTtsBusy
-                    ? `Starting Local TTS (:${localTts.port})...`
-                    : localTts.status === "error"
-                      ? `Local TTS Error (:${localTts.port}): ${localTts.error || "Failed to start"} — Click to Retry`
-                      : localTts.installed
-                        ? `Start Self-Hosted Local TTS (:${localTts.port} · $0)`
-                        : "Local TTS not installed · Run bash scripts/setup-local-tts.sh"
-                }
-                data-tip-align="right"
-              >
-                <IconMic
-                  size={16}
-                  className={localTts.status === "starting" || localTtsBusy ? "icon-pulse" : undefined}
-                />
-                {localTts.status === "error" && <span className="icon-btn-dot signal" />}
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="icon-btn has-tip"
-              onClick={() => setShowCostRatesModal(true)}
-              aria-label="Configure cost rate card"
-              data-tooltip={`Cost Rate Card · ${formatCost(state.growth.costSummary.totalCostUsd, state.costRates)} (${state.costRates.currency})`}
-              data-tip-align="right"
-            >
-              <IconSliders size={16} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn has-tip"
-              disabled={syncingChannels}
-              onClick={() => void handleSyncAllChannels()}
-              aria-label="Sync all social channels"
-              data-tooltip={syncingChannels ? "Syncing social channels..." : "Sync All Channels (YT · TT · IG · FB)"}
-              data-tip-align="right"
-            >
-              <IconSync size={16} className={syncingChannels ? "icon-pulse" : undefined} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn has-tip"
-              onClick={() => void refresh()}
-              aria-label="Rescan workspace files"
-              data-tooltip="Rescan Workspace"
-              data-tip-align="right"
-            >
-              <IconRescan size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn has-tip"
-              onClick={() => setSettingsModal({ tab: "general" })}
-              aria-label="Studio Settings"
-              data-tooltip={
-                state.cloudSync.configured
-                  ? `Studio Settings · Cloud Sync: ${state.cloudSync.provider.toUpperCase()}`
-                  : "Studio Settings · Channels, Remotion & Cloud Sync"
-              }
-              data-tip-align="right"
-            >
-              <IconSettings size={16} />
-              {state.cloudSync.configured && <span className="icon-btn-dot lime" />}
-            </button>
-          </div>
-
-          <span className="rail-divider" aria-hidden="true" />
-
-          <button
-            type="button"
-            className="btn btn-primary btn-sm rail-cta has-tip"
-            aria-label="Create new video idea"
-            data-tooltip="New Video Idea / Draft"
-            data-tip-align="right"
-            onClick={() => {
-              setNewModalInitialDate(undefined)
-              setShowNewModal(true)
-            }}
-          >
-            <IconPlus size={14} />
-            <span className="rail-cta-label">New</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Broadcast Telemetry Ribbon */}
-      <section className="telemetry-ribbon" aria-label="Channel telemetry summary">
-        <div className="telemetry-cell">
-          <span className="telemetry-label">Draft / In Progress</span>
-          <span className="telemetry-value cyan">
-            {s.countsByStatus.draft} / {s.countsByStatus["in-progress"]}
-          </span>
-          <span className="telemetry-sub">Queued ideas &amp; active builds</span>
-        </div>
-
-        <div className="telemetry-cell">
-          <span className="telemetry-label">Ready to Review</span>
-          <span className="telemetry-value amber">{s.countsByStatus["ready-to-review"]}</span>
-          <span className="telemetry-sub">Rendered MP4s awaiting QA</span>
-        </div>
-
-        <div
-          className="telemetry-cell"
-          style={{ cursor: "pointer" }}
-          onClick={() => setView("calendar")}
-          title="Click to open Content Calendar & Release Schedule"
-        >
-          <span className="telemetry-label">Scheduled</span>
-          <span className={`telemetry-value ${overdueScheduledCount > 0 ? "signal" : "violet"}`}>
-            {s.countsByStatus.scheduled}
-          </span>
-          <span className="telemetry-sub">
-            {overdueScheduledCount > 0
-              ? `${overdueScheduledCount} overdue · open calendar`
-              : "Locked slots · open calendar"}
-          </span>
-        </div>
-
-        <div className="telemetry-cell">
-          <span className="telemetry-label">Published Videos</span>
-          <span className="telemetry-value lime">{s.countsByStatus.published}</span>
-          <span className="telemetry-sub">{s.trackedPerformanceVideos} with logged stats</span>
-        </div>
-
-        <div className="telemetry-cell">
-          <span className="telemetry-label">Total Views</span>
-          <span className="telemetry-value">{formatNumber(s.totalViews)}</span>
-          <span className="telemetry-sub">
-            {s.avgWatchPercent !== null ? `${s.avgWatchPercent}% avg watch` : "Log watch % to calibrate"}
-          </span>
-        </div>
-
-        <div
-          className="telemetry-cell"
-          style={{ cursor: "pointer" }}
-          onClick={() => setSettingsModal({ tab: "channels", channelPlatform: "yt" })}
-          title="Click to open Settings → Channels (YT · TT · IG · FB)"
-        >
-          <span className="telemetry-label">Total Audience (YT·TT·IG·FB)</span>
-          <span className="telemetry-value lime">
-            {totalCrossPlatformAudience > 0
-              ? formatNumber(totalCrossPlatformAudience)
-              : `+${formatNumber(s.totalFollowersGained)}`}
-          </span>
-          <span className="telemetry-sub">{audienceBreakdown}</span>
-        </div>
-
-        <div
-          className="telemetry-cell"
-          style={{ cursor: "pointer" }}
-          onClick={() => setView("budget")}
-          title="Click to open Services Usage, Total Budget & Remaining Credits"
-        >
-          <span className="telemetry-label">
-            Budget Left ({sb.budgetUsedPct}% used)
-          </span>
-          <span
-            className={`telemetry-value ${
-              sb.overBudget
-                ? "signal"
-                : sb.budgetUsedPct >= sb.config.alertThresholdPct
-                  ? "amber"
-                  : "lime"
-            }`}
-          >
-            {sb.remainingBudgetUsd < 0
-              ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates, { compact: true })}`
-              : formatCost(sb.remainingBudgetUsd, state.costRates, { compact: true })}
-          </span>
-          <span className="telemetry-sub">
-            {formatCost(sb.totalSpentUsd, state.costRates, { compact: true })} /{" "}
-            {formatCost(sb.totalBudgetUsd, state.costRates, { compact: true })} ·{" "}
-            {sb.services.filter((svc) => svc.enabled).length} services
-          </span>
-        </div>
-
-        <div className="telemetry-cell">
-          <span className="telemetry-label">Remake Opportunities</span>
-          <span className="telemetry-value signal">{s.remakeOpportunityCount}</span>
-          <span className="telemetry-sub">Pre-Wave E cuts ready for v2</span>
-        </div>
-      </section>
-
-      {/* Active View */}
       {view === "pipeline" && (
         <PipelineBoard
           projects={state.projects}
@@ -1122,7 +637,6 @@ export function App() {
         />
       )}
 
-      {/* Inspector Drawer */}
       {selectedProject && (
         <ProjectDrawer
           project={selectedProject}
@@ -1150,7 +664,6 @@ export function App() {
         />
       )}
 
-      {/* New Project Modal */}
       {showNewModal && (
         <NewProjectModal
           styles={state.styles}
@@ -1174,7 +687,6 @@ export function App() {
         />
       )}
 
-      {/* Schedule Content Slot Modal */}
       {scheduleModal && (
         <ScheduleModal
           projects={state.projects}
@@ -1191,7 +703,6 @@ export function App() {
         />
       )}
 
-      {/* Metric Logger Modal */}
       {metricTarget && (
         <MetricModal
           project={metricTarget.project}
@@ -1202,7 +713,6 @@ export function App() {
         />
       )}
 
-      {/* Cost Rate Card Modal */}
       {showCostRatesModal && (
         <CostRatesModal
           rates={state.costRates}
@@ -1213,7 +723,6 @@ export function App() {
         />
       )}
 
-      {/* Unified Studio Settings (General, Channels YT·TT·IG·FB, Remotion, Cloud Sync, Integrations) */}
       {settingsModal && (
         <SettingsModal
           initialTab={settingsModal.tab}
@@ -1250,9 +759,7 @@ export function App() {
         />
       )}
 
-      {toast && (
-        <div className={`toast-bar ${toast.isError ? "error" : ""}`}>{toast.text}</div>
-      )}
+      {toast && <div className={`toast-bar ${toast.isError ? "error" : ""}`}>{toast.text}</div>}
     </>
   )
 }

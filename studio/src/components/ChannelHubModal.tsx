@@ -6,6 +6,7 @@ import type {
 } from "../../lib/types"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../../lib/types"
 import { api, formatNumber } from "../api"
+import { safeHref as parseSafeHref } from "../utils/format"
 
 interface Props {
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
@@ -45,8 +46,7 @@ interface Props {
 }
 
 function safeHref(url: string | undefined): string {
-  if (!url) return "#"
-  return /^https?:\/\//i.test(url.trim()) ? url.trim() : "#"
+  return parseSafeHref(url) ?? "#"
 }
 
 export function ChannelHubModal({

@@ -45,6 +45,10 @@ import {
   splitIsoToLocalDateTime,
 } from "../lib/calendar"
 import {
+  resolveProjectDir,
+  syncProjectAssetsToPublic,
+} from "../../examples/tutorial/scripts/project-paths"
+import {
   buildIntegrationChecks,
   getCloudCredentialsStatus,
   getCloudSecretsPath,
@@ -54,6 +58,7 @@ import {
   saveCloudSecrets,
   saveGoogleDriveClientCredentials,
   testCloudStorageConnection,
+  validateCloudEndpoint,
   validateLocalMirrorDir,
 } from "../lib/cloud-sync"
 import {
@@ -72,10 +77,12 @@ import {
   isAllowedHostHeader,
   isAllowedMediaPath,
   isAllowedPublicAssetPath,
+  isPrivateOrLoopbackHost,
   isSafeHttpUrl,
   parseByteRange,
   resolveUniqueProjectId,
   sanitizeGoalsPatch,
+  sanitizeIdeaSuggestion,
   sanitizeProjectPatch,
   validateMutatingRequest,
 } from "../lib/server-helpers"
@@ -2452,5 +2459,106 @@ process.on("SIGTERM", () => {
     expect(store.overrides["multi-live"]?.status).toBe("published")
     expect(store.overrides["multi-live"]?.scheduledPlatforms).toContain("tt")
     expect(store.overrides["multi-live"]?.scheduledAt).toBe(futureIso1)
+  })
+
+  test("security hardening blocks missing Host, S3 SSRF/cred exfil, sensitive mirror dirs, symlink asset leaks, and unsanitized ideas", async () => {
+    // Missing/empty Host header must be rejected
+    expect(isAllowedHostHeader(null, "127.0.0.1", 4310)).toBe(false)
+    expect(isAllowedHostHeader("", "127.0.0.1", 4310)).toBe(false)
+
+    // Private/loopback SSRF detection
+    expect(isPrivateOrLoopbackHost("127.0.0.1")).toBe(true)
+    expect(isPrivateOrLoopbackHost("169.254.169.254")).toBe(true)
+    expect(isPrivateOrLoopbackHost("10.0.0.1")).toBe(true)
+    expect(isPrivateOrLoopbackHost("192.168.1.10")).toBe(true)
+    expect(isPrivateOrLoopbackHost("172.16.0.5")).toBe(true)
+    expect(isPrivateOrLoopbackHost("localhost")).toBe(true)
+    expect(isPrivateOrLoopbackHost("[::1]")).toBe(true)
+    expect(isPrivateOrLoopbackHost("abc123.r2.cloudflarestorage.com")).toBe(false)
+
+    // Cloud S3 endpoint SSRF & credential exfiltration guards
+    const prevAllowLocal = process.env.STUDIO_ALLOW_LOCAL_S3_ENDPOINT
+    delete process.env.STUDIO_ALLOW_LOCAL_S3_ENDPOINT
+    try {
+      expect(() => validateCloudEndpoint("http://169.254.169.254/latest/meta-data")).toThrow()
+      expect(() => validateCloudEndpoint("https://127.0.0.1:9000")).toThrow()
+      expect(() => validateCloudEndpoint("http://s3.us-east-1.amazonaws.com")).toThrow()
+      // Unsaved endpoint origin mismatch with stored credentials must throw
+      expect(() =>
+        validateCloudEndpoint("https://attacker.example.com", {
+          savedEndpoint: "https://acct.r2.cloudflarestorage.com",
+        })
+      ).toThrow(/Save your Cloud Sync settings/)
+      // Matching saved HTTPS public endpoint succeeds
+      expect(() =>
+        validateCloudEndpoint("https://acct.r2.cloudflarestorage.com", {
+          savedEndpoint: "https://acct.r2.cloudflarestorage.com",
+        })
+      ).not.toThrow()
+    } finally {
+      if (prevAllowLocal !== undefined) process.env.STUDIO_ALLOW_LOCAL_S3_ENDPOINT = prevAllowLocal
+    }
+
+    // Local mirror guards: block studio/, examples/, ~/.ssh, and avoid mkdirSync on read-only /test
+    const tmpBase = mkdtempSync(join(tmpdir(), "cm-sec-hardening-"))
+    try {
+      const fakeRepo = join(tmpBase, "repo")
+      const fakeTutorial = join(fakeRepo, "examples", "tutorial")
+      mkdirSync(join(fakeRepo, "projects", "demo-proj"), { recursive: true })
+      mkdirSync(join(fakeRepo, "studio"), { recursive: true })
+      mkdirSync(join(fakeTutorial, "public"), { recursive: true })
+
+      expect(() => validateLocalMirrorDir(fakeRepo, join(fakeRepo, "studio"))).toThrow()
+      expect(() => validateLocalMirrorDir(fakeRepo, join(fakeRepo, "examples"))).toThrow()
+      expect(() => validateLocalMirrorDir(fakeRepo, "~/.ssh")).toThrow()
+      expect(() => validateLocalMirrorDir(fakeRepo, "~/.aws")).toThrow()
+
+      const nonExistentMirror = join(tmpBase, "not-created-yet")
+      const conn = await testCloudStorageConnection(fakeRepo, {
+        ...DEFAULT_CLOUD_SYNC_CONFIG,
+        enabled: true,
+        provider: "local-mirror",
+        localMirrorDir: nonExistentMirror,
+      })
+      expect(conn.ok).toBe(true)
+      expect(conn.objectCount).toBe(0)
+      expect(existsSync(nonExistentMirror)).toBe(false)
+
+      // resolveProjectDir blocks path traversal; syncProjectAssetsToPublic blocks escaping symlinks
+      expect(resolveProjectDir(fakeTutorial, "../studio")).toBeNull()
+      expect(resolveProjectDir(fakeTutorial, "a/b")).toBeNull()
+      const resolvedDemo = resolveProjectDir(fakeTutorial, "demo-proj")
+      expect(resolvedDemo).not.toBeNull()
+
+      const outsideSecret = join(tmpBase, "outside-secret.mp3")
+      writeFileSync(outsideSecret, "secret-audio")
+      const insideAudio = join(fakeRepo, "projects", "demo-proj", "demo-proj-voice.mp3")
+      writeFileSync(insideAudio, "valid-audio")
+      const escapingLink = join(fakeRepo, "projects", "demo-proj", "escape.mp3")
+      symlinkSync(outsideSecret, escapingLink)
+
+      syncProjectAssetsToPublic(fakeTutorial, resolvedDemo!)
+      expect(existsSync(join(fakeTutorial, "public", "demo-proj-voice.mp3"))).toBe(true)
+      expect(existsSync(join(fakeTutorial, "public", "escape.mp3"))).toBe(false)
+    } finally {
+      rmSync(tmpBase, { recursive: true, force: true })
+    }
+
+    // Idea suggestion sanitization strips unknown keys and clamps values
+    expect(sanitizeIdeaSuggestion({}).ok).toBe(false)
+    const cleanIdea = sanitizeIdeaSuggestion({
+      title: "Why DNS Rebinding Breaks Localhost Tools",
+      viralScore: 999,
+      targetDurationSec: 999999,
+      platforms: ["yt", "tt", "evil-platform"],
+      maliciousPayload: "should-be-stripped",
+    })
+    expect(cleanIdea.ok).toBe(true)
+    if (cleanIdea.ok) {
+      expect(cleanIdea.idea.viralScore).toBe(100)
+      expect(cleanIdea.idea.targetDurationSec).toBe(7200)
+      expect(cleanIdea.idea.platforms).toEqual(["yt", "tt"])
+      expect("maliciousPayload" in cleanIdea.idea).toBe(false)
+    }
   })
 })

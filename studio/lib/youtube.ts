@@ -315,9 +315,9 @@ async function fetchViaYouTubeDataApi(
     const title = String(item.snippet?.title || id)
     const description = String(item.snippet?.description || "")
     const isoDur = String(item.contentDetails?.duration || "")
-    const secMatch = isoDur.match(/^PT(?:(\d+)M)?(?:(\d+)S)?$/)
+    const secMatch = isoDur.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/)
     const totalSec = secMatch
-      ? Number(secMatch[1] || 0) * 60 + Number(secMatch[2] || 0)
+      ? Number(secMatch[1] || 0) * 3600 + Number(secMatch[2] || 0) * 60 + Number(secMatch[3] || 0)
       : 999
     const isShort = totalSec <= 65 || /#shorts?\b/i.test(title)
 

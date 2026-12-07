@@ -2,17 +2,20 @@ import { createHash } from "node:crypto"
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, extname, join, relative, resolve, sep } from "node:path"
+import { getContentType } from "./mime"
 import { isSafeProjectId } from "./scanner"
-import { isSafeHttpUrl } from "./server-helpers"
+import { isPrivateOrLoopbackHost, isSafeHttpUrl } from "./server-helpers"
 import { getAiPassQuotaStatus } from "./llm"
 import {
   createGoogleDriveTransport,
@@ -378,42 +381,11 @@ export function isSafeSyncRelPath(relPath: string): boolean {
 }
 
 function getContentTypeForSync(filePath: string): string {
-  switch (extname(filePath).toLowerCase()) {
-    case ".mp4":
-      return "video/mp4"
-    case ".webm":
-      return "video/webm"
-    case ".png":
-      return "image/png"
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg"
-    case ".webp":
-      return "image/webp"
-    case ".svg":
-      return "image/svg+xml"
-    case ".mp3":
-      return "audio/mpeg"
-    case ".wav":
-      return "audio/wav"
-    case ".ogg":
-      return "audio/ogg"
-    case ".m4a":
-      return "audio/mp4"
-    case ".json":
-      return "application/json; charset=utf-8"
-    case ".html":
-      return "text/html; charset=utf-8"
-    case ".css":
-      return "text/css; charset=utf-8"
-    case ".js":
-    case ".ts":
-      return "application/javascript; charset=utf-8"
-    case ".vtt":
-      return "text/vtt; charset=utf-8"
-    default:
-      return "text/plain; charset=utf-8"
-  }
+  const ct = getContentType(filePath)
+  if (ct !== "application/octet-stream") return ct
+  return extname(filePath).toLowerCase() === ".ts"
+    ? "application/javascript; charset=utf-8"
+    : "text/plain; charset=utf-8"
 }
 
 function sha256File(absPath: string): string {
@@ -429,6 +401,32 @@ function expandHomePath(raw: string): string {
   return resolve(trimmed)
 }
 
+function resolveRealPathOrAncestor(target: string): string {
+  let cur = resolve(target)
+  const missing: string[] = []
+  while (!existsSync(cur)) {
+    const parent = dirname(cur)
+    if (parent === cur) break
+    missing.unshift(relative(parent, cur))
+    cur = parent
+  }
+  const realBase = existsSync(cur) ? realpathSync(cur) : cur
+  return missing.length > 0 ? join(realBase, ...missing) : realBase
+}
+
+function hasSymlinkComponentWithin(candidate: string, base: string): boolean {
+  const rel = relative(base, candidate)
+  if (!rel || rel.startsWith("..")) return true
+  let cur = base
+  for (const part of rel.split(sep)) {
+    if (!part) continue
+    cur = join(cur, part)
+    if (!existsSync(cur)) break
+    if (lstatSync(cur).isSymbolicLink()) return true
+  }
+  return false
+}
+
 function isWithinDir(candidate: string, base: string): boolean {
   const rel = relative(base, candidate)
   return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && !rel.includes(":"))
@@ -438,16 +436,74 @@ export function validateLocalMirrorDir(repoRoot: string, rawDir: string): string
   if (!rawDir || !rawDir.trim()) {
     throw new Error("Local mirror folder path is required.")
   }
-  const target = expandHomePath(rawDir)
-  const projectsDir = resolve(repoRoot, "projects")
-  const gitDir = resolve(repoRoot, ".git")
+  const target = resolveRealPathOrAncestor(expandHomePath(rawDir))
+  const realRepo = resolveRealPathOrAncestor(repoRoot)
+  const projectsDir = resolve(realRepo, "projects")
+  const gitDir = resolve(realRepo, ".git")
+  const studioDir = resolve(realRepo, "studio")
+  const examplesDir = resolve(realRepo, "examples")
+
   if (isWithinDir(target, projectsDir) || isWithinDir(projectsDir, target)) {
     throw new Error("Local mirror folder cannot overlap with the workspace projects/ directory.")
   }
-  if (isWithinDir(target, gitDir)) {
+  if (isWithinDir(target, gitDir) || isWithinDir(gitDir, target)) {
     throw new Error("Local mirror folder cannot point inside .git/.")
   }
+  if (isWithinDir(target, studioDir) || isWithinDir(target, examplesDir)) {
+    throw new Error("Local mirror folder cannot point inside workspace source directories.")
+  }
+
+  const home = resolveRealPathOrAncestor(homedir())
+  const forbiddenHomeDirs = [
+    join(home, ".ssh"),
+    join(home, ".aws"),
+    join(home, ".gnupg"),
+    join(home, ".kube"),
+    join(home, ".config", "gcloud"),
+  ]
+  for (const sensitive of forbiddenHomeDirs) {
+    if (isWithinDir(target, sensitive) || isWithinDir(sensitive, target)) {
+      throw new Error("Local mirror folder cannot target sensitive credential directories.")
+    }
+  }
   return target
+}
+
+export function validateCloudEndpoint(
+  endpoint: string,
+  options?: { savedEndpoint?: string }
+): void {
+  if (!isSafeHttpUrl(endpoint)) {
+    throw new Error("Cloud endpoint must be a valid http:// or https:// URL.")
+  }
+  const parsed = new URL(endpoint)
+  const allowLocal = process.env.STUDIO_ALLOW_LOCAL_S3_ENDPOINT === "1"
+  if (!allowLocal && parsed.protocol !== "https:") {
+    throw new Error(
+      "Cloud S3/R2 endpoint must use https:// (set STUDIO_ALLOW_LOCAL_S3_ENDPOINT=1 for local HTTP S3 emulators)."
+    )
+  }
+  if (!allowLocal && isPrivateOrLoopbackHost(parsed.hostname)) {
+    throw new Error(
+      "Cloud endpoint cannot target loopback or private network addresses (set STUDIO_ALLOW_LOCAL_S3_ENDPOINT=1 to allow local MinIO/emulators)."
+    )
+  }
+  if (options?.savedEndpoint !== undefined) {
+    const savedTrimmed = options.savedEndpoint.trim()
+    let savedOrigin: string | null = null
+    if (savedTrimmed) {
+      try {
+        savedOrigin = new URL(savedTrimmed).origin.toLowerCase()
+      } catch {
+        savedOrigin = null
+      }
+    }
+    if (savedOrigin !== parsed.origin.toLowerCase()) {
+      throw new Error(
+        "Save your Cloud Sync settings before testing a new endpoint URL with stored credentials."
+      )
+    }
+  }
 }
 
 interface CloudSyncTransport {
@@ -461,7 +517,11 @@ interface CloudSyncTransport {
 function createTransport(
   repoRoot: string,
   rawConfig: CloudSyncConfig,
-  fetchImpl?: typeof fetch
+  opts?: {
+    fetchImpl?: typeof fetch
+    readOnly?: boolean
+    savedConfig?: CloudSyncConfig
+  }
 ): CloudSyncTransport {
   const config = resolveEffectiveCloudConfig(rawConfig)
 
@@ -471,13 +531,15 @@ function createTransport(
       prefix: config.prefix,
       folderId: config.googleDriveFolderId,
       storedSecrets: readStoredCloudSecrets(repoRoot),
-      fetchImpl,
+      fetchImpl: opts?.fetchImpl,
     })
   }
 
   if (config.provider === "local-mirror") {
     const mirrorRoot = validateLocalMirrorDir(repoRoot, config.localMirrorDir)
-    mkdirSync(mirrorRoot, { recursive: true })
+    if (!opts?.readOnly) {
+      mkdirSync(mirrorRoot, { recursive: true })
+    }
 
     const resolveKeyPath = (key: string): string => {
       const clean = key.replace(/^\/+/, "").replace(/\\/g, "/")
@@ -488,12 +550,20 @@ function createTransport(
       if (!isWithinDir(full, mirrorRoot)) {
         throw new Error(`Storage key escapes mirror root: ${key}`)
       }
+      if (existsSync(mirrorRoot) && hasSymlinkComponentWithin(full, mirrorRoot)) {
+        throw new Error(`Storage key traverses a symbolic link: ${key}`)
+      }
+      const realFull = resolveRealPathOrAncestor(full)
+      if (!isWithinDir(realFull, mirrorRoot)) {
+        throw new Error(`Storage key escapes mirror root via symlink: ${key}`)
+      }
       return full
     }
 
     const walkKeys = (dir: string, acc: string[]) => {
       if (!existsSync(dir)) return
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue
         const full = join(dir, entry.name)
         if (entry.isDirectory()) {
           walkKeys(full, acc)
@@ -506,6 +576,7 @@ function createTransport(
     return {
       targetLabel: mirrorRoot,
       async listKeys(prefix: string) {
+        if (!existsSync(mirrorRoot)) return []
         const all: string[] = []
         walkKeys(mirrorRoot, all)
         const cleanPrefix = prefix.replace(/^\/+/, "")
@@ -522,6 +593,7 @@ function createTransport(
         return new Uint8Array(readFileSync(full))
       },
       async writeBytes(key: string, data: Uint8Array) {
+        mkdirSync(mirrorRoot, { recursive: true })
         const full = resolveKeyPath(key)
         mkdirSync(dirname(full), { recursive: true })
         writeFileSync(full, data)
@@ -532,8 +604,10 @@ function createTransport(
   if (!config.bucket) {
     throw new Error("Cloud bucket name is required.")
   }
-  if (config.endpoint && !isSafeHttpUrl(config.endpoint)) {
-    throw new Error("Cloud endpoint must be a valid http:// or https:// URL.")
+  if (config.endpoint) {
+    validateCloudEndpoint(config.endpoint, {
+      savedEndpoint: opts?.savedConfig ? resolveEffectiveCloudConfig(opts.savedConfig).endpoint : undefined,
+    })
   }
   if ((config.provider === "r2" || config.provider === "s3-custom") && !config.endpoint) {
     throw new Error(
@@ -710,12 +784,18 @@ async function loadRemoteManifest(
 export async function testCloudStorageConnection(
   repoRoot: string,
   rawConfig: CloudSyncConfig,
-  fetchImpl?: typeof fetch
+  fetchOrOpts?: typeof fetch | { fetchImpl?: typeof fetch; savedConfig?: CloudSyncConfig }
 ): Promise<CloudSyncTestResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
+  const opts =
+    typeof fetchOrOpts === "function" ? { fetchImpl: fetchOrOpts } : (fetchOrOpts ?? {})
   try {
-    const transport = createTransport(repoRoot, config, fetchImpl)
+    const transport = createTransport(repoRoot, config, {
+      fetchImpl: opts.fetchImpl,
+      savedConfig: opts.savedConfig,
+      readOnly: true,
+    })
     const keys = await transport.listKeys(config.prefix)
     const manifestKey = buildRemoteKey(config.prefix, MANIFEST_FILENAME)
     const hasManifest = keys.includes(manifestKey)
@@ -755,7 +835,7 @@ export async function pushCloudSync(
 ): Promise<CloudSyncRunResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
-  const transport = createTransport(repoRoot, config, opts?.fetchImpl)
+  const transport = createTransport(repoRoot, config, { fetchImpl: opts?.fetchImpl })
   const localFiles = collectLocalSyncFiles(repoRoot, config, { projectId: opts?.projectId })
   const existingManifest = await loadRemoteManifest(transport, config.prefix)
   const nextFiles: Record<string, CloudManifestEntry> = {
@@ -888,13 +968,13 @@ export async function pullCloudSync(
 ): Promise<CloudSyncRunResult> {
   const started = Date.now()
   const config = resolveEffectiveCloudConfig(rawConfig)
-  const transport = createTransport(repoRoot, config, opts?.fetchImpl)
+  const transport = createTransport(repoRoot, config, { fetchImpl: opts?.fetchImpl })
   const manifest = await loadRemoteManifest(transport, config.prefix)
   if (!manifest) {
     throw new Error(`No cloud sync manifest (${MANIFEST_FILENAME}) found at ${transport.targetLabel}.`)
   }
 
-  const projectsRoot = resolve(repoRoot, "projects")
+  const projectsRoot = resolveRealPathOrAncestor(resolve(repoRoot, "projects"))
   const downloadedFiles: string[] = []
   const skippedFiles: string[] = []
   const failedFiles: Array<{ relPath: string; error: string }> = []
@@ -914,10 +994,16 @@ export async function pullCloudSync(
     const destPath =
       item.relPath === "studio-data.json"
         ? resolve(projectsRoot, ".studio-data.json")
-        : resolve(repoRoot, item.relPath)
+        : resolve(projectsRoot, item.relPath.replace(/^projects\//, ""))
 
-    // Strict containment guard: pulled files may ONLY land inside projects/
-    if (!isWithinDir(destPath, projectsRoot) || destPath.endsWith(SECRETS_FILENAME)) {
+    // Strict containment & symlink guard: pulled files may ONLY land inside real projects/
+    const realDest = resolveRealPathOrAncestor(destPath)
+    if (
+      !isWithinDir(destPath, projectsRoot) ||
+      !isWithinDir(realDest, projectsRoot) ||
+      (existsSync(projectsRoot) && hasSymlinkComponentWithin(destPath, projectsRoot)) ||
+      destPath.endsWith(SECRETS_FILENAME)
+    ) {
       failedFiles.push({ relPath: item.relPath, error: "Blocked unsafe destination path." })
       continue
     }
