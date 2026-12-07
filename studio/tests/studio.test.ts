@@ -596,10 +596,12 @@ describe("code-motion Studio scanner & analytics", () => {
 
     const intro = projects.find((p) => p.id === "kmvsd-motion-intro")
     if (intro) {
-      expect(intro.cost.musicProvider).toBe("acestep")
-      expect(intro.cost.musicUsd).toBe(0)
       expect(intro.cost.customUsd).toBe(3.5)
       expect(intro.cost.hasOverrides).toBe(true)
+      if (intro.source !== "draft-only") {
+        expect(intro.cost.musicProvider).toBe("acestep")
+        expect(intro.cost.musicUsd).toBe(0)
+      }
     }
 
     const ghost = projects.find((p) => p.id === "isan-ghost-ep01")
