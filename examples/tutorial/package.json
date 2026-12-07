@@ -29,6 +29,7 @@
     "inkbox": "bun scripts/inkbox.ts",
     "setup-style": "bun scripts/setup-style.ts",
     "upload:yt": "bun scripts/upload-youtube.ts",
+    "reboost:yt": "bun scripts/reboost-youtube.ts",
     "localize:yt": "bun scripts/localize-youtube.ts",
     "track:yt": "bun scripts/track-youtube.ts",
     "upload:ig": "bun scripts/upload-instagram.ts",

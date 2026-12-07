@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-12-07
+
+### Added
+
+- **YouTube Old-Video Re-Boost CLI & Playbook (`examples/tutorial/scripts/reboost-youtube.ts`, `examples/tutorial/scripts/youtube-reboost-lib.ts`, `examples/tutorial/scripts/social-utils.ts`, `examples/tutorial/package.json`, `examples/tutorial/tests/reboost-youtube.test.ts`, `skills/code-motion/SKILL.md`, `docs/youtube-reboost-guide.md`, `README.md`)**:
+  - Added `bun run reboost:yt` with safe-by-default `--dry-run` and live `--apply` modes supporting `--audit` (packaging/CTR/SEO/chapter/obsolete-topic diagnostics), single-video (`--video`) and batch manifest (`--manifest`) metadata refreshes via `videos.update` (preserving `categoryId` & `defaultLanguage`), custom 1280×720 JPEG/PNG thumbnail uploads via `thumbnails.set` (`--thumbnails-only`, 2 MB validation), engagement comments via `commentThreads.insert`, and playlist reorganization (`create`, `update`, `move`).
+  - Documented the end-to-end YouTube old-video re-boost workflow (triage rubric, Thai/English outcome-first title formulas, branded series thumbnails with top-right community logo & bottom-left copyright badge clear of YouTube's bottom-right timestamp, playlist hygiene, and Shorts Related Video bridges) in `skills/code-motion/SKILL.md` and `docs/youtube-reboost-guide.md`.
+
 ## [0.7.8] - 2026-12-07
 
 ### Added

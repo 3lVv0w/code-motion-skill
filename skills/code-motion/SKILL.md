@@ -23,6 +23,7 @@ output: never commit them, re-render instead.
 | Visual project board & analytics     | `bun run ui` (Code Motion Studio UI at `http://127.0.0.1:4310`) |
 | Change text, numbers or scenes       | [Edit](#edit-a-video)            |
 | "I lost the MP4", "render it again"  | [Re-render](#re-render)          |
+| Revive / re-boost old YouTube videos | [Re-boost old videos](#re-boost-old-videos) (`bun run reboost:yt`) |
 
 ## Set up
 
@@ -119,6 +120,39 @@ bun run thumbnail <id> --variants  # optional 16:9 YouTube thumb + 9:16 profile-
 
 For an older version, check out its commit in a worktree first. The result matches in picture and
 sound but is not byte-identical (float rounding moves a few audio samples by 1 LSB).
+
+## Re-boost old videos
+
+Revive older evergreen YouTube tutorials and talks without re-uploading MP4s (see
+[docs/youtube-reboost-guide.md](../../docs/youtube-reboost-guide.md) for the full playbook):
+
+1. **Audit & triage.** Run `bun run reboost:yt --audit --playlist <playlistId> --channel kmvsd` (or
+   `--videos <id1,id2,...>`) and pair with Studio CTR vs. retention:
+   - **High retention (>35–40%) + low CTR (<4%)** or **steady Search impressions:** top re-boost targets.
+   - **Obsolete / version-locked tutorials** (e.g., legacy migration guides or outdated SDK setups) or
+     **off-niche legacy uploads:** skip re-boosting; remake fresh and redirect via a pinned comment.
+2. **Repackage titles, descriptions & tags.** Put the primary search outcome first in the target
+   audience's language (e.g., Thai intent + English tool keyword) and move episode labels (`| Flutter EP3`)
+   to the end. Remove expired live-event promo dates, fix tag typos, and add clickable YouTube Chapters
+   (`00:00 ...`) on long videos.
+3. **Ship cohesive 1280×720 branded thumbnails.** Never leave auto-captured desktop/IDE/StreamYard frames.
+   Use a consistent dark high-contrast series layout with the real community/series logo in the
+   **top-right** and a compact **`© <owner>`** branding pill in the **bottom-left** (always clear of
+   YouTube's bottom-right duration overlay). Keep files `<= 2 MB` JPEG/PNG.
+4. **Apply via YouTube Data API v3 (`bun run reboost:yt`).** Dry-run first, then `--apply` to push
+   `videos.update` (preserving `categoryId`), `thumbnails.set`, `commentThreads.insert`, and playlist
+   reorganization (splitting off-topic talks out of tutorial playlists and renaming playlists for search):
+
+```bash
+bun run reboost:yt --audit --playlist <playlistId> --channel kmvsd
+bun run reboost:yt --manifest ./reboost.json --channel kmvsd            # dry-run
+bun run reboost:yt --manifest ./reboost.json --channel kmvsd --apply    # live update + thumbnails.set
+bun run reboost:yt --manifest ./reboost.json --thumbnails-only --apply  # upload custom thumbnails only
+```
+
+5. **Follow up.** Pin the posted cross-link engagement comment in YouTube Studio, trim slow live-stream
+   intros in Studio Editor, clip 1–2 Shorts pointing back via **Related Video**, and wait **7–14 days**
+   before judging CTR and Impressions changes.
 
 ## Checklist before every render
 

@@ -54,7 +54,8 @@ code-motion-skill/
 ├── docs/
 │   ├── music-video-guide.md         # Guide for code-motion music videos
 │   ├── music-video-guide.th.md      # Thai edition
-│   └── social-syndication-guide.md  # 6-platform upload, optimal scheduling & autonomous pipeline guide
+│   ├── social-syndication-guide.md  # 6-platform upload, optimal scheduling & autonomous pipeline guide
+│   └── youtube-reboost-guide.md     # Old YouTube video audit, packaging, branded thumbnails & reboost CLI guide
 ├── tech-docs/                       # Architecture specs for captions, variants, layout, SFX, i18n & pipeline
 ├── projects/                        # Local gitignored user video projects (README tracked)
 ├── VIDEOS.md                        # Versioned video & capability iteration tracker
@@ -86,6 +87,8 @@ code-motion-skill/
     │   ├── optimal-schedule.ts      # Global & regional (global/th/us/eu) peak UTC slot calculator
     │   ├── schedule-social.ts       # Multi-platform social syndication CLI (yt, ig, fb, tt, x, li)
     │   ├── upload-youtube.ts        # YouTube Data API v3 uploader/scheduler + .srt + first comment
+    │   ├── reboost-youtube.ts       # YouTube old-video re-boost CLI (audit, videos.update, thumbnails.set, playlists)
+    │   ├── youtube-reboost-lib.ts   # Pure helpers for re-boost manifests, packaging audits & tag/thumbnail validation
     │   ├── upload-instagram.ts      # Meta Graph API Reels / 1:1 feed uploader/scheduler
     │   ├── upload-facebook.ts       # Facebook Page Reels uploader/scheduler
     │   ├── upload-tiktok.ts         # TikTok Content Posting API v2 uploader + Creator Kit exporter
