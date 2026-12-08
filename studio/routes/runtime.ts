@@ -14,6 +14,14 @@ export const handleRuntimeRoutes: RouteHandler = async (req, url, ctx) => {
     return jsonResponse(buildStatePayload(ctx))
   }
 
+  if (pathname === "/api/events" && req.method === "GET") {
+    return ctx.eventBus.createSseResponse(req)
+  }
+
+  if (pathname === "/api/auto-sync/status" && req.method === "GET") {
+    return jsonResponse({ autoSync: ctx.autoSync.getStatus() })
+  }
+
   if (pathname === "/api/jobs" && req.method === "GET") {
     return jsonResponse({ jobs: listJobs() })
   }

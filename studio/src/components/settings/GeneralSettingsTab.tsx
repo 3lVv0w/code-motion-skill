@@ -158,6 +158,72 @@ export function GeneralSettingsTab({
           </div>
         </div>
       </div>
+
+      <div className="section-card" style={{ padding: 14 }}>
+        <div className="section-heading">
+          <span>Automatic Data Pull &amp; Live Watch</span>
+          <span style={{ fontSize: 10, color: "var(--accent-lime)" }}>
+            LIVE SSE PUSH + BACKGROUND SCHEDULER
+          </span>
+        </div>
+        <div className="form-grid">
+          <div className="field" style={{ gridColumn: "1 / -1" }}>
+            <label className="settings-checkbox-row" htmlFor="settings-auto-watch-workspace">
+              <input
+                id="settings-auto-watch-workspace"
+                name="autoWatchWorkspace"
+                type="checkbox"
+                checked={general.autoWatchWorkspace}
+                onChange={(e) =>
+                  setGeneral((p) => ({ ...p, autoWatchWorkspace: e.target.checked }))
+                }
+              />
+              <span>
+                Watch local workspace files (<code>projects/</code>, <code>out/</code>,{" "}
+                <code>studio-data.json</code>) and push live updates automatically
+              </span>
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="settings-social-sync-interval">Social Channels Auto-Sync Interval</label>
+            <select
+              id="settings-social-sync-interval"
+              name="socialSyncIntervalMin"
+              className="select"
+              value={String(general.socialSyncIntervalMin)}
+              onChange={(e) =>
+                setGeneral((p) => ({ ...p, socialSyncIntervalMin: Number(e.target.value) || 0 }))
+              }
+            >
+              <option value="0">Manual only (Off)</option>
+              <option value="5">Every 5 minutes</option>
+              <option value="15">Every 15 minutes (Recommended)</option>
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every 60 minutes</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="settings-credits-sync-interval">
+              Live Credits &amp; Local AI Tokens Interval
+            </label>
+            <select
+              id="settings-credits-sync-interval"
+              name="creditsSyncIntervalMin"
+              className="select"
+              value={String(general.creditsSyncIntervalMin)}
+              onChange={(e) =>
+                setGeneral((p) => ({ ...p, creditsSyncIntervalMin: Number(e.target.value) || 0 }))
+              }
+            >
+              <option value="0">Manual only (Off)</option>
+              <option value="15">Every 15 minutes</option>
+              <option value="30">Every 30 minutes (Recommended)</option>
+              <option value="60">Every 60 minutes</option>
+              <option value="120">Every 2 hours</option>
+            </select>
+          </div>
+        </div>
+      </div>
     </>
   )
 }

@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>code-motion · Interactive Style Gallery (28 Engines)</title>
+  <link rel="stylesheet" href="public/fonts/fonts.css" />
+  <style>
+    :root {
+      --bg: #0a0c12;
+      --surface: #131722;
+      --surface-2: #1a2030;
+      --border: rgba(255, 255, 255, 0.1);
+      --ink: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(10, 12, 18, 0.88);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 28px;
+    }
+    .top-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .count-pill {
+      font: 600 12px "IBM Plex Mono", monospace;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .search {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font: 400 13px "Inter", sans-serif;
+      width: 240px;
+    }
+    .btn {
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 14px;
+      font: 600 13px "Inter", sans-serif;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .scrub-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font: 600 12px "IBM Plex Mono", monospace;
+      color: var(--muted);
+    }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font: 600 12px "Inter", sans-serif;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      color: #06101b;
+      border-color: var(--accent);
+    }
+    main {
+      padding: 24px 28px 56px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .card canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+    }
+    .card-body {
+      padding: 14px 16px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .global-tag {
+      font: 600 11px "IBM Plex Mono", monospace;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+      padding: 3px 7px;
+      border-radius: 6px;
+    }
+    .meta-row {
+      font: 600 11px "IBM Plex Mono", monospace;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .summary {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #cbd5e1;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(4, 6, 12, 0.84);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(1040px, 100%);
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .modal-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .modal canvas {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 10px;
+      background: #000;
+      display: block;
+    }
+    .spec-grid {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .spec-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .spec-box label {
+      display: block;
+      font: 600 11px "IBM Plex Mono", monospace;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .spec-box code {
+      font: 600 12px "IBM Plex Mono", monospace;
+      color: var(--accent);
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="top-row">
+      <div class="brand">
+        <h1>code-motion Style Gallery</h1>
+        <span class="count-pill" id="countPill">Loading...</span>
+      </div>
+      <div class="controls">
+        <input class="search" id="searchInput" type="search" placeholder="Filter styles, globals, families..." />
+        <button class="btn" id="playBtn">Pause</button>
+        <div class="scrub-wrap">
+          <input id="timeSlider" type="range" min="0" max="6" step="0.05" value="1.5" />
+          <span id="timeLabel">1.50s</span>
+        </div>
+      </div>
+    </div>
+    <div class="filters" id="familyFilters"></div>
+  </header>
+
+  <main id="grid"></main>
+
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <div class="modal-top">
+        <div>
+          <strong id="modalTitle" style="font-size: 18px"></strong>
+          <span class="global-tag" id="modalGlobal" style="margin-left: 8px"></span>
+        </div>
+        <button class="btn" id="closeModalBtn">Close</button>
+      </div>
+      <canvas id="modalCanvas" width="960" height="540"></canvas>
+      <div class="spec-grid" id="modalSpecs"></div>
+    </div>
+  </div>
+
+  <!-- Core libs -->
+  <script src="src/lib/harness.js"></script>
+  <script src="src/lib/world-atlas.js"></script>
+  <script src="src/lib/map.js"></script>
+  <!-- All 28 style engines -->
+  <script src="src/style/manga.js"></script>
+  <script src="src/style/blueprint.js"></script>
+  <script src="src/style/voxel.js"></script>
+  <script src="src/style/music-video.js"></script>
+  <script src="src/style/product-launch.js"></script>
+  <script src="src/style/lithograph.js"></script>
+  <script src="src/style/wireframe.js"></script>
+  <script src="src/style/low-poly.js"></script>
+  <script src="src/style/flat-science.js"></script>
+  <script src="src/style/tech-glow.js"></script>
+  <script src="src/style/chalkboard-math.js"></script>
+  <script src="src/style/risograph.js"></script>
+  <script src="src/style/retro-crt.js"></script>
+  <script src="src/style/synthwave.js"></script>
+  <script src="src/style/film-noir.js"></script>
+  <script src="src/style/whiteboard.js"></script>
+  <script src="src/style/watercolor.js"></script>
+  <script src="src/style/clay-iso.js"></script>
+  <script src="src/style/editorial-map.js"></script>
+  <script src="src/style/swiss-bauhaus.js"></script>
+  <script src="src/style/news-journal.js"></script>
+  <script src="src/style/brutalist.js"></script>
+  <script src="src/style/circuit-pcb.js"></script>
+  <script src="src/style/xray-scan.js"></script>
+  <script src="src/style/pixel-rpg.js"></script>
+  <script src="src/style/ukiyoe.js"></script>
+  <script src="src/style/art-deco.js"></script>
+  <script src="src/style/origami.js"></script>
+  <script src="src/style/registry.js"></script>
+
+  <script>
+    (function () {
+      const DURATION = 6.0
+      const LP_GEM = window.LOWPOLY ? LOWPOLY.geodesic(1, 0.04, 17) : null
+
+      // Dedicated live animated demo renderer for every single style in STYLE_CATALOG
+      const DEMOS = {
+        manga(ctx, W, Hh, t) {
+          H.paper(ctx, W, Hh, '#f6f1e4', 12, 0.05)
+          const p = H.clamp((t % 3) / 1.4)
+          MANGA.focusLines(ctx, W * 0.5, Hh * 0.5, 110, W * 0.7, 72)
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(W * 0.14, Hh * 0.16, W * 0.72, Hh * 0.68)
+          ctx.fillStyle = '#111'
+          MANGA.inkLoop(ctx, MANGA.rrPts(W * 0.14, Hh * 0.16, W * 0.72, Hh * 0.68, 8), 5)
+          ctx.fillStyle = MANGA.tone(ctx, 0.25)
+          ctx.fillRect(W * 0.16, Hh * 0.52, W * 0.68, Hh * 0.3)
+          ctx.fillStyle = '#111'
+          ctx.font = '400 44px "Archivo Black", sans-serif'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText('MANGA PAGE!', W * 0.5, Hh * 0.38 - Math.sin(p * Math.PI) * 8)
+        },
+        blueprint(ctx, W, Hh, t) {
+          const S = { x0: -20, y0: -20, x1: 980, y1: 560 }
+          const cam = BP.camAt([[0, 480, 270, 0.95], [3, 500, 260, 1.08], [6, 480, 270, 0.95]], t)
+          const V = BP.view(cam, W, Hh)
+          BP.paper(ctx, V, S)
+          ctx.save(); V.apply(ctx)
+          ctx.strokeStyle = BP.INK; ctx.lineWidth = 2.4
+          ctx.strokeRect(220, 130, 520, 260)
+          ctx.beginPath(); ctx.arc(480, 260, 76, 0, Math.PI * 2); ctx.stroke()
+          ctx.fillStyle = BP.INK; ctx.font = '700 28px "Space Mono", monospace'; ctx.textAlign = 'center'
+          ctx.fillText('REV 2.4 · BLUEPRINT', 480, 110)
+          ctx.restore()
+          BP.folds(ctx, V, S, [[480, true]])
+          BP.head(ctx, W * 0.5 + Math.cos(t * 1.4) * 140, Hh * 0.5 + Math.sin(t * 1.4) * 60, W, Hh)
+          BP.finish(ctx, W, Hh, t)
+        },
+        voxel(ctx, W, Hh, t) {
+          const g = ctx.createLinearGradient(0, 0, 0, Hh)
+          g.addColorStop(0, '#ffd4a3'); g.addColorStop(1, '#fff3e2')
+          ctx.fillStyle = g; ctx.fillRect(0, 0, W, Hh)
+          VOXEL.setYaw(0.55 + Math.sin(t * 0.6) * 0.25)
+          const P = VOXEL.makeProj(W * 0.5, Hh * 0.62, W * 0.042)
+          const V = new Map()
+          for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) {
+            const h = (Math.abs(x) + Math.abs(y) <= 1) ? 2 : 0
+            for (let z = 0; z <= h; z++) {
+              V.set(VOXEL.K(x, y, z), { x, y, z, c: z === 2 ? [255, 115, 95] : z === 1 ? [110, 210, 170] : [235, 200, 145] })
+            }
+          }
+          VOXEL.drawVoxels(ctx, V, P, W * 0.042, { t: (t % 3) * 1.4, at: (v) => (v.z * 0.25 + (v.x + v.y + 4) * 0.04) })
+          VOXEL.vxBlockTag(ctx, W * 0.5, Hh * 0.18, 'VOXEL DIORAMA', { font: '400 22px "Silkscreen", monospace' })
+        },
+        'music-video'(ctx, W, Hh, t) {
+          const b = MV.beat(t, 124)
+          const g = ctx.createLinearGradient(0, 0, W, Hh)
+          g.addColorStop(0, '#1e0b36'); g.addColorStop(0.5, '#3b0f5c'); g.addColorStop(1, '#091b38')
+          ctx.fillStyle = g; ctx.fillRect(0, 0, W, Hh)
+          MV.drawAtmosphere(ctx, W, Hh, t, b.pulse, { particles: 24 })
+          MV.drawLyrics(ctx, W, Hh, t % 4, [{ start: 0, end: 4, section: 'CHORUS', text: 'FEEL THE BEAT', subText: '124 BPM Kinetic Sync' }], 124, b.pulse)
+        },
+        'product-launch'(ctx, W, Hh, t) {
+          const c = LAUNCH_STYLE.cam({ cx: W * 0.5, cy: Hh * 0.64, s: (W / 1280) * 0.68, yaw: -0.45 + Math.sin(t * 0.8) * 0.35, pitch: 0.36 })
+          LAUNCH_STYLE.stage(ctx, W, Hh, c, { key: 1 }, t)
+          LAUNCH_STYLE.slab(ctx, c, { key: 1, rim: 1, hover: 0.22, spec: ((t * 0.45) % 1.4) - 0.2, ring: 0.85 })
+          LAUNCH_STYLE.gradText(ctx, '60 FPS', W * 0.5, Hh * 0.22, { size: Math.round(W * 0.08), glow: 18 })
+          LAUNCH_STYLE.callout(ctx, [W * 0.56, Hh * 0.58], [W * 0.74, Hh * 0.42], 'CODE-DRIVEN', 'PURE CANVAS', H.clamp((t % 3) / 1.2))
+          LAUNCH_STYLE.finish(ctx, W, Hh, t)
+        },
+        'vintage-lithograph'(ctx, W, Hh, t) {
+          LITHO.parchment(ctx, W, Hh)
+          LITHO.banner(ctx, W * 0.5, Hh * 0.2, W * 0.6, Hh * 0.16, '1883 BROADSIDE', 'STANDARD TIME', { accent: true })
+          LITHO.ornamentRule(ctx, W * 0.5, Hh * 0.34, W * 0.55, 1)
+          LITHO.watch(ctx, W * 0.5, Hh * 0.63, Hh * 0.2, t * 0.3, t * 1.6, t * 6, 'NOON')
+          LITHO.finish(ctx, W, Hh, t)
+        },
+        wireframe(ctx, W, Hh, t) {
+          const cam = WIREFRAME.makeCam([Math.sin(t * 0.6) * 8, 22, -6 + (t % 3) * 6], 0.05, 0.14, W * 0.62, W * 0.5, Hh * 0.5)
+          WIREFRAME.sky(ctx, W, Hh, cam.horizonY)
+          WIREFRAME.sphere(ctx, W * 0.72, Hh * 0.28, Hh * 0.16, t * 0.6)
+          WIREFRAME.terrain(ctx, cam, (x, z) => Math.sin(x * 0.08) * 4 + Math.cos(z * 0.07) * 4, { step: 10, x0: -80, x1: 80, z0: 10, z1: 100 })
+          WIREFRAME.hudBox(ctx, W * 0.06, Hh * 0.1, W * 0.42, Hh * 0.22, H.clamp((t % 3) / 0.8))
+          WIREFRAME.hudTag(ctx, W * 0.27, Hh * 0.21, 'VECTOR HUD', { k: H.clamp((t % 3) / 1.0), font: '600 18px "IBM Plex Mono"' })
+          WIREFRAME.finish(ctx, W, Hh, t)
+        },
+        'low-poly'(ctx, W, Hh, t) {
+          LOWPOLY.sky(ctx, W, Hh)
+          const cam = LOWPOLY.makeCam([0, 1.5, -7.5], 0, 0.1, W * 0.65, W * 0.5, Hh * 0.54)
+          LOWPOLY.drawMesh(ctx, cam, LP_GEM, { pos: [0, 0.2, 2], scale: 2.1, rotY: t * 0.8, rotX: 0.3, color: LOWPOLY.PALETTE.coral })
+          LOWPOLY.tag(ctx, W * 0.5, Hh * 0.18, 'LOW-POLY 3D', { font: '700 22px "Inter"' })
+          LOWPOLY.arrow(ctx, [W * 0.14, Hh * 0.8], [W * 0.5, Hh * 0.7], [W * 0.86, Hh * 0.8], H.clamp((t % 3) / 1.4))
+          LOWPOLY.finish(ctx, W, Hh, t)
+        },
+        'flat-science'(ctx, W, Hh, t) {
+          FLAT_SCI.backdrop(ctx, W, Hh)
+          FLAT_SCI.starfield(ctx, W, Hh, t, { count: 45 })
+          FLAT_SCI.orbitRing(ctx, W * 0.38, Hh * 0.52, W * 0.22, Hh * 0.14, -0.22, { dotAngle: t * 1.4 })
+          FLAT_SCI.orb(ctx, W * 0.38, Hh * 0.52, Hh * 0.2, { light: FLAT_SCI.PALETTE.teal, dark: '#115e78' })
+          FLAT_SCI.statCard(ctx, W * 0.64, Hh * 0.28, W * 0.28, Hh * 0.44, '9.8', 'm/s²', { valFont: '800 44px "Inter"', labelFont: '600 18px "Inter"' })
+          FLAT_SCI.badge(ctx, W * 0.38, Hh * 0.18, 'SCIENCE', { font: '700 20px "Fredoka"', h: 38 })
+          FLAT_SCI.finish(ctx, W, Hh, t)
+        },
+        'tech-glow'(ctx, W, Hh, t) {
+          TECH_GLOW.backdrop(ctx, W, Hh)
+          TECH_GLOW.gridFloor(ctx, W, Hh, t, { horizonY: Hh * 0.6 })
+          TECH_GLOW.codeCard(ctx, W * 0.08, Hh * 0.14, W * 0.44, Hh * 0.54, 'pipeline.ts', ['render(60fps)', 'sync(audio)', 'export(mp4)'], H.clamp((t % 3) / 1.8), { font: '400 16px "IBM Plex Mono"', lineHeight: 26 })
+          TECH_GLOW.dataStream(ctx, [W * 0.52, Hh * 0.4], [W * 0.6, Hh * 0.4], [W * 0.6, Hh * 0.4], [W * 0.66, Hh * 0.4], t)
+          TECH_GLOW.glassCard(ctx, W * 0.66, Hh * 0.22, W * 0.26, Hh * 0.44)
+          TECH_GLOW.metricBar(ctx, W * 0.7, Hh * 0.48, W * 0.18, 12, 0.4 + 0.55 * (0.5 + 0.5 * Math.sin(t)), 'GPU')
+          TECH_GLOW.pill(ctx, W * 0.5, Hh * 0.84, 'TECH GLOW HUD', { font: '600 16px "IBM Plex Mono"', h: 34 })
+          TECH_GLOW.finish(ctx, W, Hh, t)
+        },
+        'chalkboard-math'(ctx, W, Hh, t) {
+          CHALK_MATH.slate(ctx, W, Hh)
+          const { toScreen } = CHALK_MATH.axes(ctx, W * 0.5, Hh * 0.54, Hh * 0.11, { xMin: -5, xMax: 5, yMin: -3, yMax: 3 })
+          CHALK_MATH.plotCurve(ctx, toScreen, (x) => Math.sin(x + t) * 1.8, -4.5, 4.5, H.clamp((t % 3) / 1.5), { color: CHALK_MATH.PALETTE.blue, glow: 8 })
+          CHALK_MATH.vector(ctx, toScreen(0, 0), toScreen(2.2, 1.6), H.clamp((t % 3) / 1.2))
+          CHALK_MATH.brace(ctx, W * 0.25, W * 0.75, Hh * 0.78, 'f(x) = sin(x)', 1, { font: '600 20px "IBM Plex Mono"' })
+          CHALK_MATH.finish(ctx, W, Hh, t)
+        },
+        risograph(ctx, W, Hh, t) {
+          RISO.paper(ctx, W, Hh)
+          RISO.halftone(ctx, W * 0.08, Hh * 0.12, W * 0.34, Hh * 0.4)
+          RISO.risoRect(ctx, W * 0.56, Hh * 0.14, W * 0.34, Hh * 0.36)
+          RISO.cutoutCard(ctx, W * 0.18, Hh * 0.3, W * 0.64, Hh * 0.48, { angle: -0.025 })
+          RISO.tapeStrip(ctx, W * 0.5, Hh * 0.3, 92, 22, -0.08)
+          RISO.highlighter(ctx, W * 0.28, Hh * 0.56, W * 0.44, 28, H.clamp((t % 3) / 1.1))
+          RISO.risoText(ctx, 'RISOGRAPH', W * 0.5, Hh * 0.48, { font: '400 42px "Archivo Black"' })
+          RISO.finish(ctx, W, Hh, t)
+        },
+        'retro-crt'(ctx, W, Hh, t) {
+          CRT.screen(ctx, W, Hh, { theme: 'green' })
+          CRT.box(ctx, W * 0.08, Hh * 0.12, W * 0.84, Hh * 0.76, 'TERMINAL // 1984')
+          CRT.typeLines(ctx, W * 0.14, Hh * 0.24, ['> BOOT KERNEL OK', '> LOAD VECTOR.SYS', '> READY_'], H.clamp((t % 3) / 1.8), t, { font: '400 28px "VT323", monospace', lineHeight: 34 })
+          CRT.bar(ctx, W * 0.14, Hh * 0.68, W * 0.72, 18, (t % 3) / 3, 'SYNC')
+          CRT.finish(ctx, W, Hh, t)
+        },
+        synthwave(ctx, W, Hh, t) {
+          const hy = Hh * 0.56
+          SYNTHWAVE.sky(ctx, W, Hh, hy)
+          SYNTHWAVE.retroSun(ctx, W * 0.5, hy - Hh * 0.08, Hh * 0.24, t)
+          SYNTHWAVE.mountains(ctx, W, hy, 84, { maxH: Hh * 0.22 })
+          SYNTHWAVE.laserGrid(ctx, W, Hh, hy, t)
+          SYNTHWAVE.chromeText(ctx, 'SYNTHWAVE', W * 0.5, Hh * 0.32, { size: Math.round(W * 0.09) })
+          SYNTHWAVE.finish(ctx, W, Hh, t)
+        },
+        'film-noir'(ctx, W, Hh, t) {
+          NOIR.backdrop(ctx, W, Hh)
+          NOIR.blinds(ctx, W, Hh, { alpha: 0.38 })
+          NOIR.evidenceCard(ctx, W * 0.14, Hh * 0.18, W * 0.58, Hh * 0.62, 'CASE #404', ['SUBJECT: ARCHIVE', 'STATUS: UNSEALED'], { font: '400 18px "IBM Plex Mono"' })
+          NOIR.redaction(ctx, W * 0.22, Hh * 0.48, W * 0.32, 24, H.clamp((t % 3) / 1.4), { reveal: true })
+          NOIR.stamp(ctx, W * 0.66, Hh * 0.62, 'NOIR', H.clamp((t % 3) / 0.6), { font: '400 32px "Archivo Black"', h: 48 })
+          NOIR.finish(ctx, W, Hh, t, { letterbox: true })
+        },
+        whiteboard(ctx, W, Hh, t) {
+          WHITEBOARD.board(ctx, W, Hh)
+          const p = H.clamp((t % 3) / 1.5)
+          WHITEBOARD.markerRect(ctx, W * 0.09, Hh * 0.22, W * 0.32, Hh * 0.36, p, { color: WHITEBOARD.PALETTE.blue })
+          WHITEBOARD.markerArrow(ctx, [W * 0.43, Hh * 0.4], [W * 0.57, Hh * 0.4], p, { color: WHITEBOARD.PALETTE.red })
+          WHITEBOARD.stickyNote(ctx, W * 0.6, Hh * 0.2, W * 0.3, Hh * 0.44, 'Idea!', { font: '400 30px "Patrick Hand"' })
+          WHITEBOARD.highlight(ctx, W * 0.12, Hh * 0.72, W * 0.5, 26, p)
+          ctx.fillStyle = WHITEBOARD.PALETTE.ink; ctx.font = '400 28px "Patrick Hand"'; ctx.textAlign = 'left'
+          ctx.fillText('Dry-erase sketch flow', W * 0.13, Hh * 0.79)
+          WHITEBOARD.finish(ctx, W, Hh, t)
+        },
+        watercolor(ctx, W, Hh, t) {
+          WATERCOLOR.paper(ctx, W, Hh)
+          WATERCOLOR.bloom(ctx, W * 0.36, Hh * 0.5, Hh * 0.26, WATERCOLOR.PALETTE.sage, { seed: 7 })
+          WATERCOLOR.bloom(ctx, W * 0.56, Hh * 0.44, Hh * 0.22, WATERCOLOR.PALETTE.terracotta, { seed: 11 })
+          const leaf = [[W * 0.32, Hh * 0.68], [W * 0.42, Hh * 0.32], [W * 0.56, Hh * 0.28], [W * 0.48, Hh * 0.66]]
+          WATERCOLOR.wash(ctx, leaf, WATERCOLOR.PALETTE.ochre)
+          WATERCOLOR.contour(ctx, leaf)
+          WATERCOLOR.plateLabel(ctx, [W * 0.52, Hh * 0.42], [W * 0.68, Hh * 0.32], 'Fig. I', 'Botanical', H.clamp((t % 3) / 1.2))
+          WATERCOLOR.finish(ctx, W, Hh, t)
+        },
+        'clay-iso'(ctx, W, Hh, t) {
+          const st = CLAY.stepT(t, 12)
+          CLAY.backdrop(ctx, W, Hh)
+          const iso = CLAY.makeIso(W * 0.46, Hh * 0.58, Hh * 0.12)
+          CLAY.clayBox(ctx, iso, -1.5, -1, 0, 1.4, 1.4, 1.2 + Math.sin(st * 2) * 0.15, CLAY.PALETTE.mint)
+          CLAY.clayBox(ctx, iso, 0.3, -0.5, 0, 1.4, 1.4, 1.8, CLAY.PALETTE.sky)
+          CLAY.claySphere(ctx, W * 0.72, Hh * 0.58 + Math.sin(st * 3) * 6, Hh * 0.12, CLAY.PALETTE.coral)
+          CLAY.clayTag(ctx, W * 0.5, Hh * 0.18, 'CLAYMATION', { font: '700 22px "Fredoka"', h: 42 })
+          CLAY.finish(ctx, W, Hh, t)
+        },
+        'editorial-map'(ctx, W, Hh, t) {
+          const th = DOC_MAP.theme('editorial')
+          ctx.fillStyle = th.ocean; ctx.fillRect(0, 0, W, Hh)
+          if (window.MAP && window.WORLD_ATLAS) {
+            const cam = MAP.makeCam(W, Hh, { lon: 45 + Math.sin(t * 0.4) * 18, lat: 24, zoom: 2.2 })
+            DOC_MAP.background(ctx, W, Hh, cam, { theme: 'editorial' })
+            DOC_MAP.land(ctx, cam, WORLD_ATLAS, { theme: 'editorial', highlight: { THA: th.accent, EGY: th.secondary } })
+            DOC_MAP.route(ctx, cam, [[32.3, 30.5], [100.5, 13.7]], H.clamp((t % 3) / 1.6), { theme: 'editorial' })
+          }
+          DOC_MAP.headline(ctx, W, 'EDITORIAL MAP', 'CARTOGRAPHY', 1, { theme: 'editorial' })
+          DOC_MAP.finish(ctx, W, Hh, t, { theme: 'editorial' })
+        },
+        'swiss-bauhaus'(ctx, W, Hh, t) {
+          SWISS.canvas(ctx, W, Hh, { cols: 8, rows: 4, margin: 24 })
+          const p = H.clamp((t % 3) / 1.1)
+          SWISS.geoBlock(ctx, 'circle', W * 0.76, Hh * 0.48, Hh * 0.46, SWISS.PALETTE.red, { prog: p })
+          SWISS.geoBlock(ctx, 'quarter', W * 0.64, Hh * 0.72, Hh * 0.34, SWISS.PALETTE.blue, { prog: p })
+          SWISS.ruleBar(ctx, 32, Hh * 0.14, W - 64, '01', 'BAUHAUS GRID', p)
+          SWISS.kineticMask(ctx, 'SWISS', 32, Hh * 0.44, p, { size: Math.round(W * 0.11) })
+          SWISS.splitFlap(ctx, W * 0.2, Hh * 0.74, 110, 62, String(1920 + Math.floor((t * 10) % 9)))
+          SWISS.finish(ctx, W, Hh, t)
+        },
+        'news-journal'(ctx, W, Hh, t) {
+          JOURNAL.page(ctx, W, Hh)
+          JOURNAL.masthead(ctx, W, 'Global Growth', 'DATA JOURNAL', '2026', { margin: 26, y: 18, font: '700 28px Georgia, serif' })
+          JOURNAL.barChart(ctx, 26, Hh * 0.42, W * 0.42, Hh * 0.4, [{ label: 'Q1', value: 32 }, { label: 'Q2', value: 54 }, { label: 'Q3', value: 78 }], H.clamp((t % 3) / 1.3))
+          JOURNAL.lineChart(ctx, W * 0.52, Hh * 0.44, W * 0.42, Hh * 0.32, [18, 26, 22, 41, 58, 72], H.clamp((t % 3) / 1.5))
+          JOURNAL.ticker(ctx, W, Hh - 34, 34, [{ sym: 'IDX', val: '4,812', delta: '+2.4%' }, { sym: 'GDP', val: '3.1%', delta: '+0.4%' }], t, { itemWidth: 230 })
+          JOURNAL.finish(ctx, W, Hh, t)
+        },
+        brutalist(ctx, W, Hh, t) {
+          BRUTAL.backdrop(ctx, W, Hh)
+          BRUTAL.marquee(ctx, W, Hh * 0.78, 36, 'HIGH RETENTION REELS', t, { angle: -0.04 })
+          BRUTAL.card(ctx, W * 0.1, Hh * 0.14, W * 0.62, Hh * 0.52, { bg: BRUTAL.PALETTE.yellow })
+          BRUTAL.wordSlam(ctx, 'STOP SCROLLING', W * 0.41, Hh * 0.36, H.clamp((t % 2.4) / 0.5), { size: Math.round(W * 0.055), color: BRUTAL.PALETTE.black })
+          BRUTAL.chunkyBar(ctx, W * 0.15, Hh * 0.5, W * 0.52, 24, (t % 3) / 3)
+          BRUTAL.sticker(ctx, W * 0.8, Hh * 0.34, Hh * 0.18, '10X!', { angle: Math.sin(t * 3) * 0.15 })
+          BRUTAL.finish(ctx, W, Hh, t)
+        },
+        'circuit-pcb'(ctx, W, Hh, t) {
+          PCB.board(ctx, W, Hh)
+          PCB.trace(ctx, [[40, Hh * 0.32], [W * 0.22, Hh * 0.32], [W * 0.28, Hh * 0.45], [W * 0.4, Hh * 0.45]], t)
+          PCB.trace(ctx, [[W * 0.6, Hh * 0.45], [W * 0.72, Hh * 0.45], [W * 0.78, Hh * 0.3], [W - 40, Hh * 0.3]], t + 0.5, { pulseColor: '#ffbe3b' })
+          PCB.chip(ctx, W * 0.38, Hh * 0.22, W * 0.24, Hh * 0.44, 'CPU-64', '60 MHZ', { pins: 5, font: '700 18px "Space Mono"' })
+          PCB.scope(ctx, W * 0.66, Hh * 0.62, W * 0.28, Hh * 0.28, (u, tt) => Math.sin(u * 18 - tt * 8) * 0.75, t)
+          PCB.finish(ctx, W, Hh, t)
+        },
+        'xray-scan'(ctx, W, Hh, t) {
+          XRAY.screen(ctx, W, Hh)
+          const hex = Array.from({ length: 6 }, (_, i) => {
+            const a = (i / 6) * Math.PI * 2 + t * 0.25
+            return [W * 0.5 + Math.cos(a) * Hh * 0.28, Hh * 0.5 + Math.sin(a) * Hh * 0.28]
+          })
+          XRAY.radiographPoly(ctx, hex)
+          XRAY.caliper(ctx, [W * 0.34, Hh * 0.24], [W * 0.66, Hh * 0.24], '64.2 mm', H.clamp((t % 3) / 1.2))
+          XRAY.scanBeam(ctx, W, Hh, ((t * 110) % Hh))
+          XRAY.dicomHud(ctx, W, Hh, { margin: 18 })
+          XRAY.finish(ctx, W, Hh, t)
+        },
+        'pixel-rpg'(ctx, W, Hh, t) {
+          PIXEL.ditherSky(ctx, W, Hh, { palette: 'snes', pixelSize: 8 })
+          const heart = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...']
+          PIXEL.sprite(ctx, W * 0.14, Hh * 0.16, heart, { '#': '#ff5268' }, 6)
+          PIXEL.statBar(ctx, W * 0.32, Hh * 0.2, W * 0.54, 24, 0.35 + 0.6 * (0.5 + 0.5 * Math.sin(t)), 'XP LEVEL 99')
+          PIXEL.dialogBox(ctx, W * 0.08, Hh * 0.48, W * 0.84, Hh * 0.42, ['A WILD EXPLAINER', 'APPEARED AT 60 FPS!'], H.clamp((t % 3) / 1.6), t, { speaker: 'HERO', font: '400 20px "Silkscreen"', lineHeight: 30 })
+          PIXEL.finish(ctx, W, Hh)
+        },
+        ukiyoe(ctx, W, Hh, t) {
+          UKIYOE.bokashiSky(ctx, W, Hh)
+          UKIYOE.cloudBand(ctx, W * 0.1, Hh * 0.16, W * 0.32, 26)
+          UKIYOE.waveBand(ctx, W, Hh * 0.66, 18, t, { color: UKIYOE.PALETTE.indigo })
+          UKIYOE.waveBand(ctx, W, Hh * 0.78, 22, t * 1.3, { color: UKIYOE.PALETTE.prussian, offset: 1.8 })
+          UKIYOE.cartouche(ctx, W * 0.62, Hh * 0.14, W * 0.28, Hh * 0.34, 'UKIYOE', 'EDO 1831', { font: '700 22px Georgia, serif' })
+          UKIYOE.hanko(ctx, W * 0.14, Hh * 0.76, 44, '波', H.clamp((t % 3) / 0.8))
+          UKIYOE.finish(ctx, W, Hh, t)
+        },
+        'art-deco'(ctx, W, Hh, t) {
+          DECO.backdrop(ctx, W, Hh, { emerald: true })
+          DECO.sunburst(ctx, W * 0.5, Hh * 0.52, W * 0.55, t)
+          DECO.shimmer(ctx, W, Hh, t, { count: 28 })
+          DECO.decoFrame(ctx, W, Hh, { margin: 20, step: 14 })
+          DECO.goldText(ctx, 'ART DECO', W * 0.5, Hh * 0.44, { size: Math.round(W * 0.095) })
+          DECO.divider(ctx, W * 0.5, Hh * 0.62, W * 0.46, H.clamp((t % 3) / 1.0))
+          DECO.finish(ctx, W, Hh, t)
+        },
+        origami(ctx, W, Hh, t) {
+          ORIGAMI.backdrop(ctx, W, Hh)
+          ORIGAMI.paperLayer(ctx, W, Hh, Hh * 0.72, 7, ORIGAMI.PALETTE.indigo, { amp: 60, seed: 3 })
+          ORIGAMI.paperLayer(ctx, W, Hh, Hh * 0.84, 6, ORIGAMI.PALETTE.teal, { amp: 50, seed: 9 })
+          ORIGAMI.foldEmblem(ctx, W * 0.5, Hh * 0.36, Hh * 0.22, ORIGAMI.PALETTE.coral, 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.4)))
+          ORIGAMI.foldBanner(ctx, W * 0.5, Hh * 0.7, W * 0.56, 48, 'ORIGAMI', { font: '800 26px "Inter"' })
+          ORIGAMI.finish(ctx, W, Hh, t)
+        },
+      }
+
+      const catalog = window.STYLE_CATALOG || []
+      const grid = document.getElementById('grid')
+      const countPill = document.getElementById('countPill')
+      const searchInput = document.getElementById('searchInput')
+      const familyFilters = document.getElementById('familyFilters')
+      const playBtn = document.getElementById('playBtn')
+      const timeSlider = document.getElementById('timeSlider')
+      const timeLabel = document.getElementById('timeLabel')
+      const modalBackdrop = document.getElementById('modalBackdrop')
+      const modalCanvas = document.getElementById('modalCanvas')
+      const modalTitle = document.getElementById('modalTitle')
+      const modalGlobal = document.getElementById('modalGlobal')
+      const modalSpecs = document.getElementById('modalSpecs')
+      const closeModalBtn = document.getElementById('closeModalBtn')
+
+      let activeFamily = 'All'
+      let query = ''
+      let playing = true
+      let simT = 1.5
+      let lastTs = performance.now()
+      let activeModalStyle = null
+      const cards = []
+
+      const families = ['All', ...Array.from(new Set(catalog.map((s) => s.family)))]
+      families.forEach((fam) => {
+        const b = document.createElement('button')
+        b.className = 'chip' + (fam === 'All' ? ' active' : '')
+        b.textContent = fam
+        b.addEventListener('click', () => {
+          activeFamily = fam
+          familyFilters.querySelectorAll('.chip').forEach((el) => el.classList.toggle('active', el.textContent === fam))
+          applyFilters()
+        })
+        familyFilters.appendChild(b)
+      })
+
+      catalog.forEach((entry) => {
+        const card = document.createElement('article')
+        card.className = 'card'
+        const cv = document.createElement('canvas')
+        cv.width = 480
+        cv.height = 270
+        card.appendChild(cv)
+
+        const body = document.createElement('div')
+        body.className = 'card-body'
+        body.innerHTML = `
+          <div class="card-head">
+            <span class="card-title">${entry.name}</span>
+            <span class="global-tag">window.${entry.global}</span>
+          </div>
+          <div class="meta-row">${entry.family} · ${entry.source}</div>
+          <p class="summary">${entry.summary}</p>
+        `
+        card.appendChild(body)
+        card.addEventListener('click', () => openModal(entry))
+        grid.appendChild(card)
+        cards.push({ entry, card, canvas: cv, ctx: cv.getContext('2d') })
+      })
+
+      function applyFilters() {
+        const q = query.trim().toLowerCase()
+        let shown = 0
+        for (const item of cards) {
+          const e = item.entry
+          const famOk = activeFamily === 'All' || e.family === activeFamily
+          const qOk = !q || [e.id, e.name, e.family, e.global, e.summary, e.prompt].join(' ').toLowerCase().includes(q)
+          const visible = famOk && qOk
+          item.card.style.display = visible ? '' : 'none'
+          item.visible = visible
+          if (visible) shown++
+        }
+        countPill.textContent = `${shown} / ${catalog.length} Styles`
+      }
+
+      function openModal(entry) {
+        activeModalStyle = entry
+        modalTitle.textContent = `${entry.name} (${entry.family})`
+        modalGlobal.textContent = `window.${entry.global}`
+        const apiKeys = window[entry.global] ? Object.keys(window[entry.global]).join(', ') : '(not loaded)'
+        modalSpecs.innerHTML = `
+          <div class="spec-box"><label>Engine File</label><code>examples/tutorial/${entry.file}</code></div>
+          <div class="spec-box"><label>Prompt Template</label><code>${entry.prompt}</code></div>
+          <div class="spec-box"><label>Fonts</label><code>${entry.fonts.join(', ')}</code></div>
+          <div class="spec-box"><label>SOUND.kit Presets</label><code>${entry.sounds.join(', ')}</code></div>
+          <div class="spec-box" style="grid-column: 1 / -1"><label>Exported API (window.${entry.global})</label><code>${apiKeys}</code></div>
+        `
+        modalBackdrop.classList.add('open')
+      }
+
+      closeModalBtn.addEventListener('click', () => { activeModalStyle = null; modalBackdrop.classList.remove('open') })
+      modalBackdrop.addEventListener('click', (e) => { if (e.target === modalBackdrop) { activeModalStyle = null; modalBackdrop.classList.remove('open') } })
+      searchInput.addEventListener('input', (e) => { query = e.target.value; applyFilters() })
+      playBtn.addEventListener('click', () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play' })
+      timeSlider.addEventListener('input', (e) => { playing = false; playBtn.textContent = 'Play'; simT = parseFloat(e.target.value); renderAll(simT) })
+
+      function renderOne(ctx, id, t) {
+        const W = ctx.canvas.width
+        const Hh = ctx.canvas.height
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.globalAlpha = 1
+        ctx.globalCompositeOperation = 'source-over'
+        ctx.shadowBlur = 0
+        ctx.clearRect(0, 0, W, Hh)
+        const fn = DEMOS[id]
+        if (fn) {
+          try { fn(ctx, W, Hh, t) } catch (err) {
+            ctx.fillStyle = '#1f2937'; ctx.fillRect(0, 0, W, Hh)
+            ctx.fillStyle = '#f87171'; ctx.font = '600 14px monospace'; ctx.fillText(String(err), 16, 32)
+          }
+        }
+      }
+
+      function renderAll(t) {
+        timeSlider.value = (t % DURATION).toFixed(2)
+        timeLabel.textContent = `${(t % DURATION).toFixed(2)}s`
+        for (const item of cards) {
+          if (item.visible) renderOne(item.ctx, item.entry.id, t)
+        }
+        if (activeModalStyle) {
+          renderOne(modalCanvas.getContext('2d'), activeModalStyle.id, t)
+        }
+      }
+
+      let lastRender = 0
+      function tick(now) {
+        const dt = Math.min(0.1, (now - lastTs) / 1000)
+        lastTs = now
+        if (playing) simT = (simT + dt) % DURATION
+        if (now - lastRender >= 33) {
+          renderAll(simT)
+          lastRender = now
+        }
+        requestAnimationFrame(tick)
+      }
+
+      applyFilters()
+      renderAll(simT)
+      requestAnimationFrame(tick)
+    })()
+  </script>
+</body>
+</html>

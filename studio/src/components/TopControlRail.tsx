@@ -1,5 +1,7 @@
 import React from "react"
+import { buildStudioPath, type StudioListView } from "../../lib/router"
 import { formatCost, formatNumber, type StudioStateResponse } from "../api"
+import { isPlainLeftClick } from "../hooks/useStudioRoute"
 import {
   IconBarChart,
   IconCalendar,
@@ -17,12 +19,13 @@ import {
 } from "./NavIcons"
 import type { SettingsTabId } from "./SettingsModal"
 
-export type ActiveView = "pipeline" | "calendar" | "performance" | "growth" | "budget"
+export type ActiveView = StudioListView
 
 interface TopControlRailProps {
   state: StudioStateResponse
-  view: ActiveView
+  view: ActiveView | null
   setView: (next: ActiveView) => void
+  liveConnected?: boolean
   overdueScheduledCount: number
   syncingChannels: boolean
   remotionStudioBusy: boolean
@@ -41,6 +44,7 @@ export function TopControlRail({
   state,
   view,
   setView,
+  liveConnected = false,
   overdueScheduledCount,
   syncingChannels,
   remotionStudioBusy,
@@ -62,33 +66,41 @@ export function TopControlRail({
   const remotionStudio = state.remotionStudio
   const localTts = state.localTts
 
+  const handleNavClick = (target: ActiveView) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainLeftClick(e)) return
+    e.preventDefault()
+    setView(target)
+  }
+
   return (
     <header className="control-rail">
-      <div
+      <a
+        href={buildStudioPath({ kind: "view", view: "pipeline" })}
         className="brand-lockup has-tip"
         data-tooltip="Code-Motion Studio · Broadcast Pipeline & Growth Deck"
         data-tip-align="left"
+        onClick={handleNavClick("pipeline")}
       >
         <span className="rec-dot" />
         <span className="brand-title">CODE-MOTION</span>
-      </div>
+      </a>
 
       <nav className="nav-tabs" aria-label="Studio views">
-        <button
-          type="button"
+        <a
+          href={buildStudioPath({ kind: "view", view: "pipeline" })}
           className={`nav-tab has-tip ${view === "pipeline" ? "active" : ""}`}
           aria-label={`Pipeline Board (${s.totalProjects} projects)`}
           aria-current={view === "pipeline" ? "page" : undefined}
           data-tooltip={`Pipeline Board · ${s.totalProjects} videos`}
-          onClick={() => setView("pipeline")}
+          onClick={handleNavClick("pipeline")}
         >
           <IconKanban size={16} />
           <span className="nav-tab-label">Pipeline</span>
           <span className="nav-micro-count">{s.totalProjects}</span>
-        </button>
+        </a>
 
-        <button
-          type="button"
+        <a
+          href={buildStudioPath({ kind: "view", view: "calendar" })}
           className={`nav-tab has-tip ${view === "calendar" ? "active" : ""}`}
           aria-label={`Content Calendar (${s.countsByStatus.scheduled} scheduled)`}
           aria-current={view === "calendar" ? "page" : undefined}
@@ -97,7 +109,7 @@ export function TopControlRail({
               ? `Content Calendar · ${s.countsByStatus.scheduled} scheduled (${overdueScheduledCount} overdue)`
               : `Content Calendar · ${s.countsByStatus.scheduled} scheduled`
           }
-          onClick={() => setView("calendar")}
+          onClick={handleNavClick("calendar")}
         >
           <IconCalendar size={16} />
           <span className="nav-tab-label">Calendar</span>
@@ -108,35 +120,35 @@ export function TopControlRail({
               {s.countsByStatus.scheduled}
             </span>
           )}
-        </button>
+        </a>
 
-        <button
-          type="button"
+        <a
+          href={buildStudioPath({ kind: "view", view: "performance" })}
           className={`nav-tab has-tip ${view === "performance" ? "active" : ""}`}
           aria-label={`Performance (${formatNumber(s.totalViews)} views)`}
           aria-current={view === "performance" ? "page" : undefined}
           data-tooltip={`Performance · ${formatNumber(s.totalViews)} total views`}
-          onClick={() => setView("performance")}
+          onClick={handleNavClick("performance")}
         >
           <IconBarChart size={16} />
           <span className="nav-tab-label">Performance</span>
-        </button>
+        </a>
 
-        <button
-          type="button"
+        <a
+          href={buildStudioPath({ kind: "view", view: "growth" })}
           className={`nav-tab has-tip ${view === "growth" ? "active" : ""}`}
           aria-label={`Growth & Ideas (${state.growth.ideas.length} ideas)`}
           aria-current={view === "growth" ? "page" : undefined}
           data-tooltip={`Growth & Ideas · ${state.growth.ideas.length} ideas · ${s.readyToShipCount} ready`}
-          onClick={() => setView("growth")}
+          onClick={handleNavClick("growth")}
         >
           <IconSparkles size={16} />
           <span className="nav-tab-label">Growth</span>
           {s.readyToShipCount > 0 && <span className="nav-status-dot amber" />}
-        </button>
+        </a>
 
-        <button
-          type="button"
+        <a
+          href={buildStudioPath({ kind: "view", view: "budget" })}
           className={`nav-tab has-tip ${view === "budget" ? "active" : ""}`}
           aria-label={`Budget & Credits (${formatCost(sb.remainingBudgetUsd, state.costRates)} remaining)`}
           aria-current={view === "budget" ? "page" : undefined}
@@ -145,7 +157,7 @@ export function TopControlRail({
               ? `-${formatCost(Math.abs(sb.remainingBudgetUsd), state.costRates)} over`
               : `${formatCost(sb.remainingBudgetUsd, state.costRates)} budget left`
           } · Credits ${formatCost(sb.creditsSummary.remainingCreditPoolUsd, state.costRates)} / ${formatCost(sb.creditsSummary.totalCreditPoolUsd, state.costRates)}`}
-          onClick={() => setView("budget")}
+          onClick={handleNavClick("budget")}
         >
           <IconWallet size={16} />
           <span className="nav-tab-label">Budget</span>
@@ -156,7 +168,7 @@ export function TopControlRail({
               }`}
             />
           )}
-        </button>
+        </a>
       </nav>
 
       <div className="rail-actions">
@@ -297,13 +309,18 @@ export function TopControlRail({
 
           <button
             type="button"
-            className="icon-btn has-tip"
+            className={`icon-btn has-tip ${liveConnected ? "active-lime" : ""}`}
             onClick={() => void onRefresh()}
             aria-label="Rescan workspace files"
-            data-tooltip="Rescan Workspace"
+            data-tooltip={
+              liveConnected
+                ? `Live Auto-Sync Active · Watch ${state.settings.general.autoWatchWorkspace ? "ON" : "OFF"} · Social ${state.settings.general.socialSyncIntervalMin > 0 ? `${state.settings.general.socialSyncIntervalMin}m` : "OFF"} · Credits ${state.settings.general.creditsSyncIntervalMin > 0 ? `${state.settings.general.creditsSyncIntervalMin}m` : "OFF"} (Click to Rescan Now)`
+                : "Rescan Workspace"
+            }
             data-tip-align="right"
           >
             <IconRescan size={15} />
+            {liveConnected && <span className="icon-btn-dot lime" />}
           </button>
 
           <button

@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path"
+import { StudioAutoSyncController, StudioEventBus } from "./lib/auto-sync"
 import { buildStudioClientBundle } from "./lib/bundler"
 import {
   getLocalTtsStatus,
@@ -9,18 +10,13 @@ import {
 } from "./lib/local-tts"
 import { loadWorkspaceEnv } from "./lib/metrics"
 import { stopRemotionStudio } from "./lib/remotion-studio"
-import { scanAllProjects } from "./lib/scanner"
 import { isAllowedHostHeader, validateMutatingRequest } from "./lib/server-helpers"
-import { getAllChannelSyncStates, syncSocialChannel } from "./lib/social-sync"
-import { getStudioDataPath, loadStudioData, saveStudioData, withStudioDataLock } from "./lib/store"
-import type { SocialChannelPlatform } from "./lib/types"
-import { SOCIAL_CHANNEL_PLATFORMS } from "./lib/types"
+import { getStudioDataPath, loadStudioData } from "./lib/store"
 import { handleBudgetAndCostRoutes } from "./routes/budget-costs"
 import { handleChannelRoutes } from "./routes/channels"
 import {
   BadRequestError,
   jsonResponse,
-  mergeChannelSyncResult,
   type RouteHandler,
   type StudioContext,
 } from "./routes/context"
@@ -45,6 +41,12 @@ const PORT = Number(process.env.STUDIO_PORT || process.env.PORT || 4310)
 const HOST = process.env.STUDIO_HOST || "127.0.0.1"
 
 let cachedClientJs = await buildStudioClientBundle(STUDIO_DIR, REPO_ROOT)
+const eventBus = new StudioEventBus()
+const autoSync = new StudioAutoSyncController({
+  repoRoot: REPO_ROOT,
+  dataPath: DATA_PATH,
+  eventBus,
+})
 
 const ctx: StudioContext = {
   studioDir: STUDIO_DIR,
@@ -55,6 +57,8 @@ const ctx: StudioContext = {
   dataPath: DATA_PATH,
   host: HOST,
   port: PORT,
+  eventBus,
+  autoSync,
   async getClientJs() {
     if (process.env.STUDIO_DEV === "1") {
       cachedClientJs = await buildStudioClientBundle(STUDIO_DIR, REPO_ROOT)
@@ -85,7 +89,8 @@ const apiRouteHandlers: RouteHandler[] = [
 const server = Bun.serve({
   hostname: HOST,
   port: PORT,
-  async fetch(req) {
+  idleTimeout: 255,
+  async fetch(req, srv) {
     const url = new URL(req.url)
     const { pathname } = url
 
@@ -94,20 +99,38 @@ const server = Bun.serve({
       return jsonResponse({ error: "Forbidden host header." }, 403)
     }
 
+    // Disable idle socket timeout only after Host validation for long-lived SSE streams
+    if (pathname === "/api/events" && req.method === "GET") {
+      srv.timeout(req, 0)
+    }
+
     try {
       const staticRes = await handleStaticRoutes(req, url, ctx)
       if (staticRes) return staticRes
 
       if (pathname.startsWith("/api/")) {
-        if (req.method !== "GET" && req.method !== "HEAD") {
+        const isMutating = req.method !== "GET" && req.method !== "HEAD"
+        if (isMutating) {
           const check = validateMutatingRequest(req, HOST, PORT)
           if (!check.ok) {
             return jsonResponse({ error: check.error }, check.status)
           }
+          autoSync.suppressSelfWatch(1200)
         }
+        const rawClientId = req.headers.get("x-studio-client-id")?.trim()
+        const originClientId =
+          rawClientId && /^[a-z0-9_-]{4,64}$/i.test(rawClientId) ? rawClientId : undefined
         for (const handler of apiRouteHandlers) {
           const res = await handler(req, url, ctx)
-          if (res) return res
+          if (res) {
+            if (isMutating && res.status >= 200 && res.status < 300) {
+              if (pathname === "/api/settings") {
+                autoSync.reconcileWatchers()
+              }
+              autoSync.notifyStateChanged(pathname, originClientId)
+            }
+            return res
+          }
         }
         return jsonResponse({ error: "Not found" }, 404)
       }
@@ -131,6 +154,7 @@ let shuttingDownStudio = false
 const shutdownStudio = () => {
   if (shuttingDownStudio) return
   shuttingDownStudio = true
+  autoSync.stop()
   stopRemotionStudio()
   void stopLocalTtsServerAsync(2000).finally(() => {
     process.exit(0)
@@ -139,6 +163,7 @@ const shutdownStudio = () => {
 process.on("SIGINT", shutdownStudio)
 process.on("SIGTERM", shutdownStudio)
 process.on("exit", () => {
+  autoSync.stop()
   stopRemotionStudio()
   stopLocalTtsServer(true)
 })
@@ -175,44 +200,7 @@ void (async () => {
   }
 })()
 
-// Auto-detect & sync configured social channels on startup if older than 10 minutes
-void (async () => {
-  try {
-    const scratchData = loadStudioData(DATA_PATH)
-    if (!scratchData.settings.general.autoSyncSocialOnStartup) return
-    const channels = getAllChannelSyncStates(REPO_ROOT, scratchData)
-    const projects = scanAllProjects(REPO_ROOT, scratchData)
-    const synced: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
-
-    for (const p of SOCIAL_CHANNEL_PLATFORMS) {
-      if (p === "yt" && !channels.yt.handle) continue
-      if (p !== "yt" && !channels[p].apiConfigured) continue
-      const last = channels[p].lastSyncedAt ? Date.parse(channels[p].lastSyncedAt!) : 0
-      if (Date.now() - last <= 10 * 60_000) continue
-      try {
-        const res = await syncSocialChannel(REPO_ROOT, p, projects, scratchData)
-        synced.push({ platform: p, updatedProjects: res.updatedProjects })
-        console.log(
-          `[${p.toUpperCase()} Auto-Detect] ${res.channel.handle} (${res.channel.followerLabel ?? "followers n/a"}) · ${res.channel.posts.length} posts · ${res.matchedCount} auto-matched`
-        )
-      } catch (err) {
-        console.warn(
-          `[${p.toUpperCase()} Auto-Detect] Startup sync skipped: ${err instanceof Error ? err.message : String(err)}`
-        )
-      }
-    }
-    if (synced.length > 0) {
-      await withStudioDataLock(DATA_PATH, () => {
-        const latest = loadStudioData(DATA_PATH)
-        for (const { platform: p, updatedProjects } of synced) {
-          mergeChannelSyncResult(latest, scratchData, p, updatedProjects)
-        }
-        saveStudioData(DATA_PATH, latest)
-      })
-    }
-  } catch (err) {
-    console.warn(
-      `[Channel Auto-Detect] Startup sync skipped: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-})()
+// Start 4-layer background auto-sync (workspace fs.watch + social + credits/tokens + cloud pull)
+if (process.env.STUDIO_DISABLE_AUTO_SYNC !== "1") {
+  autoSync.start()
+}

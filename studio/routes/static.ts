@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { getContentType } from "../lib/mime"
+import { isSpaRoutePath } from "../lib/router"
 import {
   isAllowedFontPath,
   isAllowedMediaPath,
@@ -11,7 +12,7 @@ import { streamFileWithRange, type RouteHandler } from "./context"
 export const handleStaticRoutes: RouteHandler = async (req, url, ctx) => {
   const { pathname } = url
 
-  if (pathname === "/" || pathname === "/index.html") {
+  if ((req.method === "GET" || req.method === "HEAD") && isSpaRoutePath(pathname)) {
     const html = readFileSync(join(ctx.studioDir, "src", "index.html"), "utf8")
     return new Response(html, {
       headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },

@@ -1,6 +1,7 @@
 import { statSync } from "node:fs"
 import { extname } from "node:path"
 import { buildGrowthReport } from "../lib/advisor"
+import type { StudioAutoSyncController, StudioEventBus } from "../lib/auto-sync"
 import { buildCloudSyncStatusPayload, buildIntegrationChecks } from "../lib/cloud-sync"
 import { listJobs } from "../lib/jobs"
 import { getLocalTtsStatusSync } from "../lib/local-tts"
@@ -9,9 +10,9 @@ import { getRemotionStudioStatusSync } from "../lib/remotion-studio"
 import { scanAllProjects, STYLE_LIST } from "../lib/scanner"
 import { parseByteRange, VALID_WORKFLOW_STATUSES } from "../lib/server-helpers"
 import { buildServiceBudgetSummary } from "../lib/services-budget"
-import { getAllChannelSyncStates } from "../lib/social-sync"
-import { applySyncedPostStatus, loadStudioData, upsertPlatformPerformance } from "../lib/store"
-import type { EngineActionId, SocialChannelPlatform, WorkflowStatus } from "../lib/types"
+import { getAllChannelSyncStates, mergeChannelSyncResult } from "../lib/social-sync"
+import { loadStudioData } from "../lib/store"
+import type { EngineActionId, WorkflowStatus } from "../lib/types"
 import { normalizeYouTubeHandle } from "../lib/youtube"
 
 export interface StudioContext {
@@ -26,6 +27,8 @@ export interface StudioContext {
   getClientJs: () => Promise<string>
   getTikTokRedirectUri: () => string
   getGoogleDriveRedirectUri: () => string
+  eventBus: StudioEventBus
+  autoSync: StudioAutoSyncController
 }
 
 export type RouteHandler = (
@@ -224,28 +227,8 @@ export function buildStatePayload(ctx: StudioContext) {
       subscriberHistory: [],
     },
     aiAdviceHistory: studioData.aiAdviceHistory.slice(0, 8),
+    autoSync: ctx.autoSync.getStatus(),
   }
 }
 
-export function mergeChannelSyncResult(
-  target: ReturnType<typeof loadStudioData>,
-  scratch: ReturnType<typeof loadStudioData>,
-  platform: SocialChannelPlatform,
-  updatedProjects: string[]
-) {
-  if (!target.channelSyncs) target.channelSyncs = {}
-  if (scratch.channelSyncs?.[platform]) {
-    target.channelSyncs[platform] = scratch.channelSyncs[platform]
-  }
-  if (platform === "yt" && scratch.youtubeSync) {
-    target.youtubeSync = scratch.youtubeSync
-  }
-  for (const projId of updatedProjects) {
-    const syncedPerf = scratch.overrides[projId]?.performance?.[platform]
-    if (syncedPerf) {
-      const { platform: _p, ...metrics } = syncedPerf
-      upsertPlatformPerformance(target, projId, platform, metrics)
-    }
-    applySyncedPostStatus(target, projId, platform, syncedPerf?.publishedAt)
-  }
-}
+export { mergeChannelSyncResult }

@@ -4,9 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveCreatorVoicePreset } from "../scripts/tts-engines"
 import {
+  acquireYouTubeUploadLock,
   auditTvGlobalReadiness,
   auditYouTubePolicy,
   checkCrossChannelDuplicate,
+  checkSameChannelDuplicate,
   computeFileSha256,
   detectGenericEdgeTtsInNarration,
   extractTopicKeywords,
@@ -205,6 +207,123 @@ describe("YouTube Policy Guardrails", () => {
         const reloaded = loadYouTubeUploadLedger(ledgerPath)
         expect(reloaded.uploads).toHaveLength(1)
         expect(reloaded.uploads[0]?.sha256).toBe(sha)
+      } finally {
+        rmSync(tmp, { recursive: true, force: true })
+      }
+    })
+
+    test("blocks same-channel duplicate project+aspect or identical sha256 while allowing companion aspect", () => {
+      const ledger: YouTubeUploadLedger = {
+        version: 1,
+        uploads: [
+          {
+            projectId: "horoscope-2027-ep01",
+            channel: "demo-motion",
+            videoId: "BGAXnFnTnLQ",
+            aspect: "9:16",
+            sha256: "aaaa1111bbbb2222",
+            uploadedAt: "2026-12-07T08:38:23Z",
+            publishAt: "2026-12-08T05:00:00Z",
+          },
+        ],
+      }
+
+      // Same channel + same project + same aspect -> blocked
+      const sameAspect = checkSameChannelDuplicate(ledger, {
+        projectId: "horoscope-2027-ep01",
+        channel: "demo-motion",
+        aspect: "9:16",
+      })
+      expect(sameAspect.isDuplicate).toBe(true)
+      expect(sameAspect.matchedBy).toBe("projectId")
+
+      // Same channel + same project + different aspect (e.g. 16:9 companion cut) + different sha256 -> allowed
+      const companionAspect = checkSameChannelDuplicate(ledger, {
+        projectId: "horoscope-2027-ep01",
+        channel: "demo-motion",
+        aspect: "16:9",
+        sha256: "cccc3333dddd4444",
+      })
+      expect(companionAspect.isDuplicate).toBe(false)
+
+      // Same channel + identical MP4 sha256 under renamed project -> blocked
+      const sameHash = checkSameChannelDuplicate(ledger, {
+        projectId: "horoscope-copy",
+        channel: "demo-motion",
+        aspect: "16:9",
+        sha256: "aaaa1111bbbb2222",
+      })
+      expect(sameHash.isDuplicate).toBe(true)
+      expect(sameHash.matchedBy).toBe("sha256")
+
+      // auditYouTubePolicy only enforces SAME_CHANNEL_DUPLICATE when blockSameChannelDuplicate is enabled
+      const lintAudit = auditYouTubePolicy({
+        projectId: "horoscope-2027-ep01",
+        channel: "demo-motion",
+        aspect: "9:16",
+        ledger,
+      })
+      expect(lintAudit.errors.map((e) => e.code)).not.toContain("SAME_CHANNEL_DUPLICATE")
+
+      const uploadAudit = auditYouTubePolicy({
+        projectId: "horoscope-2027-ep01",
+        channel: "demo-motion",
+        aspect: "9:16",
+        blockSameChannelDuplicate: true,
+        ledger,
+      })
+      expect(uploadAudit.ok).toBe(false)
+      expect(uploadAudit.errors.map((e) => e.code)).toContain("SAME_CHANNEL_DUPLICATE")
+    })
+
+    test("acquires and releases atomic upload lock and reclaims stale locks", () => {
+      const tmp = mkdtempSync(join(tmpdir(), "yt-lock-"))
+      try {
+        const ledgerPath = join(tmp, ".youtube-uploads.json")
+        const lock = acquireYouTubeUploadLock(ledgerPath, {
+          channel: "demo-motion",
+          projectId: "horoscope-2027-ep01",
+          aspect: "9:16",
+        })
+
+        // Concurrent lock for same (channel, project, aspect) fails immediately
+        expect(() =>
+          acquireYouTubeUploadLock(ledgerPath, {
+            channel: "demo-motion",
+            projectId: "horoscope-2027-ep01",
+            aspect: "9:16",
+          })
+        ).toThrow(/already in progress/i)
+
+        // Different aspect on same project is allowed
+        const landscapeLock = acquireYouTubeUploadLock(ledgerPath, {
+          channel: "demo-motion",
+          projectId: "horoscope-2027-ep01",
+          aspect: "16:9",
+        })
+        landscapeLock.release()
+        lock.release()
+
+        // Re-acquiring after release succeeds
+        const reacquired = acquireYouTubeUploadLock(ledgerPath, {
+          channel: "demo-motion",
+          projectId: "horoscope-2027-ep01",
+          aspect: "9:16",
+        })
+        reacquired.release()
+
+        // Stale lock from dead PID is reclaimed automatically
+        writeFileSync(
+          lock.lockPath,
+          JSON.stringify({ pid: 99999999, startedAt: "2020-01-01T00:00:00.000Z" }),
+          "utf8"
+        )
+        const reclaimed = acquireYouTubeUploadLock(ledgerPath, {
+          channel: "demo-motion",
+          projectId: "horoscope-2027-ep01",
+          aspect: "9:16",
+        })
+        reclaimed.release()
       } finally {
         rmSync(tmp, { recursive: true, force: true })
       }

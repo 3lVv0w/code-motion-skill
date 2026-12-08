@@ -1,5 +1,6 @@
-import React, { useState } from "react"
+import React from "react"
 import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
+import { buildStudioPath, type ProjectDetailTab } from "../../lib/router"
 import type {
   CloudSyncStatusPayload,
   CostRates,
@@ -14,14 +15,18 @@ import type {
 } from "../../lib/types"
 import { WORKFLOW_COLUMNS } from "../../lib/types"
 import { formatCost, formatNumber } from "../api"
+import { isPlainLeftClick } from "../hooks/useStudioRoute"
 import type { SettingsTabId } from "./SettingsModal"
 import { CostTab } from "./drawer/CostTab"
 import { PerformanceTab } from "./drawer/PerformanceTab"
 import { ReviewTab } from "./drawer/ReviewTab"
 import { CHECKLIST_LABELS, WorkflowTab } from "./drawer/WorkflowTab"
 
-interface Props {
+export interface ProjectPageProps {
   project: ProjectRecord
+  activeTab: ProjectDetailTab
+  returnViewLabel: string
+  returnHref: string
   jobs: EngineJob[]
   costRates: CostRates
   settings: StudioSettings
@@ -38,7 +43,9 @@ interface Props {
     bytesTransferred: number
     dryRun: boolean
   }>
+  onChangeTab: (next: ProjectDetailTab) => void
   onClose: () => void
+  onCopyLink?: () => void
   onUpdate: (id: string, patch: Record<string, unknown>) => Promise<void>
   onUpdateCost: (
     id: string,
@@ -58,8 +65,11 @@ interface Props {
   onSyncYouTube: (id: string, urlOrId?: string) => Promise<void>
 }
 
-export function ProjectDrawer({
+export function ProjectPage({
   project,
+  activeTab,
+  returnViewLabel,
+  returnHref,
   jobs,
   costRates,
   settings,
@@ -70,7 +80,9 @@ export function ProjectDrawer({
   onStopRemotionStudio,
   onOpenSettings,
   onPushCloudSync,
+  onChangeTab,
   onClose,
+  onCopyLink,
   onUpdate,
   onUpdateCost,
   onLogTokens,
@@ -81,23 +93,45 @@ export function ProjectDrawer({
   onOpenMetricModal,
   onOpenScheduleModal,
   onSyncYouTube,
-}: Props) {
-  const [tab, setTab] = useState<"review" | "workflow" | "performance" | "cost">("review")
-
+}: ProjectPageProps) {
   const projectJobs = jobs.filter((j) => j.projectId === project.id)
   const runningProjectJobs = projectJobs.filter((j) => j.status === "running")
   const bakingAudio = runningProjectJobs.some((j) => j.action === "render-audio")
   const calSlot = getProjectCalendarSlot(project)
 
+  const handleBackClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainLeftClick(e)) return
+    e.preventDefault()
+    onClose()
+  }
+
+  const handleTabClick =
+    (nextTab: ProjectDetailTab) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (!isPlainLeftClick(e)) return
+      e.preventDefault()
+      onChangeTab(nextTab)
+    }
+
+  const tabHref = (tab: ProjectDetailTab) =>
+    buildStudioPath({ kind: "project", projectId: project.id, tab })
+
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="drawer-header">
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 11, color: "var(--accent-signal)", fontWeight: 600 }}>
-                {project.id}
+    <main className="project-page">
+      <div className="project-page-shell">
+        <div className="project-page-header">
+          <div className="project-page-header-main">
+            <div className="project-page-breadcrumb">
+              <a
+                href={returnHref}
+                className="btn btn-ghost btn-sm project-back-btn"
+                onClick={handleBackClick}
+              >
+                ← {returnViewLabel}
+              </a>
+              <span className="project-crumb-sep" aria-hidden="true">
+                /
               </span>
+              <span className="project-id-badge">{project.id}</span>
               <span className={`pill ${project.wave === "Wave E" ? "wave-e" : ""}`}>
                 {project.wave}
               </span>
@@ -128,10 +162,20 @@ export function ProjectDrawer({
                 </span>
               )}
             </div>
-            <h2 className="drawer-title">{project.title}</h2>
+            <h1 className="project-page-title">{project.title}</h1>
           </div>
 
-          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+          <div className="project-page-actions">
+            {onCopyLink && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onCopyLink}
+                title="Copy direct link to this project view"
+              >
+                Copy Link
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-violet btn-sm"
@@ -146,19 +190,14 @@ export function ProjectDrawer({
             >
               + Log Metrics
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-              CLOSE
-            </button>
           </div>
         </div>
 
         {/* Status switcher strip */}
         <div
+          className="project-stage-stepper"
           style={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${WORKFLOW_COLUMNS.length}, 1fr)`,
-            borderBottom: "1px solid var(--border-hairline)",
-            background: "var(--bg-inset)",
+            gridTemplateColumns: `repeat(${WORKFLOW_COLUMNS.length}, minmax(0, 1fr))`,
           }}
         >
           {WORKFLOW_COLUMNS.map((col) => {
@@ -168,17 +207,10 @@ export function ProjectDrawer({
                 key={col.id}
                 type="button"
                 onClick={() => void onUpdate(project.id, { status: col.id })}
+                className={`project-stage-btn ${active ? "active" : ""}`}
                 style={{
-                  border: "none",
-                  borderRight: "1px solid var(--border-hairline)",
-                  borderBottom: active ? `2px solid ${col.accent}` : "2px solid transparent",
-                  background: active ? "rgba(255,255,255,0.05)" : "transparent",
-                  padding: "9px 8px",
-                  fontSize: 10,
-                  fontWeight: 600,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: active ? col.accent : "var(--ink-muted)",
+                  borderBottomColor: active ? col.accent : "transparent",
+                  color: active ? col.accent : undefined,
                 }}
               >
                 {col.label}
@@ -187,40 +219,44 @@ export function ProjectDrawer({
           })}
         </div>
 
-        <div className="drawer-tabs">
-          <button
-            type="button"
-            className={`drawer-tab ${tab === "review" ? "active" : ""}`}
-            onClick={() => setTab("review")}
+        <nav className="project-page-tabs" aria-label="Project sections">
+          <a
+            href={tabHref("review")}
+            className={`drawer-tab ${activeTab === "review" ? "active" : ""}`}
+            aria-current={activeTab === "review" ? "page" : undefined}
+            onClick={handleTabClick("review")}
           >
             01 Review &amp; Media ({project.media.mp4s.length})
-          </button>
-          <button
-            type="button"
-            className={`drawer-tab ${tab === "workflow" ? "active" : ""}`}
-            onClick={() => setTab("workflow")}
+          </a>
+          <a
+            href={tabHref("workflow")}
+            className={`drawer-tab ${activeTab === "workflow" ? "active" : ""}`}
+            aria-current={activeTab === "workflow" ? "page" : undefined}
+            onClick={handleTabClick("workflow")}
           >
             02 Engine &amp; QA ({Object.values(project.checklist).filter(Boolean).length}/
             {CHECKLIST_LABELS.length})
-          </button>
-          <button
-            type="button"
-            className={`drawer-tab ${tab === "performance" ? "active" : ""}`}
-            onClick={() => setTab("performance")}
+          </a>
+          <a
+            href={tabHref("performance")}
+            className={`drawer-tab ${activeTab === "performance" ? "active" : ""}`}
+            aria-current={activeTab === "performance" ? "page" : undefined}
+            onClick={handleTabClick("performance")}
           >
             03 Performance ({formatNumber(project.totals.views)} views)
-          </button>
-          <button
-            type="button"
-            className={`drawer-tab ${tab === "cost" ? "active" : ""}`}
-            onClick={() => setTab("cost")}
+          </a>
+          <a
+            href={tabHref("cost")}
+            className={`drawer-tab ${activeTab === "cost" ? "active" : ""}`}
+            aria-current={activeTab === "cost" ? "page" : undefined}
+            onClick={handleTabClick("cost")}
           >
             04 Cost &amp; Tokens (
             {formatCost(project.cost.totalUsd, costRates, { zeroLabel: "FREE", compact: true })})
-          </button>
-        </div>
+          </a>
+        </nav>
 
-        <div className="drawer-content">
+        <div className="project-page-content">
           {runningProjectJobs.length > 0 && (
             <div className="job-progress-banner">
               {runningProjectJobs.map((job) => {
@@ -262,7 +298,7 @@ export function ProjectDrawer({
             </div>
           )}
 
-          {tab === "review" && (
+          {activeTab === "review" && (
             <ReviewTab
               project={project}
               settings={settings}
@@ -275,40 +311,48 @@ export function ProjectDrawer({
             />
           )}
 
-          {tab === "workflow" && (
-            <WorkflowTab
-              project={project}
-              projectJobs={projectJobs}
-              cloudSync={cloudSync}
-              onOpenSettings={onOpenSettings}
-              onPushCloudSync={onPushCloudSync}
-              onUpdate={onUpdate}
-              onDeleteDraft={onDeleteDraft}
-              onRunAction={onRunAction}
-              onOpenScheduleModal={onOpenScheduleModal}
-            />
+          {activeTab === "workflow" && (
+            <div className="project-tab-flow">
+              <WorkflowTab
+                project={project}
+                projectJobs={projectJobs}
+                cloudSync={cloudSync}
+                onOpenSettings={onOpenSettings}
+                onPushCloudSync={onPushCloudSync}
+                onUpdate={onUpdate}
+                onDeleteDraft={onDeleteDraft}
+                onRunAction={onRunAction}
+                onOpenScheduleModal={onOpenScheduleModal}
+              />
+            </div>
           )}
 
-          {tab === "performance" && (
-            <PerformanceTab
-              project={project}
-              onOpenMetricModal={onOpenMetricModal}
-              onSyncYouTube={onSyncYouTube}
-            />
+          {activeTab === "performance" && (
+            <div className="project-tab-flow">
+              <PerformanceTab
+                project={project}
+                onOpenMetricModal={onOpenMetricModal}
+                onSyncYouTube={onSyncYouTube}
+              />
+            </div>
           )}
 
-          {tab === "cost" && (
-            <CostTab
-              project={project}
-              costRates={costRates}
-              onUpdateCost={onUpdateCost}
-              onLogTokens={onLogTokens}
-              onDeleteTokenEvent={onDeleteTokenEvent}
-              onOpenCostRates={onOpenCostRates}
-            />
+          {activeTab === "cost" && (
+            <div className="project-tab-flow">
+              <CostTab
+                project={project}
+                costRates={costRates}
+                onUpdateCost={onUpdateCost}
+                onLogTokens={onLogTokens}
+                onDeleteTokenEvent={onDeleteTokenEvent}
+                onOpenCostRates={onOpenCostRates}
+              />
+            </div>
           )}
         </div>
-      </aside>
-    </div>
+      </div>
+    </main>
   )
 }
+
+export { ProjectPage as ProjectDrawer }

@@ -1,4 +1,5 @@
 import type {
+  AutoSyncStatus,
   CloudSyncConfig,
   CloudSyncHistoryEntry,
   CloudSyncStatusPayload,
@@ -45,7 +46,10 @@ export interface StudioStateResponse {
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
   youtubeSync: YouTubeChannelSyncState
   aiAdviceHistory: StudioDataFile["aiAdviceHistory"]
+  autoSync?: AutoSyncStatus
 }
+
+export const STUDIO_CLIENT_ID = `tab_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -53,6 +57,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     headers: {
       "Content-Type": "application/json",
       "X-Studio-Request": "1",
+      "X-Studio-Client-Id": STUDIO_CLIENT_ID,
       ...(init?.headers ?? {}),
     },
   })

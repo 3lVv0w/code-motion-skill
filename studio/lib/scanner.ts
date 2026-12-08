@@ -49,6 +49,15 @@ export const STYLE_LIST: StyleMeta[] = [
   { id: "watercolor", name: "Watercolor Wash", family: "Hand-Crafted", global: "WATERCOLOR" },
   { id: "clay-iso", name: "Claymation Pastel", family: "Dimensional", global: "CLAY" },
   { id: "editorial-map", name: "Editorial Documentary Map", family: "Print & Editorial", global: "DOC_MAP" },
+  { id: "swiss-bauhaus", name: "Swiss Grid / Bauhaus Kinetic", family: "Design & Editorial", global: "SWISS" },
+  { id: "news-journal", name: "Financial Data Journal", family: "Design & Editorial", global: "JOURNAL" },
+  { id: "brutalist", name: "Neo-Brutalist Social Reels", family: "Design & Editorial", global: "BRUTAL" },
+  { id: "circuit-pcb", name: "Circuit PCB / Hardware Schematic", family: "Tech & Science", global: "PCB" },
+  { id: "xray-scan", name: "Medical X-Ray / Thermal Scan", family: "Tech & Science", global: "XRAY" },
+  { id: "pixel-rpg", name: "Pixel Art / 16-Bit RPG", family: "Tech & Science", global: "PIXEL" },
+  { id: "ukiyoe", name: "Ukiyo-e Woodblock Print", family: "Art & Craft", global: "UKIYOE" },
+  { id: "art-deco", name: "Art Deco / Golden Luxury", family: "Art & Craft", global: "DECO" },
+  { id: "origami", name: "Origami / Layered Papercraft", family: "Art & Craft", global: "ORIGAMI" },
   { id: "custom", name: "Custom Canvas Engine", family: "Custom", global: "CUSTOM" },
 ]
 
@@ -149,6 +158,15 @@ function detectStyle(id: string, visualsCode: string, storyboardCode: string): s
     ["whiteboard", /\b(?:window\.)?WHITEBOARD\b/],
     ["watercolor", /\b(?:window\.)?WATERCOLOR\b|watercolor/i],
     ["clay-iso", /\b(?:window\.)?CLAY\b/],
+    ["swiss-bauhaus", /\b(?:window\.)?SWISS\b|swiss-bauhaus/i],
+    ["news-journal", /\b(?:window\.)?JOURNAL\b|news-journal/i],
+    ["brutalist", /\b(?:window\.)?BRUTAL\b|brutalist/i],
+    ["circuit-pcb", /\b(?:window\.)?PCB\b|circuit-pcb/i],
+    ["xray-scan", /\b(?:window\.)?XRAY\b|xray-scan/i],
+    ["pixel-rpg", /\b(?:window\.)?PIXEL\b|pixel-rpg/i],
+    ["ukiyoe", /\b(?:window\.)?UKIYOE\b|ukiyoe/i],
+    ["art-deco", /\b(?:window\.)?DECO\b|art-deco/i],
+    ["origami", /\b(?:window\.)?ORIGAMI\b|origami/i],
   ]
   for (const [styleId, re] of checks) {
     if (re.test(combined)) return styleId

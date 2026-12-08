@@ -558,6 +558,24 @@ export function CloudSyncTab({
             />
             <span>Auto-push project artifacts after Render finishes</span>
           </label>
+          <div className="field" style={{ maxWidth: 320, marginTop: 4 }}>
+            <label htmlFor="settings-cloud-auto-pull-interval">Background Auto-Pull Interval</label>
+            <select
+              id="settings-cloud-auto-pull-interval"
+              name="autoPullIntervalMin"
+              className="select"
+              value={String(cloud.autoPullIntervalMin ?? 15)}
+              onChange={(e) =>
+                setCloud((p) => ({ ...p, autoPullIntervalMin: Number(e.target.value) || 0 }))
+              }
+            >
+              <option value="0">Manual pull only (Off)</option>
+              <option value="5">Every 5 minutes</option>
+              <option value="15">Every 15 minutes (Recommended)</option>
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every 60 minutes</option>
+            </select>
+          </div>
         </div>
 
         {/* Live Cloud Sync Actions */}

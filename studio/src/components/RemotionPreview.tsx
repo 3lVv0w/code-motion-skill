@@ -339,9 +339,9 @@ export function RemotionPreview({
             acknowledgeRemotionLicense
             style={{
               width: "100%",
-              maxWidth: isPortrait ? 270 : isSquare ? 420 : "100%",
+              maxWidth: isPortrait ? 330 : isSquare ? 520 : "100%",
               aspectRatio: `${compositionWidth} / ${compositionHeight}`,
-              maxHeight: 480,
+              maxHeight: 580,
               borderRadius: 4,
               overflow: "hidden",
             }}

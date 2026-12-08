@@ -57,6 +57,7 @@ export const DEFAULT_CLOUD_SYNC_CONFIG: CloudSyncConfig = {
   syncSourceCode: true,
   syncRenderedMedia: true,
   autoSyncAfterRender: false,
+  autoPullIntervalMin: 15,
   maxFileSizeMB: 250,
 }
 
@@ -66,6 +67,9 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     defaultLang: "en",
     defaultAspect: "9:16",
     autoSyncSocialOnStartup: true,
+    autoWatchWorkspace: true,
+    socialSyncIntervalMin: 15,
+    creditsSyncIntervalMin: 30,
   },
   remotion: {
     studioPort: Number(process.env.REMOTION_STUDIO_PORT || 3003),
@@ -79,6 +83,14 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     port: resolveDefaultLocalTtsPort(),
   },
   cloudSync: { ...DEFAULT_CLOUD_SYNC_CONFIG },
+}
+
+export function sanitizeAutoSyncInterval(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null || raw === "") return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  if (n <= 0) return 0
+  return Math.max(5, Math.min(1440, Math.round(n)))
 }
 
 export function sanitizeCloudSyncConfig(raw?: Partial<CloudSyncConfig> | null): CloudSyncConfig {
@@ -130,6 +142,10 @@ export function sanitizeCloudSyncConfig(raw?: Partial<CloudSyncConfig> | null): 
       typeof src.autoSyncAfterRender === "boolean"
         ? src.autoSyncAfterRender
         : DEFAULT_CLOUD_SYNC_CONFIG.autoSyncAfterRender,
+    autoPullIntervalMin: sanitizeAutoSyncInterval(
+      src.autoPullIntervalMin,
+      DEFAULT_CLOUD_SYNC_CONFIG.autoPullIntervalMin
+    ),
     maxFileSizeMB:
       Number.isFinite(maxMb) && maxMb >= 1 && maxMb <= 4096
         ? Math.round(maxMb)
@@ -176,6 +192,18 @@ export function sanitizeStudioSettings(
         typeof gen.autoSyncSocialOnStartup === "boolean"
           ? gen.autoSyncSocialOnStartup
           : DEFAULT_STUDIO_SETTINGS.general.autoSyncSocialOnStartup,
+      autoWatchWorkspace:
+        typeof gen.autoWatchWorkspace === "boolean"
+          ? gen.autoWatchWorkspace
+          : DEFAULT_STUDIO_SETTINGS.general.autoWatchWorkspace,
+      socialSyncIntervalMin: sanitizeAutoSyncInterval(
+        gen.socialSyncIntervalMin,
+        DEFAULT_STUDIO_SETTINGS.general.socialSyncIntervalMin
+      ),
+      creditsSyncIntervalMin: sanitizeAutoSyncInterval(
+        gen.creditsSyncIntervalMin,
+        DEFAULT_STUDIO_SETTINGS.general.creditsSyncIntervalMin
+      ),
     },
     remotion: {
       studioPort:

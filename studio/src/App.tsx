@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
 import { getProjectCalendarSlot } from "../lib/calendar"
+import { buildStudioPath, getStudioViewLabel } from "../lib/router"
 import type {
   CloudSyncConfig,
   CostRates,
@@ -25,21 +26,23 @@ import { MetricModal } from "./components/MetricModal"
 import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
-import { ProjectDrawer } from "./components/ProjectDrawer"
+import { ProjectPage } from "./components/ProjectDrawer"
 import { ScheduleModal } from "./components/ScheduleModal"
 import { ServicesBudgetView } from "./components/ServicesBudgetView"
 import { SettingsModal, type SettingsTabId } from "./components/SettingsModal"
 import { TelemetryRibbon } from "./components/TelemetryRibbon"
-import { TopControlRail, type ActiveView } from "./components/TopControlRail"
+import { TopControlRail } from "./components/TopControlRail"
 import { useStudioPolling } from "./hooks/useStudioPolling"
+import { useStudioRoute } from "./hooks/useStudioRoute"
 import { useToast } from "./hooks/useToast"
 
 export function App() {
   const [state, setState] = useState<StudioStateResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState<ActiveView>("pipeline")
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+  const { route, returnView, navigateToView, navigateToProject, navigateBack } = useStudioRoute()
+  const view = route.kind === "view" ? route.view : null
+  const selectedProjectId = route.kind === "project" ? route.projectId : null
   const [showNewModal, setShowNewModal] = useState(false)
   const [newModalInitialDate, setNewModalInitialDate] = useState<string | undefined>(undefined)
   const [scheduleModal, setScheduleModal] = useState<{
@@ -78,7 +81,7 @@ export function App() {
     void refresh()
   }, [refresh])
 
-  useStudioPolling({ state, setState, refresh, notify })
+  const { liveConnected } = useStudioPolling({ state, setState, refresh, notify })
 
   const handleStartRemotionStudio = useCallback(async () => {
     setRemotionStudioBusy(true)
@@ -151,6 +154,31 @@ export function App() {
     [state?.projects, selectedProjectId]
   )
 
+  useEffect(() => {
+    if (route.kind === "project") {
+      const label = selectedProject ? `${selectedProject.id} · ${selectedProject.title}` : route.projectId
+      document.title = `${label} — CODE-MOTION STUDIO`
+    } else {
+      document.title = `${getStudioViewLabel(route.view)} — CODE-MOTION STUDIO`
+    }
+  }, [route, selectedProject])
+
+  const openProject = useCallback(
+    (id: string) => {
+      navigateToProject(id, "review", { fromView: route.kind === "view" ? route.view : returnView })
+    },
+    [navigateToProject, route, returnView]
+  )
+
+  const handleCopyProjectLink = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      notify(`Copied link: ${window.location.pathname}`)
+    } catch {
+      notify(window.location.href)
+    }
+  }, [notify])
+
   const runStateAction = async (
     action: () => Promise<{ state: StudioStateResponse }>,
     successMsg: string
@@ -193,7 +221,7 @@ export function App() {
     try {
       const { state: next } = await api.deleteDraft(id)
       setState(next)
-      setSelectedProjectId(null)
+      navigateToView(returnView, { replace: true })
       notify(`Deleted draft "${id}"`)
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true)
@@ -261,7 +289,7 @@ export function App() {
       notify(
         scaffold ? `Promoted "${id}" and started bun run generate` : `Added "${id}" to Draft column`
       )
-      setSelectedProjectId(id)
+      openProject(id)
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true)
     }
@@ -532,7 +560,8 @@ export function App() {
       <TopControlRail
         state={state}
         view={view}
-        setView={setView}
+        setView={navigateToView}
+        liveConnected={liveConnected}
         overdueScheduledCount={overdueScheduledCount}
         syncingChannels={syncingChannels}
         remotionStudioBusy={remotionStudioBusy}
@@ -550,14 +579,16 @@ export function App() {
         }}
       />
 
-      <TelemetryRibbon
-        state={state}
-        overdueScheduledCount={overdueScheduledCount}
-        totalCrossPlatformAudience={totalCrossPlatformAudience}
-        audienceBreakdown={audienceBreakdown}
-        onSelectView={setView}
-        onOpenChannels={() => setSettingsModal({ tab: "channels", channelPlatform: "yt" })}
-      />
+      {route.kind === "view" && (
+        <TelemetryRibbon
+          state={state}
+          overdueScheduledCount={overdueScheduledCount}
+          totalCrossPlatformAudience={totalCrossPlatformAudience}
+          audienceBreakdown={audienceBreakdown}
+          onSelectView={navigateToView}
+          onOpenChannels={() => setSettingsModal({ tab: "channels", channelPlatform: "yt" })}
+        />
+      )}
 
       {view === "pipeline" && (
         <PipelineBoard
@@ -565,7 +596,7 @@ export function App() {
           styles={state.styles}
           costRates={state.costRates}
           selectedId={selectedProjectId}
-          onSelect={setSelectedProjectId}
+          onSelect={openProject}
           onMoveStatus={handleMoveStatus}
           onOpenScheduleModal={(project) => setScheduleModal({ project })}
           onOpenMetricModal={(project) => setMetricTarget({ project })}
@@ -584,7 +615,7 @@ export function App() {
           goals={state.goals}
           costRates={state.costRates}
           selectedId={selectedProjectId}
-          onSelectProject={setSelectedProjectId}
+          onSelectProject={openProject}
           onRescheduleProject={handleUpdateProject}
           onOpenScheduleModal={(opts) => setScheduleModal(opts)}
           onOpenNewModalForDate={(dateKey) => {
@@ -601,10 +632,10 @@ export function App() {
           growth={state.growth}
           costRates={state.costRates}
           serviceBudget={state.serviceBudget}
-          onSelectProject={setSelectedProjectId}
+          onSelectProject={openProject}
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
           onOpenCostRates={() => setShowCostRatesModal(true)}
-          onJumpToBudget={() => setView("budget")}
+          onJumpToBudget={() => navigateToView("budget")}
           onImportLocalTokens={handleImportLocalTokens}
           onImportMetrics={handleImportMetrics}
         />
@@ -616,10 +647,10 @@ export function App() {
           aiAdviceHistory={state.aiAdviceHistory}
           goals={state.goals}
           totalAudience={totalCrossPlatformAudience}
-          onSelectProject={setSelectedProjectId}
+          onSelectProject={openProject}
           onPromoteIdea={handlePromoteIdea}
           onRunAiAdvisor={handleRunAiAdvisor}
-          onJumpToPerformance={() => setView("performance")}
+          onJumpToPerformance={() => navigateToView("performance")}
         />
       )}
 
@@ -637,32 +668,71 @@ export function App() {
         />
       )}
 
-      {selectedProject && (
-        <ProjectDrawer
-          project={selectedProject}
-          jobs={state.jobs}
-          costRates={state.costRates}
-          settings={state.settings}
-          cloudSync={state.cloudSync}
-          remotionStudio={state.remotionStudio}
-          remotionStudioBusy={remotionStudioBusy}
-          onStartRemotionStudio={handleStartRemotionStudio}
-          onStopRemotionStudio={handleStopRemotionStudio}
-          onOpenSettings={(tabId) => setSettingsModal({ tab: tabId ?? "cloud" })}
-          onPushCloudSync={(projectId) => handlePushCloudSync({ projectId })}
-          onClose={() => setSelectedProjectId(null)}
-          onUpdate={handleUpdateProject}
-          onUpdateCost={handleUpdateProjectCost}
-          onLogTokens={handleLogProjectTokens}
-          onDeleteTokenEvent={handleDeleteProjectTokenEvent}
-          onOpenCostRates={() => setShowCostRatesModal(true)}
-          onDeleteDraft={handleDeleteDraft}
-          onRunAction={handleRunAction}
-          onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
-          onOpenScheduleModal={(project) => setScheduleModal({ project })}
-          onSyncYouTube={handleSyncYouTube}
-        />
-      )}
+      {route.kind === "project" &&
+        (selectedProject ? (
+          <ProjectPage
+            project={selectedProject}
+            activeTab={route.tab}
+            returnViewLabel={getStudioViewLabel(returnView)}
+            returnHref={buildStudioPath({ kind: "view", view: returnView })}
+            jobs={state.jobs}
+            costRates={state.costRates}
+            settings={state.settings}
+            cloudSync={state.cloudSync}
+            remotionStudio={state.remotionStudio}
+            remotionStudioBusy={remotionStudioBusy}
+            onStartRemotionStudio={handleStartRemotionStudio}
+            onStopRemotionStudio={handleStopRemotionStudio}
+            onOpenSettings={(tabId) => setSettingsModal({ tab: tabId ?? "cloud" })}
+            onPushCloudSync={(projectId) => handlePushCloudSync({ projectId })}
+            onChangeTab={(nextTab) =>
+              navigateToProject(selectedProject.id, nextTab, {
+                fromView: returnView,
+                preserveScroll: true,
+              })
+            }
+            onClose={navigateBack}
+            onCopyLink={() => void handleCopyProjectLink()}
+            onUpdate={handleUpdateProject}
+            onUpdateCost={handleUpdateProjectCost}
+            onLogTokens={handleLogProjectTokens}
+            onDeleteTokenEvent={handleDeleteProjectTokenEvent}
+            onOpenCostRates={() => setShowCostRatesModal(true)}
+            onDeleteDraft={handleDeleteDraft}
+            onRunAction={handleRunAction}
+            onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
+            onOpenScheduleModal={(project) => setScheduleModal({ project })}
+            onSyncYouTube={handleSyncYouTube}
+          />
+        ) : (
+          <main className="project-page">
+            <div className="project-page-shell">
+              <div className="project-not-found">
+                <span className="pill signal">404 · NOT FOUND</span>
+                <h1 className="project-page-title">Project “{route.projectId}” not found</h1>
+                <p style={{ color: "var(--ink-secondary)", fontSize: 12, margin: 0 }}>
+                  It may have been renamed, deleted, or not yet scanned in <code>projects/</code>.
+                </p>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => navigateToView(returnView)}
+                  >
+                    ← Back to {getStudioViewLabel(returnView)}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void refresh()}
+                  >
+                    Rescan Workspace
+                  </button>
+                </div>
+              </div>
+            </div>
+          </main>
+        ))}
 
       {showNewModal && (
         <NewProjectModal
@@ -675,7 +745,7 @@ export function App() {
           onSubmit={async (payload) => {
             const { id, state: next } = await api.createProject(payload)
             setState(next)
-            setSelectedProjectId(id)
+            openProject(id)
             notify(
               payload.scaffold
                 ? `Created "${id}" and started bun run generate`
@@ -754,7 +824,10 @@ export function App() {
           onAddChannelPost={handleAddChannelPost}
           onLinkChannelPost={handleLinkChannelPost}
           onImportChannelPost={handleImportChannelPost}
-          onSelectProject={setSelectedProjectId}
+          onSelectProject={(id) => {
+            setSettingsModal(null)
+            openProject(id)
+          }}
           onRefreshState={refresh}
         />
       )}

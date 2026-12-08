@@ -28,6 +28,7 @@
     "mapcast": "bun scripts/mapcast.ts",
     "inkbox": "bun scripts/inkbox.ts",
     "setup-style": "bun scripts/setup-style.ts",
+    "new-style": "bun scripts/new-style.ts",
     "upload:yt": "bun scripts/upload-youtube.ts",
     "reboost:yt": "bun scripts/reboost-youtube.ts",
     "localize:yt": "bun scripts/localize-youtube.ts",

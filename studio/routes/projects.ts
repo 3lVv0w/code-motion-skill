@@ -488,6 +488,7 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
             )
           }
         }
+        ctx.autoSync.notifyStateChanged(`job:${finishedJob.action}`)
       },
     })
     return jsonResponse({ job, jobs: listJobs() }, 202)

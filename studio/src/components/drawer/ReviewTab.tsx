@@ -56,9 +56,9 @@ export function ReviewTab({
   const remotionStudioDeepLink = `${remotionStudio.url}/${encodeURIComponent(remotionCompId)}`
 
   return (
-    <>
+    <div className={`project-review-grid ${monitorMode === "studio" ? "studio-full" : ""}`}>
       {/* Broadcast Video Monitor */}
-      <div className="monitor-stage">
+      <div className="monitor-stage project-review-monitor">
         <div
           style={{
             display: "flex",
@@ -309,8 +309,10 @@ export function ReviewTab({
         )}
       </div>
 
-      {/* Thumbnails & Proof Stills */}
-      {(project.media.thumbnail || project.media.coverVertical || project.media.stills.length > 0) && (
+      {/* Right Rail: Thumbnails, Proof Stills & Narration Script */}
+      <div className="project-review-aside">
+        {/* Thumbnails & Proof Stills */}
+        {(project.media.thumbnail || project.media.coverVertical || project.media.stills.length > 0) && (
         <div className="section-card">
           <div className="section-heading">
             <span>Thumbnails &amp; Proof Stills</span>
@@ -415,6 +417,7 @@ export function ReviewTab({
           </div>
         )}
       </div>
-    </>
+      </div>
+    </div>
   )
 }

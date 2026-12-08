@@ -740,6 +740,7 @@ export interface CloudSyncConfig {
   syncSourceCode: boolean
   syncRenderedMedia: boolean
   autoSyncAfterRender: boolean
+  autoPullIntervalMin: number
   maxFileSizeMB: number
 }
 
@@ -765,6 +766,9 @@ export interface StudioSettings {
     defaultLang: "en" | "th" | "bilingual"
     defaultAspect: "9:16" | "16:9" | "1:1"
     autoSyncSocialOnStartup: boolean
+    autoWatchWorkspace: boolean
+    socialSyncIntervalMin: number
+    creditsSyncIntervalMin: number
   }
   remotion: {
     studioPort: number
@@ -778,6 +782,24 @@ export interface StudioSettings {
     port: number
   }
   cloudSync: CloudSyncConfig
+}
+
+export interface AutoSyncLayerStatus {
+  enabled: boolean
+  running: boolean
+  intervalMin?: number
+  lastRunAt?: string
+  lastSuccessAt?: string
+  lastDetail?: string
+  lastError?: string
+}
+
+export interface AutoSyncStatus {
+  sseClients: number
+  workspaceWatch: AutoSyncLayerStatus & { watchedDirs: number }
+  socialSync: AutoSyncLayerStatus
+  creditsTokensSync: AutoSyncLayerStatus
+  cloudPull: AutoSyncLayerStatus
 }
 
 export interface CloudSyncCredentialsStatus {

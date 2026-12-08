@@ -1006,3 +1006,26 @@ export function updateChannelProfileState(
   studioData.channelSyncs[platform] = cur
   return cur
 }
+
+export function mergeChannelSyncResult(
+  target: StudioDataFile,
+  scratch: StudioDataFile,
+  platform: SocialChannelPlatform,
+  updatedProjects: string[]
+): void {
+  if (!target.channelSyncs) target.channelSyncs = {}
+  if (scratch.channelSyncs?.[platform]) {
+    target.channelSyncs[platform] = scratch.channelSyncs[platform]
+  }
+  if (platform === "yt" && scratch.youtubeSync) {
+    target.youtubeSync = scratch.youtubeSync
+  }
+  for (const projId of updatedProjects) {
+    const syncedPerf = scratch.overrides[projId]?.performance?.[platform]
+    if (syncedPerf) {
+      const { platform: _p, ...metrics } = syncedPerf
+      upsertPlatformPerformance(target, projId, platform, metrics)
+    }
+    applySyncedPostStatus(target, projId, platform, syncedPerf?.publishedAt)
+  }
+}

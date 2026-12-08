@@ -14,7 +14,9 @@ import {
 } from "../scripts/gemini-tts"
 import { computeInkBounds } from "../scripts/inkbox"
 import { baseLang, hasNarration, loadSpec, variantFiles, variantName } from "../scripts/narration"
+import { buildStyleSpec, scaffoldPromptTemplate, scaffoldStyleEngine } from "../scripts/new-style"
 import { stripAspectSuffix } from "../scripts/project-paths"
+import { buildExtractedEngine, parseAtlasPrompt } from "../scripts/setup-style"
 import { appendBrandFooter, parseArgs } from "../scripts/social-utils"
 import {
   buildBeatCacheHash,
@@ -258,14 +260,24 @@ describe("style modules", () => {
     "src/style/watercolor.js",
     "src/style/clay-iso.js",
     "src/style/editorial-map.js",
+    "src/style/swiss-bauhaus.js",
+    "src/style/news-journal.js",
+    "src/style/brutalist.js",
+    "src/style/circuit-pcb.js",
+    "src/style/xray-scan.js",
+    "src/style/pixel-rpg.js",
+    "src/style/ukiyoe.js",
+    "src/style/art-deco.js",
+    "src/style/origami.js",
     "src/style/registry.js",
   ]
 
-  test("all 19 style modules and STYLE_CATALOG register cleanly", () => {
+  test("all 28 style modules and STYLE_CATALOG register cleanly", () => {
     const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
     expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
-    expect(w.STYLE_CATALOG.length).toBe(19)
+    expect(w.STYLE_CATALOG.length).toBe(28)
 
+    const galleryHtml = readFileSync(join(root, "style-gallery.html"), "utf8")
     const ids = new Set<string>()
     for (const entry of w.STYLE_CATALOG) {
       expect(ids.has(entry.id)).toBe(false)
@@ -273,6 +285,7 @@ describe("style modules", () => {
       expect(existsSync(join(root, entry.file))).toBe(true)
       expect(typeof w[entry.global]).toBe("object")
       expect(w.getStyleMeta(entry.id)?.global).toBe(entry.global)
+      expect(galleryHtml.includes(`src="${entry.file}"`)).toBe(true)
       // All tracked prompt templates (except gitignored third-party blueprint.md) must exist on disk
       if (entry.prompt !== "prompts/blueprint.md") {
         expect(existsSync(join(repoRoot, entry.prompt))).toBe(true)
@@ -493,6 +506,135 @@ describe("style modules", () => {
     w.DOC_MAP.hud(ctx, dmProj)
     w.DOC_MAP.timeline(ctx, 640, 360, 0.5, [{ at: 0, label: "1869" }, { at: 1, label: "TODAY" }])
     w.DOC_MAP.finish(ctx, 640, 360, 1)
+
+    // Swiss Grid / Bauhaus Kinetic
+    w.SWISS.canvas(ctx, 640, 360)
+    w.SWISS.geoBlock(ctx, "circle", 480, 180, 120)
+    w.SWISS.geoBlock(ctx, "quarter", 420, 260, 90)
+    w.SWISS.kineticMask(ctx, "BAUHAUS", 48, 150, 0.9)
+    w.SWISS.splitFlap(ctx, 140, 260, 96, 56, "1923")
+    w.SWISS.ruleBar(ctx, 48, 60, 540, "01", "GRID", 1)
+    w.SWISS.finish(ctx, 640, 360, 1)
+
+    // Financial Data Journal
+    w.JOURNAL.page(ctx, 640, 360)
+    w.JOURNAL.masthead(ctx, 640, "Markets", "ECONOMY", "2026")
+    w.JOURNAL.barChart(ctx, 40, 140, 260, 150, [{ label: "A", value: 25 }, { label: "B", value: 60 }], 1)
+    const tip = w.JOURNAL.lineChart(ctx, 340, 140, 260, 140, [10, 24, 18, 45], 0.8)
+    expect(tip?.length).toBe(2)
+    w.JOURNAL.pullQuote(ctx, 40, 200, 220, 80, "+42%", "YoY Growth")
+    w.JOURNAL.ticker(ctx, 640, 324, 36, [{ sym: "SPX", val: "5800", delta: "+1.2%" }], 1.2)
+    w.JOURNAL.finish(ctx, 640, 360, 1)
+
+    // Neo-Brutalist Social Reels
+    w.BRUTAL.backdrop(ctx, 640, 360)
+    w.BRUTAL.card(ctx, 60, 60, 320, 180)
+    w.BRUTAL.wordSlam(ctx, "HOOK!", 220, 140, 1, { pill: true })
+    w.BRUTAL.marquee(ctx, 640, 280, 42, "CODE MOTION", 1.2)
+    w.BRUTAL.sticker(ctx, 510, 130, 56, "NEW")
+    w.BRUTAL.chunkyBar(ctx, 80, 200, 260, 26, 0.72)
+    w.BRUTAL.finish(ctx, 640, 360, 1)
+
+    // Circuit PCB / Hardware Schematic
+    w.PCB.board(ctx, 640, 360)
+    w.PCB.trace(ctx, [[40, 120], [180, 120], [220, 160], [320, 160]], 1.4)
+    w.PCB.pad(ctx, 40, 120, 8)
+    w.PCB.chip(ctx, 260, 90, 150, 140, "ALU-8", "60 MHZ")
+    w.PCB.silkBox(ctx, 240, 70, 190, 180, "U1")
+    w.PCB.scope(ctx, 440, 200, 160, 100, (u: number, tt: number) => Math.sin(u * 12 + tt), 1.4)
+    w.PCB.finish(ctx, 640, 360, 1)
+
+    // Medical X-Ray / Thermal Scan
+    const rgb = w.XRAY.thermalColor(0.75)
+    expect(rgb.length).toBe(3)
+    w.XRAY.screen(ctx, 640, 360)
+    w.XRAY.radiographPoly(ctx, [[260, 120], [380, 120], [410, 240], [230, 240]])
+    w.XRAY.scanBeam(ctx, 640, 360, 180)
+    w.XRAY.dicomHud(ctx, 640, 360)
+    w.XRAY.caliper(ctx, [250, 110], [390, 110], "42 mm", 1)
+    w.XRAY.finish(ctx, 640, 360, 1)
+
+    // Pixel Art / 16-Bit RPG
+    expect(w.PIXEL.palette("gameboy").border).toBe("#9bbc0f")
+    w.PIXEL.ditherSky(ctx, 640, 360, { pixelSize: 16 })
+    w.PIXEL.sprite(ctx, 60, 60, [".#.", "###", ".#."], { "#": "#ff004d" }, 8)
+    w.PIXEL.statBar(ctx, 180, 70, 320, 24, 0.8, "HP")
+    w.PIXEL.dialogBox(ctx, 48, 200, 540, 120, ["QUEST STARTED!"], 1, 1.2, { speaker: "NPC" })
+    w.PIXEL.pixelWipe(ctx, 640, 360, 0.3)
+    w.PIXEL.finish(ctx, 640, 360)
+
+    // Ukiyo-e Woodblock Print
+    w.UKIYOE.bokashiSky(ctx, 640, 360)
+    w.UKIYOE.cloudBand(ctx, 60, 60, 180, 28)
+    w.UKIYOE.waveBand(ctx, 640, 250, 20, 1.2)
+    w.UKIYOE.cartouche(ctx, 420, 50, 160, 130, "EDO", "1831")
+    w.UKIYOE.hanko(ctx, 90, 280, 46, "波", 1)
+    w.UKIYOE.finish(ctx, 640, 360, 1)
+
+    // Art Deco / Golden Luxury
+    w.DECO.backdrop(ctx, 640, 360, { emerald: true })
+    w.DECO.sunburst(ctx, 320, 190, 320, 1.2)
+    w.DECO.decoFrame(ctx, 640, 360)
+    w.DECO.goldText(ctx, "GATSBY", 320, 160)
+    w.DECO.divider(ctx, 320, 220, 300, 1)
+    w.DECO.shimmer(ctx, 640, 360, 1.2, { count: 16 })
+    w.DECO.finish(ctx, 640, 360, 1)
+
+    // Origami / Layered Papercraft
+    w.ORIGAMI.backdrop(ctx, 640, 360)
+    w.ORIGAMI.paperLayer(ctx, 640, 360, 260, 6)
+    w.ORIGAMI.foldEmblem(ctx, 320, 140, 70, w.ORIGAMI.PALETTE.coral, 1)
+    w.ORIGAMI.foldBanner(ctx, 320, 260, 300, 56, "ORIGAMI")
+    w.ORIGAMI.finish(ctx, 640, 360, 1)
+  })
+
+  test("setup-style parses generic Futurepedia Atlas templates and new-style scaffolds runnable engines", () => {
+    const sampleAtlasMd = [
+      "Load these Google Fonts before the first draw: Inter, Space Mono",
+      "STYLE CARD",
+      "Name: Neon Vapor Grid",
+      "Family: Retro Digital",
+      "Look: Glowing vapor grid",
+      "```js",
+      "// harness",
+      "```",
+      "```js",
+      "// sound",
+      "```",
+      "```js",
+      "{",
+      "  const PAL = { bg: '#050214', fg: '#ff3ea5' };",
+      "  function glowLine(x) { return x * 2; }",
+      "  registerStyle({ name: 'Neon Vapor Grid', draw() {} });",
+      "}",
+      "```",
+    ].join("\n")
+
+    const parsed = parseAtlasPrompt(sampleAtlasMd)
+    expect(parsed.slug).toBe("neon-vapor-grid")
+    expect(parsed.globalName).toBe("NEON_VAPOR_GRID")
+    expect(parsed.fonts).toEqual(["Inter", "Space Mono"])
+    expect(parsed.helperNames).toEqual(["PAL", "glowLine"])
+
+    const extracted = buildExtractedEngine(parsed)
+    const vmCtx = loadBrowserScripts(["src/lib/harness.js"])
+    runInNewContext(extracted, vmCtx, { filename: "neon-vapor-grid.js" })
+    expect(vmCtx.NEON_VAPOR_GRID.glowLine(21)).toBe(42)
+    expect(vmCtx.NEON_VAPOR_GRID.__meta.id).toBe("neon-vapor-grid")
+    expect(typeof vmCtx.NEON_VAPOR_GRID.__reference.draw).toBe("function")
+
+    // Test new-style scaffolder
+    const spec = buildStyleSpec("cyber-glass", { name: "Cyber Glass", family: "Futuristic" })
+    expect(spec.globalName).toBe("CYBER_GLASS")
+    const scaffoldedJs = scaffoldStyleEngine(spec)
+    const scaffoldedPrompt = scaffoldPromptTemplate(spec)
+    expect(scaffoldedPrompt.includes("window.CYBER_GLASS")).toBe(true)
+    runInNewContext(scaffoldedJs, vmCtx, { filename: "cyber-glass.js" })
+    const mockCtx = createMockCanvas2D(320, 180)
+    vmCtx.CYBER_GLASS.backdrop(mockCtx, 320, 180)
+    vmCtx.CYBER_GLASS.card(mockCtx, 20, 20, 120, 80)
+    vmCtx.CYBER_GLASS.headline(mockCtx, "TEST", 160, 90, 1)
+    vmCtx.CYBER_GLASS.finish(mockCtx, 320, 180, 1)
   })
 })
 

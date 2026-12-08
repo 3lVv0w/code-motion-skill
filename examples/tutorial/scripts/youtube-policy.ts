@@ -15,6 +15,8 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
@@ -25,6 +27,7 @@ export type PolicySeverity = "error" | "warn" | "info"
 export interface PolicyFinding {
   code:
     | "CROSS_CHANNEL_DUPLICATE"
+    | "SAME_CHANNEL_DUPLICATE"
     | "GENERIC_EDGE_TTS"
     | "LEGACY_UNTRACKED_VOICE"
     | "YMYL_SENSITIVE_ADVICE"
@@ -71,6 +74,8 @@ export interface CrossChannelDuplicateCheck {
 export interface PolicyAuditInput {
   projectId: string
   channel: string
+  aspect?: "9:16" | "16:9" | "1:1"
+  blockSameChannelDuplicate?: boolean
   title?: string
   description?: string
   style?: string
@@ -393,6 +398,202 @@ export function checkCrossChannelDuplicate(
   return { isDuplicate: false }
 }
 
+export function checkSameChannelDuplicate(
+  ledger: YouTubeUploadLedger,
+  params: {
+    projectId: string
+    channel: string
+    aspect?: "9:16" | "16:9" | "1:1"
+    sha256?: string
+  }
+): CrossChannelDuplicateCheck {
+  const targetChannel = normalizeYouTubeChannelProfile(params.channel)
+  const cleanId = params.projectId.trim().toLowerCase()
+
+  const byProject = ledger.uploads.find(
+    (entry) =>
+      entry.projectId.trim().toLowerCase() === cleanId &&
+      normalizeYouTubeChannelProfile(entry.channel) === targetChannel &&
+      (!params.aspect || entry.aspect === params.aspect)
+  )
+  if (byProject) {
+    const vidTag = byProject.videoId ? ` (videoId: ${byProject.videoId})` : ""
+    const schedTag = byProject.publishAt ? `, scheduled for ${byProject.publishAt}` : ""
+    return {
+      isDuplicate: true,
+      matchedBy: "projectId",
+      existing: byProject,
+      message: `Project "${params.projectId}" (${byProject.aspect}) was already uploaded to the same YouTube channel "${targetChannel}"${vidTag} on ${byProject.uploadedAt}${schedTag}. Re-uploading creates duplicate videos on the channel.`,
+    }
+  }
+
+  if (params.sha256) {
+    const byHash = ledger.uploads.find(
+      (entry) =>
+        entry.sha256 &&
+        entry.sha256 === params.sha256 &&
+        normalizeYouTubeChannelProfile(entry.channel) === targetChannel
+    )
+    if (byHash) {
+      const vidTag = byHash.videoId ? ` (videoId: ${byHash.videoId})` : ""
+      return {
+        isDuplicate: true,
+        matchedBy: "sha256",
+        existing: byHash,
+        message: `Identical rendered MP4 (sha256 ${params.sha256.slice(0, 12)}…) was already uploaded to YouTube channel "${targetChannel}" as "${byHash.projectId}"${vidTag}. Re-uploading creates duplicate videos on the channel.`,
+      }
+    }
+  }
+
+  return { isDuplicate: false }
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err: any) {
+    return err?.code === "EPERM"
+  }
+}
+
+export interface YouTubeUploadLockHandle {
+  lockPath: string
+  release: () => void
+}
+
+/**
+ * Acquires an atomic exclusive lockfile alongside the upload ledger to prevent
+ * concurrent duplicate uploads of the same (channel, projectId, aspect).
+ */
+export function acquireYouTubeUploadLock(
+  ledgerPath: string,
+  params: {
+    channel: string
+    projectId: string
+    aspect: "9:16" | "16:9" | "1:1"
+    ttlMs?: number
+  }
+): YouTubeUploadLockHandle {
+  const ttlMs = params.ttlMs ?? 15 * 60 * 1000
+  const safeChannel = normalizeYouTubeChannelProfile(params.channel).replace(/[^a-z0-9_-]/gi, "_")
+  const safeProject = params.projectId.trim().toLowerCase().replace(/[^a-z0-9_-]/gi, "_")
+  const safeAspect = params.aspect.replace(":", "x")
+  const lockPath = `${ledgerPath}.${safeChannel}__${safeProject}__${safeAspect}.lock`
+
+  mkdirSync(dirname(lockPath), { recursive: true })
+
+  const tryCreate = (): boolean => {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600)
+      try {
+        writeFileSync(
+          fd,
+          JSON.stringify({
+            pid: process.pid,
+            channel: normalizeYouTubeChannelProfile(params.channel),
+            projectId: params.projectId,
+            aspect: params.aspect,
+            startedAt: new Date().toISOString(),
+          }),
+          "utf8"
+        )
+      } finally {
+        closeSync(fd)
+      }
+      return true
+    } catch (err: any) {
+      if (err?.code === "EEXIST") return false
+      throw err
+    }
+  }
+
+  const inspectStale = (): { stale: boolean; existingInfo: string } => {
+    try {
+      const raw = readFileSync(lockPath, "utf8")
+      const parsed = JSON.parse(raw) as { pid?: number; startedAt?: string }
+      const ageMs = parsed.startedAt
+        ? Date.now() - Date.parse(parsed.startedAt)
+        : Date.now() - statSync(lockPath).mtimeMs
+      const pidAlive = typeof parsed.pid === "number" ? isProcessAlive(parsed.pid) : true
+      const existingInfo = parsed.pid
+        ? ` (pid ${parsed.pid}, started ${parsed.startedAt ?? "unknown"})`
+        : ""
+      return {
+        stale: !pidAlive || (Number.isFinite(ageMs) && ageMs > ttlMs),
+        existingInfo,
+      }
+    } catch {
+      try {
+        const ageMs = Date.now() - statSync(lockPath).mtimeMs
+        return { stale: ageMs > ttlMs, existingInfo: "" }
+      } catch {
+        return { stale: true, existingInfo: "" }
+      }
+    }
+  }
+
+  if (!tryCreate()) {
+    const { stale, existingInfo } = inspectStale()
+
+    if (stale) {
+      // Serialize stale-lock reclamation so two concurrent contenders cannot unlink each other's fresh lock
+      const reclaimPath = `${lockPath}.reclaim`
+      let reclaimFd: number | null = null
+      try {
+        reclaimFd = openSync(reclaimPath, "wx", 0o600)
+        // Re-verify staleness after acquiring the reclaim guard
+        if (inspectStale().stale) {
+          try {
+            unlinkSync(lockPath)
+          } catch {
+            // another process already removed it
+          }
+        }
+      } catch (err: any) {
+        if (err?.code !== "EEXIST") throw err
+      } finally {
+        if (reclaimFd !== null) {
+          try {
+            closeSync(reclaimFd)
+          } catch {
+            // ignore
+          }
+          try {
+            unlinkSync(reclaimPath)
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (!tryCreate()) {
+        throw new Error(
+          `Another YouTube upload for "${params.projectId}" (${params.aspect}) on channel "${params.channel}" is already in progress. Wait for it to finish before retrying.`
+        )
+      }
+    } else {
+      throw new Error(
+        `Another YouTube upload for "${params.projectId}" (${params.aspect}) on channel "${params.channel}" is already in progress${existingInfo}. Wait for it to finish before retrying.`
+      )
+    }
+  }
+
+  let released = false
+  return {
+    lockPath,
+    release: () => {
+      if (released) return
+      released = true
+      try {
+        unlinkSync(lockPath)
+      } catch {
+        // ignore if already removed
+      }
+    },
+  }
+}
+
 export function recordYouTubeUpload(
   ledger: YouTubeUploadLedger,
   entry: Omit<YouTubeUploadLedgerEntry, "channel" | "uploadedAt"> & {
@@ -535,6 +736,25 @@ export function auditYouTubePolicy(input: PolicyAuditInput): PolicyAuditResult {
         remediation:
           "Keep each channel's uploads unique, or create a substantively different cut with original human commentary before uploading (override with --allow-duplicate only if intentional).",
       })
+    }
+
+    // Check 1b: Same-channel duplicate upload (enabled during upload pre-flight)
+    if (input.blockSameChannelDuplicate) {
+      const sameDup = checkSameChannelDuplicate(input.ledger, {
+        projectId: input.projectId,
+        channel,
+        aspect: input.aspect,
+        sha256: input.videoSha256,
+      })
+      if (sameDup.isDuplicate && sameDup.message) {
+        findings.push({
+          code: "SAME_CHANNEL_DUPLICATE",
+          severity: "error",
+          message: sameDup.message,
+          remediation:
+            "Delete the existing duplicate in YouTube Studio first, update metadata via `--update-localizations <videoId>`, or pass `--allow-duplicate` only if intentionally re-uploading.",
+        })
+      }
     }
   }
 

@@ -103,7 +103,7 @@ code-motion-skill/
     ├── src/
     │   ├── lib/                     # harness.js, sound.js, sfx.js, layout.js, adKit.js, world-atlas.js, map.js,
     │   │                            # clips.ts, aiPlatform.ts, brandOverlay.ts, creatorOverlay.ts, thumbnailOverlay.ts
-    │   ├── style/                   # 19 reusable style engines + registry.js (STYLE_CATALOG)
+    │   ├── style/                   # 28 reusable style engines + registry.js (STYLE_CATALOG)
     │   ├── videos/                  # Canonical repo examples (tutorial, launch, suez-story, asia-gdp-map)
     │   ├── Root.tsx                 # Composition registry (video, audio & thumbnail compositions)
     │   ├── VideoCanvas.tsx          # Canvas renderer, mapcast video clips, KineticCaptions & overlays
@@ -138,7 +138,7 @@ To keep the repository clean, reproducible, and lightweight:
 
 ## Key Platform Capabilities
 
-- **19 Built-In Style Engines (`src/style/registry.js`)**: Pure, deterministic Canvas 2D engines paired with prompt templates in `prompts/`, plus offline Natural Earth 110m vector cartography (`window.MAP`) and hybrid `mapcast` 3D satellite/globe/choropleth video clips (`bun run mapcast <id>`).
+- **28 Built-In Style Engines (`src/style/registry.js`) + Live Gallery (`style-gallery.html`)**: Pure, deterministic Canvas 2D engines paired with prompt templates in `prompts/`, an interactive live preview gallery (`examples/tutorial/style-gallery.html`), a generic Futurepedia AI Style Atlas extractor (`bun run setup-style <prompt.md> --register`), a custom style scaffolder (`bun run new-style <slug>`), offline Natural Earth 110m vector cartography (`window.MAP`), and hybrid `mapcast` 3D satellite/globe/choropleth video clips (`bun run mapcast <id>`).
 - **Word-Timed Kinetic Captions & Multi-Variant Engine**: Sub-second word alignment (`voiceover-beats`, `captions`) rendered with 6 styled themes in `KineticCaptions.tsx`, plus hook × language × aspect ratio (`16:9`, `9:16`, `1:1`) batch rendering (`bun run variants <id>`).
 - **Responsive Safe Zones & Visual Lint Gate**: `window.LAYOUT` (`ZONES` for organic feeds, `AD_ZONES` for paid ads) and `bun run lint-stills <id>` catch text overflow, safe-area violations, and caption overlap before full MP4 renders.
 - **Procedural Micro-SFX, AI Music & Broadcast Polish**: `k.sfx` macros (`pop`, `click`, `whoosh`, `subDrop`, `riser`), `bun run music <id>` (free offline procedural 9-preset synth, local/ZeroGPU ACE-Step 1.5, Gemini Lyria, ElevenLabs Music) with word-level BGM ducking, and post-render `-14 LUFS` loudness normalization (`audio-polish.ts`, optional `--loop`).
@@ -148,9 +148,9 @@ To keep the repository clean, reproducible, and lightweight:
 
 ---
 
-## Built-In Style Library (19 Engines + Prompt Templates)
+## Built-In Style Library (28 Engines + Prompt Templates)
 
-Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canvas 2D (`H.rng` / `H.makeNoise`), registered in `window.STYLE_CATALOG` (`src/style/registry.js`), and paired with a ready-to-use prompt template in `prompts/`:
+Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canvas 2D (`H.rng` / `H.makeNoise`), registered in `window.STYLE_CATALOG` (`src/style/registry.js`), previewable live in `examples/tutorial/style-gallery.html`, and paired with a ready-to-use prompt template in `prompts/`:
 
 | Style | Family | Global | Engine File | Prompt Template |
 | :--- | :--- | :--- | :--- | :--- |
@@ -173,6 +173,20 @@ Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canv
 | **Watercolor / Botanical Wash** | Hand-Crafted | `WATERCOLOR` | `src/style/watercolor.js` | `prompts/watercolor.md` |
 | **Claymation / Isometric Pastel** | Dimensional & Hand-Crafted | `CLAY` | `src/style/clay-iso.js` | `prompts/clay-iso.md` |
 | **Editorial Documentary Map** | Print & Editorial | `DOC_MAP` | `src/style/editorial-map.js` | `prompts/editorial-map.md` |
+| **Swiss Grid / Bauhaus Kinetic** | Design & Editorial | `SWISS` | `src/style/swiss-bauhaus.js` | `prompts/swiss-bauhaus.md` |
+| **Financial Data Journal** | Design & Editorial | `JOURNAL` | `src/style/news-journal.js` | `prompts/news-journal.md` |
+| **Neo-Brutalist Social Reels** | Design & Editorial | `BRUTAL` | `src/style/brutalist.js` | `prompts/brutalist.md` |
+| **Circuit PCB / Hardware Schematic** | Tech & Science | `PCB` | `src/style/circuit-pcb.js` | `prompts/circuit-pcb.md` |
+| **Medical X-Ray / Thermal Scan** | Tech & Science | `XRAY` | `src/style/xray-scan.js` | `prompts/xray-scan.md` |
+| **Pixel Art / 16-Bit RPG** | Tech & Science | `PIXEL` | `src/style/pixel-rpg.js` | `prompts/pixel-rpg.md` |
+| **Ukiyo-e Woodblock Print** | Art & Craft | `UKIYOE` | `src/style/ukiyoe.js` | `prompts/ukiyoe.md` |
+| **Art Deco / Golden Luxury** | Art & Craft | `DECO` | `src/style/art-deco.js` | `prompts/art-deco.md` |
+| **Origami / Layered Papercraft** | Art & Craft | `ORIGAMI` | `src/style/origami.js` | `prompts/origami.md` |
+
+> **Add more styles anytime:**
+> - **From any Futurepedia AI Style Atlas template:** `cd examples/tutorial && bun run setup-style prompts/<atlas-style>.md --register`
+> - **Custom internal build:** `cd examples/tutorial && bun run new-style <slug> --name "My Style" --family "Custom"`
+> - **Live interactive preview:** open `examples/tutorial/style-gallery.html` in a browser.
 
 ---
 

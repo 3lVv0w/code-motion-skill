@@ -20,8 +20,10 @@ import {
   resolveYouTubeTokenPath,
 } from "./youtube-meta"
 import {
+  acquireYouTubeUploadLock,
   auditTvGlobalReadiness,
   auditYouTubePolicy,
+  checkSameChannelDuplicate,
   computeFileSha256,
   formatPolicyAuditReport,
   formatTvReadinessReport,
@@ -72,7 +74,7 @@ Options:
   --synthetic          Set YouTube Data API status.containsSyntheticMedia=true (realistic altered/synthetic media)
   --no-synthetic       Explicitly set status.containsSyntheticMedia=false
   --no-provenance      Skip injecting human-authorship provenance footer in description
-  --allow-duplicate    Allow uploading even if project/MP4 was already uploaded to another YouTube channel
+  --allow-duplicate    Allow uploading even if project/MP4 was already uploaded to the same or another YouTube channel
   --skip-policy        Skip pre-flight YouTube policy guardrails check
   --privacy <status>   private | public | unlisted (must be private if scheduled)
   --publish            Publish as public immediately (default safe mode is private or scheduled)
@@ -602,6 +604,8 @@ async function run() {
     policyAudit = auditYouTubePolicy({
       projectId: id!,
       channel: channelProfile.id,
+      aspect: aspectLabel,
+      blockSameChannelDuplicate: true,
       title,
       description,
       style: sig.inferredStyle,
@@ -658,7 +662,11 @@ async function run() {
   if (policyAudit) {
     console.log(`\n${formatPolicyAuditReport(policyAudit, id!, channelProfile.handle)}`)
     const blockingErrors = policyAudit.errors.filter(
-      (e) => !(flags["allow-duplicate"] && e.code === "CROSS_CHANNEL_DUPLICATE")
+      (e) =>
+        !(
+          flags["allow-duplicate"] &&
+          (e.code === "CROSS_CHANNEL_DUPLICATE" || e.code === "SAME_CHANNEL_DUPLICATE")
+        )
     )
     if (blockingErrors.length > 0 && !flags["dry-run"]) {
       throw new Error(
@@ -763,157 +771,184 @@ async function run() {
     return
   }
 
-  // 3. Authenticate
-  const accessToken = await getValidAccessToken(channelProfile.id)
-
-  // 4. Initiate Resumable Upload
-  console.log(`\n[YouTube:${channelProfile.id}] 1/3 Initializing resumable upload session...`)
-  const initRes = await fetch(uploadEndpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json; charset=UTF-8",
-      "X-Upload-Content-Length": String(fileSize),
-      "X-Upload-Content-Type": "video/mp4",
-    },
-    body: JSON.stringify(payload),
+  // 3. Acquire per-(channel, projectId, aspect) atomic lock + re-check ledger to prevent concurrent duplicates
+  const uploadLock = acquireYouTubeUploadLock(ledgerPath, {
+    channel: channelProfile.id,
+    projectId: id!,
+    aspect: aspectLabel,
   })
-
-  if (!initRes.ok) {
-    const errorBody = await initRes.text()
-    throw new Error(`Failed to initiate YouTube upload session: ${initRes.status} ${initRes.statusText}\n${errorBody}`)
-  }
-
-  const uploadUrl = initRes.headers.get("location")
-  if (!uploadUrl) {
-    throw new Error(`YouTube did not return a resumable upload location header.`)
-  }
-
-  // 5. Stream Video File
-  console.log(`[YouTube] 2/3 Uploading video binary (${(fileSize / (1024 * 1024)).toFixed(2)} MB)...`)
-  const uploadRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      "Content-Length": String(fileSize),
-      "Content-Type": "video/mp4",
-    },
-    body: Bun.file(videoPath),
-  })
-
-  if (!uploadRes.ok) {
-    const errorBody = await uploadRes.text()
-    throw new Error(`Failed to upload video binary: ${uploadRes.status} ${uploadRes.statusText}\n${errorBody}`)
-  }
-
-  const videoData = await uploadRes.json()
-  const videoId = videoData.id
-  console.log(`[YouTube] ✅ Video uploaded successfully! Video ID: ${videoId}`)
-
-  // Record upload in cross-channel ledger (re-read fresh to avoid stale read-modify-write races)
+  let videoId: string
   try {
-    const latestLedger = loadYouTubeUploadLedger(ledgerPath)
-    const updatedLedger = recordYouTubeUpload(latestLedger, {
-      projectId: id!,
-      channel: channelProfile.id,
-      videoId,
-      aspect: aspectLabel,
-      sha256: videoSha256 ?? computeFileSha256(videoPath),
-      title,
-      ...(status.publishAt ? { publishAt: status.publishAt } : {}),
-    })
-    saveYouTubeUploadLedger(ledgerPath, updatedLedger)
-  } catch (ledgerErr) {
-    console.warn(`[YouTube] ⚠️ Failed to update upload ledger (${ledgerPath}):`, ledgerErr)
-  }
-
-  // 6. Upload Custom Thumbnail (prefers dedicated `bun run thumbnail` cover over raw frame stills)
-  const thumbPath = resolvedThumb.path
-  if (thumbPath) {
-    console.log(`[YouTube:${channelProfile.id}] 3/5 Uploading custom thumbnail from ${thumbPath} [${resolvedThumb.source}]...`)
-    if (resolvedThumb.warning) {
-      console.warn(`[YouTube:${channelProfile.id}] ⚠️ ${resolvedThumb.warning}`)
-    }
-    try {
-      const thumbBuffer = readFileSync(thumbPath)
-      const thumbRes = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "image/png",
-        },
-        body: thumbBuffer,
+    if (!flags["skip-policy"] && !flags["allow-duplicate"]) {
+      const freshLedger = loadYouTubeUploadLedger(ledgerPath)
+      const raceDup = checkSameChannelDuplicate(freshLedger, {
+        projectId: id!,
+        channel: channelProfile.id,
+        aspect: aspectLabel,
+        sha256: videoSha256,
       })
-      if (thumbRes.ok) {
-        console.log(`[YouTube] ✅ Thumbnail uploaded successfully.`)
-      } else {
-        const thumbErr = await thumbRes.text()
-        console.warn(`[YouTube] ⚠️ Thumbnail upload returned ${thumbRes.status}: ${thumbErr}`)
+      if (raceDup.isDuplicate && raceDup.message) {
+        throw new Error(
+          `Upload blocked by YouTube Policy Guardrails (SAME_CHANNEL_DUPLICATE): ${raceDup.message} ` +
+            `Pass --allow-duplicate only if intentionally re-uploading.`
+        )
       }
-    } catch (tErr) {
-      console.warn(`[YouTube] ⚠️ Thumbnail upload error:`, tErr)
     }
-  } else {
-    console.log(`[YouTube] 3/5 No custom thumbnail found (run \`bun run thumbnail ${id}\` to create one).`)
-  }
 
-  // 7. Upload Multi-Language Native Closed Captions (SRT / VTT) for YouTube SEO & Accessibility
-  if (captionTracks.length > 0) {
-    console.log(`[YouTube] 4/5 Uploading ${captionTracks.length} Closed Caption (CC) track${captionTracks.length > 1 ? "s" : ""}...`)
-    for (const [idx, track] of captionTracks.entries()) {
+    // 4. Authenticate
+    const accessToken = await getValidAccessToken(channelProfile.id)
+
+    // 5. Initiate Resumable Upload
+    console.log(`\n[YouTube:${channelProfile.id}] 1/3 Initializing resumable upload session...`)
+    const initRes = await fetch(uploadEndpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Length": String(fileSize),
+        "X-Upload-Content-Type": "video/mp4",
+      },
+      body: JSON.stringify(payload),
+    })
+
+    if (!initRes.ok) {
+      const errorBody = await initRes.text()
+      throw new Error(`Failed to initiate YouTube upload session: ${initRes.status} ${initRes.statusText}\n${errorBody}`)
+    }
+
+    const uploadUrl = initRes.headers.get("location")
+    if (!uploadUrl) {
+      throw new Error(`YouTube did not return a resumable upload location header.`)
+    }
+
+    // 6. Stream Video File
+    console.log(`[YouTube] 2/3 Uploading video binary (${(fileSize / (1024 * 1024)).toFixed(2)} MB)...`)
+    const uploadRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Length": String(fileSize),
+        "Content-Type": "video/mp4",
+      },
+      body: Bun.file(videoPath),
+    })
+
+    if (!uploadRes.ok) {
+      const errorBody = await uploadRes.text()
+      throw new Error(`Failed to upload video binary: ${uploadRes.status} ${uploadRes.statusText}\n${errorBody}`)
+    }
+
+    const videoData = await uploadRes.json()
+    videoId = videoData.id
+    console.log(`[YouTube] ✅ Video uploaded successfully! Video ID: ${videoId}`)
+
+    // Record upload in ledger immediately while lock is still held
+    try {
+      const latestLedger = loadYouTubeUploadLedger(ledgerPath)
+      const updatedLedger = recordYouTubeUpload(latestLedger, {
+        projectId: id!,
+        channel: channelProfile.id,
+        videoId,
+        aspect: aspectLabel,
+        sha256: videoSha256 ?? computeFileSha256(videoPath),
+        title,
+        ...(status.publishAt ? { publishAt: status.publishAt } : {}),
+      })
+      saveYouTubeUploadLedger(ledgerPath, updatedLedger)
+    } catch (ledgerErr) {
+      console.warn(`[YouTube] ⚠️ Failed to update upload ledger (${ledgerPath}):`, ledgerErr)
+    }
+
+    // 7. Upload Custom Thumbnail (prefers dedicated `bun run thumbnail` cover over raw frame stills)
+    const thumbPath = resolvedThumb.path
+    if (thumbPath) {
+      console.log(`[YouTube:${channelProfile.id}] 3/5 Uploading custom thumbnail from ${thumbPath} [${resolvedThumb.source}]...`)
+      if (resolvedThumb.warning) {
+        console.warn(`[YouTube:${channelProfile.id}] ⚠️ ${resolvedThumb.warning}`)
+      }
       try {
-        const { contentType, body } = buildYouTubeCaptionMultipart(videoId, track)
-        const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet", {
+        const thumbBuffer = readFileSync(thumbPath)
+        const thumbRes = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${videoId}&uploadType=media`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            "Content-Type": contentType,
+            "Content-Type": "image/png",
           },
-          body,
+          body: thumbBuffer,
         })
-        if (capRes.ok) {
-          console.log(`[YouTube]   ✅ (${idx + 1}/${captionTracks.length}) [${track.lang}] ${track.name} (${track.format.toUpperCase()}) uploaded.`)
+        if (thumbRes.ok) {
+          console.log(`[YouTube] ✅ Thumbnail uploaded successfully.`)
         } else {
-          const capErr = await capRes.text()
-          console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] returned ${capRes.status}: ${capErr}`)
+          const thumbErr = await thumbRes.text()
+          console.warn(`[YouTube] ⚠️ Thumbnail upload returned ${thumbRes.status}: ${thumbErr}`)
         }
-      } catch (cErr) {
-        console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] upload error:`, cErr)
+      } catch (tErr) {
+        console.warn(`[YouTube] ⚠️ Thumbnail upload error:`, tErr)
       }
+    } else {
+      console.log(`[YouTube] 3/5 No custom thumbnail found (run \`bun run thumbnail ${id}\` to create one).`)
     }
-  } else {
-    console.log(`[YouTube] 4/5 No CC caption tracks found, skipping native captions.`)
-  }
 
-  // 8. Post Automatic First Engagement Comment (if configured)
-  if (firstComment) {
-    console.log(`[YouTube] 5/5 Posting first engagement comment...`)
-    try {
-      const commentRes = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json; charset=UTF-8",
-        },
-        body: JSON.stringify({
-          snippet: {
-            videoId,
-            topLevelComment: {
-              snippet: { textOriginal: firstComment },
+    // 8. Upload Multi-Language Native Closed Captions (SRT / VTT) for YouTube SEO & Accessibility
+    if (captionTracks.length > 0) {
+      console.log(`[YouTube] 4/5 Uploading ${captionTracks.length} Closed Caption (CC) track${captionTracks.length > 1 ? "s" : ""}...`)
+      for (const [idx, track] of captionTracks.entries()) {
+        try {
+          const { contentType, body } = buildYouTubeCaptionMultipart(videoId, track)
+          const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=multipart&part=snippet", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": contentType,
             },
-          },
-        }),
-      })
-      if (commentRes.ok) {
-        console.log(`[YouTube] ✅ First engagement comment posted (pin it in YouTube Studio).`)
-      } else {
-        const commentErr = await commentRes.text()
-        console.warn(`[YouTube] ⚠️ First comment returned ${commentRes.status}: ${commentErr}`)
+            body,
+          })
+          if (capRes.ok) {
+            console.log(`[YouTube]   ✅ (${idx + 1}/${captionTracks.length}) [${track.lang}] ${track.name} (${track.format.toUpperCase()}) uploaded.`)
+          } else {
+            const capErr = await capRes.text()
+            console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] returned ${capRes.status}: ${capErr}`)
+          }
+        } catch (cErr) {
+          console.warn(`[YouTube]   ⚠️ (${idx + 1}/${captionTracks.length}) [${track.lang}] upload error:`, cErr)
+        }
       }
-    } catch (cmErr) {
-      console.warn(`[YouTube] ⚠️ First comment error:`, cmErr)
+    } else {
+      console.log(`[YouTube] 4/5 No CC caption tracks found, skipping native captions.`)
     }
-  } else {
-    console.log(`[YouTube] 5/5 No pinnedComment configured, skipping auto first comment.`)
+
+    // 9. Post Automatic First Engagement Comment (if configured)
+    if (firstComment) {
+      console.log(`[YouTube] 5/5 Posting first engagement comment...`)
+      try {
+        const commentRes = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json; charset=UTF-8",
+          },
+          body: JSON.stringify({
+            snippet: {
+              videoId,
+              topLevelComment: {
+                snippet: { textOriginal: firstComment },
+              },
+            },
+          }),
+        })
+        if (commentRes.ok) {
+          console.log(`[YouTube] ✅ First engagement comment posted (pin it in YouTube Studio).`)
+        } else {
+          const commentErr = await commentRes.text()
+          console.warn(`[YouTube] ⚠️ First comment returned ${commentRes.status}: ${commentErr}`)
+        }
+      } catch (cmErr) {
+        console.warn(`[YouTube] ⚠️ First comment error:`, cmErr)
+      }
+    } else {
+      console.log(`[YouTube] 5/5 No pinnedComment configured, skipping auto first comment.`)
+    }
+  } finally {
+    uploadLock.release()
   }
 
   // 7. Output Final Summary

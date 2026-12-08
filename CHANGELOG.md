@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.12] - 2026-12-08
+
+### Added
+
+- **Studio URL Routing & Full-Page Project Workspace (`studio/lib/router.ts`, `studio/routes/static.ts`, `studio/src/hooks/useStudioRoute.ts`, `studio/src/App.tsx`, `studio/src/components/TopControlRail.tsx`, `studio/src/components/ProjectDrawer.tsx`, `studio/src/components/drawer/ReviewTab.tsx`, `studio/src/components/RemotionPreview.tsx`, `studio/src/styles.css`, `studio/src/index.html`, `studio/tests/router.test.ts`)**:
+  - Added shared client/server URL routing with History API navigation (`pushState`/`popstate`), native Cmd/Ctrl/middle-click new-tab links, dynamic `document.title`, and strict server-side SPA fallback for `/pipeline`, `/calendar`, `/performance`, `/growth`, `/budget`, `/projects/:id`, and `/projects/:id/:tab` (`review`/`workflow`/`performance`/`cost` plus aliases) while preserving `404` responses for missing API/media/public assets.
+  - Promoted the project slide-over drawer to a full-page Broadcast Project Workspace (`ProjectPage`, re-exported as `ProjectDrawer`) with an originating-view back breadcrumb, `Copy Link` button, full-width 5-stage workflow stepper, URL-synced tabs, a 2-column Review layout (sticky unclipped Live Player / MP4 on the left, Thumbnails & Proof Stills + Narration Script on the right, full-width `74vh` embedded Remotion Studio), a clean 404 screen for unknown project IDs, and an inline SVG broadcast favicon.
+- **4-Layer Automatic Data Pull & Live SSE Hub (`studio/lib/auto-sync.ts`, `studio/server.ts`, `studio/routes/runtime.ts`, `studio/routes/context.ts`, `studio/routes/projects.ts`, `studio/lib/social-sync.ts`, `studio/lib/store.ts`, `studio/lib/types.ts`, `studio/src/api.ts`, `studio/src/hooks/useStudioPolling.ts`, `studio/src/components/TopControlRail.tsx`, `studio/src/components/settings/GeneralSettingsTab.tsx`, `studio/src/components/settings/CloudSyncTab.tsx`, `studio/tests/auto-sync.test.ts`)**:
+  - Added `GET /api/events` (long-lived SSE with `srv.timeout(req, 0)`, `idleTimeout: 255`, 15s keepalive heartbeats, and 50-client cap) and `GET /api/auto-sync/status`.
+  - Added 4 background sync layers driven by a live-settings 60s scheduler + debounced `fs.watch`: (1) live workspace watcher (`projects/`, `examples/tutorial/src/videos/`, `examples/tutorial/out/`, `studio/data/`) with self-write suppression and late-directory attachment, (2) periodic social channel sync (default 15m, respecting `autoSyncSocialOnStartup=false`), (3) periodic live API credits & local AI token session import (default 30m), and (4) periodic Cloud Storage auto-pull (default 15m when enabled, downloading outside `withStudioDataLock`).
+  - Wired `EventSource("/api/events")` in `useStudioPolling` with trailing refresh queueing, `X-Studio-Client-Id` self-echo suppression, SWR-style tab-focus revalidation, live lime status indicator on the top-bar Rescan button, and accessible interval controls in Settings → General & Cloud Storage Sync.
+- **9 New Built-In Visual Style Engines, Style Gallery & CLI Scaffolding (`examples/tutorial/src/style/{swiss-bauhaus,news-journal,brutalist,circuit-pcb,xray-scan,pixel-rpg,ukiyoe,art-deco,origami}.js`, `prompts/*.md`, `examples/tutorial/style-gallery.html`, `examples/tutorial/scripts/new-style.ts`, `setup-style.ts`, `examples/tutorial/src/style/registry.js`, `examples/tutorial/src/videos/index.ts`, `studio/lib/scanner.ts`, `examples/tutorial/package.json`, `examples/tutorial/tests/core.test.ts`, `README.md`, `skills/code-motion/SKILL.md`)**:
+  - Expanded the built-in style catalog from 19 to 28 deterministic Canvas 2D engines (`swiss-bauhaus`, `news-journal`, `brutalist`, `circuit-pcb`, `xray-scan`, `pixel-rpg`, `ukiyoe`, `art-deco`, `origami`) with matching prompt templates, Studio scanner detection, and an interactive `style-gallery.html` browser.
+  - Added `bun run new-style` (`scripts/new-style.ts`) to scaffold custom style engines + prompts and upgraded `setup-style.ts` to extract and auto-register any AI Style Atlas prompt markdown.
+
+### Fixed
+
+- **YouTube Same-Channel Duplicate Upload Guard & Atomic Lock Reclamation (`examples/tutorial/scripts/youtube-policy.ts`, `examples/tutorial/scripts/upload-youtube.ts`, `examples/tutorial/tests/youtube-policy.test.ts`)**:
+  - Added `checkSameChannelDuplicate` (`SAME_CHANNEL_DUPLICATE`) and per-`(channel, projectId, aspect)` atomic upload locking (`acquireYouTubeUploadLock`) with serialized `.reclaim` stale-lock recovery to prevent concurrent duplicate YouTube uploads and stale-lock unlink TOCTOU races.
+
 ## [0.7.11] - 2026-12-07
 
 ### Changed
