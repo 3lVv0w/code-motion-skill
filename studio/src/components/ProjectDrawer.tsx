@@ -1,5 +1,6 @@
 import React from "react"
 import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
+import { getQualityGateStatus, isScheduledBlockedByQualityGate } from "../../lib/quality-gate"
 import { buildStudioPath, type ProjectDetailTab } from "../../lib/router"
 import type {
   CloudSyncStatusPayload,
@@ -98,6 +99,8 @@ export function ProjectPage({
   const runningProjectJobs = projectJobs.filter((j) => j.status === "running")
   const bakingAudio = runningProjectJobs.some((j) => j.action === "render-audio")
   const calSlot = getProjectCalendarSlot(project)
+  const qualityGate = getQualityGateStatus(project.checklist)
+  const scheduleGateBlocked = isScheduledBlockedByQualityGate(project.status, project.checklist)
 
   const handleBackClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainLeftClick(e)) return
@@ -202,10 +205,17 @@ export function ProjectPage({
         >
           {WORKFLOW_COLUMNS.map((col) => {
             const active = project.status === col.id
+            const blockedByGate = col.id === "scheduled" && scheduleGateBlocked
             return (
               <button
                 key={col.id}
                 type="button"
+                disabled={blockedByGate}
+                title={
+                  blockedByGate
+                    ? `Requires ${qualityGate.total}/${qualityGate.total} on Pre-Publish Quality Gate to move from Ready to Review to Scheduled (currently ${qualityGate.passed}/${qualityGate.total}; missing: ${qualityGate.missingLabels.join(", ")})`
+                    : undefined
+                }
                 onClick={() => void onUpdate(project.id, { status: col.id })}
                 className={`project-stage-btn ${active ? "active" : ""}`}
                 style={{
@@ -213,7 +223,9 @@ export function ProjectPage({
                   color: active ? col.accent : undefined,
                 }}
               >
-                {col.label}
+                {blockedByGate
+                  ? `${col.label} (${qualityGate.passed}/${qualityGate.total})`
+                  : col.label}
               </button>
             )
           })}

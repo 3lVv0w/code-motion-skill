@@ -85,10 +85,30 @@
 
     // Typewriter body lines
     ctx.fillStyle = PALETTE.ink
-    ctx.font = opts.font || '400 22px "IBM Plex Mono", monospace'
+    const baseFont = opts.font || '400 22px "IBM Plex Mono", monospace'
+    const szMatch = /(^|\s)(\d+(?:\.\d+)?)px\b/i.exec(baseFont)
+    let baseSz = szMatch ? Number(szMatch[2]) : 22
+    const hasThai = lines.some((l) => /[\u0E00-\u0E7F]/.test(l))
+    const lineMult = hasThai ? 1.85 : 1.55
+    const minLineMult = hasThai ? 1.35 : 1.15
+    const availH = Math.max(24, h - 76)
+    const maxLineH = lines.length > 0 ? Math.floor(availH / lines.length) : 44
+    if (!opts.lineHeight && lines.length > 1 && maxLineH < Math.ceil(baseSz * minLineMult)) {
+      baseSz = Math.max(12, Math.floor(maxLineH / minLineMult))
+    }
+    const minLineH = Math.ceil(baseSz * minLineMult)
+    const desiredLineH = Math.max(minLineH, Math.round(baseSz * lineMult))
+    const lineH = opts.lineHeight || Math.max(minLineH, Math.min(maxLineH, desiredLineH))
+    const sizedBaseFont = baseFont.replace(/(^|\s)(\d+(?:\.\d+)?)px\b/i, `$1${baseSz}px`)
     ctx.textBaseline = 'top'
     lines.forEach((line, i) => {
-      ctx.fillText(line, -w / 2 + 22, -h / 2 + 64 + i * 32)
+      let sz = baseSz
+      ctx.font = sizedBaseFont
+      while (sz > 12 && ctx.measureText(line).width > w - 44) {
+        sz -= 1
+        ctx.font = baseFont.replace(/(^|\s)(\d+(?:\.\d+)?)px\b/i, `$1${sz}px`)
+      }
+      ctx.fillText(line, -w / 2 + 22, -h / 2 + 64 + i * lineH)
     })
     ctx.restore()
   }

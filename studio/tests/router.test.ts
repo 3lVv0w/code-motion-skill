@@ -16,6 +16,8 @@ describe("Studio URL router", () => {
     expect(matchStudioRoute("/performance")).toEqual({ kind: "view", view: "performance" })
     expect(matchStudioRoute("/growth")).toEqual({ kind: "view", view: "growth" })
     expect(matchStudioRoute("/budget")).toEqual({ kind: "view", view: "budget" })
+    expect(matchStudioRoute("/styles")).toEqual({ kind: "view", view: "styles" })
+    expect(matchStudioRoute("/styles/")).toEqual({ kind: "view", view: "styles" })
   })
 
   test("parses project full-page routes and sub-tabs (including aliases)", () => {
@@ -61,6 +63,8 @@ describe("Studio URL router", () => {
     expect(isSpaRoutePath("/media/projects/foo/out/bar.mp4")).toBe(false)
     expect(isSpaRoutePath("/tutorial-captions.json")).toBe(false)
     expect(isSpaRoutePath("/fonts/kanit-800-latin.woff2")).toBe(false)
+    expect(isSpaRoutePath("/style-gallery")).toBe(false)
+    expect(isSpaRoutePath("/style-gallery/src/style/manga.js")).toBe(false)
     expect(isSpaRoutePath("/projects/..%2Fsecret")).toBe(false)
     expect(isSpaRoutePath("/projects/foo.mp4")).toBe(false)
     expect(isSpaRoutePath("/projects/foo/unknown-tab")).toBe(false)
@@ -76,6 +80,8 @@ describe("Studio URL router", () => {
     expect(buildStudioPath({ kind: "view", view: "pipeline" })).toBe("/pipeline")
     expect(buildStudioPath({ kind: "view", view: "calendar" })).toBe("/calendar")
     expect(buildStudioPath({ kind: "view", view: "budget" })).toBe("/budget")
+    expect(buildStudioPath({ kind: "view", view: "styles" })).toBe("/styles")
+    expect(getStudioViewLabel("styles")).toBe("Style Gallery")
     expect(
       buildStudioPath({ kind: "project", projectId: "horoscope-2027-ep01", tab: "review" })
     ).toBe("/projects/horoscope-2027-ep01")

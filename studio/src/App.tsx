@@ -30,6 +30,7 @@ import { ProjectPage } from "./components/ProjectDrawer"
 import { ScheduleModal } from "./components/ScheduleModal"
 import { ServicesBudgetView } from "./components/ServicesBudgetView"
 import { SettingsModal, type SettingsTabId } from "./components/SettingsModal"
+import { StyleGalleryView } from "./components/StyleGalleryView"
 import { TelemetryRibbon } from "./components/TelemetryRibbon"
 import { TopControlRail } from "./components/TopControlRail"
 import { useStudioPolling } from "./hooks/useStudioPolling"
@@ -45,6 +46,10 @@ export function App() {
   const selectedProjectId = route.kind === "project" ? route.projectId : null
   const [showNewModal, setShowNewModal] = useState(false)
   const [newModalInitialDate, setNewModalInitialDate] = useState<string | undefined>(undefined)
+  const [newModalInitialStyle, setNewModalInitialStyle] = useState<string | undefined>(undefined)
+  const [newModalInitialTitle, setNewModalInitialTitle] = useState<string | undefined>(undefined)
+  const [newModalInitialHook, setNewModalInitialHook] = useState<string | undefined>(undefined)
+  const [newModalInitialNotes, setNewModalInitialNotes] = useState<string | undefined>(undefined)
   const [scheduleModal, setScheduleModal] = useState<{
     project?: ProjectRecord
     dateKey?: string
@@ -212,7 +217,9 @@ export function App() {
     setState(next)
     notify(
       patch.scheduledAt
-        ? `Scheduled "${id}" for ${patch.targetDate ?? patch.scheduledAt.slice(0, 10)}`
+        ? patch.status === "scheduled"
+          ? `Scheduled "${id}" for ${patch.targetDate ?? patch.scheduledAt.slice(0, 10)}`
+          : `Saved target date for "${id}" (${patch.targetDate ?? patch.scheduledAt.slice(0, 10)})`
         : `Cleared schedule for "${id}"`
     )
   }
@@ -575,6 +582,10 @@ export function App() {
         onOpenSettings={(tab) => setSettingsModal({ tab })}
         onOpenNewProject={() => {
           setNewModalInitialDate(undefined)
+          setNewModalInitialStyle(undefined)
+          setNewModalInitialTitle(undefined)
+          setNewModalInitialHook(undefined)
+          setNewModalInitialNotes(undefined)
           setShowNewModal(true)
         }}
       />
@@ -602,6 +613,10 @@ export function App() {
           onOpenMetricModal={(project) => setMetricTarget({ project })}
           onOpenNewModal={() => {
             setNewModalInitialDate(undefined)
+            setNewModalInitialStyle(undefined)
+            setNewModalInitialTitle(undefined)
+            setNewModalInitialHook(undefined)
+            setNewModalInitialNotes(undefined)
             setShowNewModal(true)
           }}
         />
@@ -620,6 +635,10 @@ export function App() {
           onOpenScheduleModal={(opts) => setScheduleModal(opts)}
           onOpenNewModalForDate={(dateKey) => {
             setNewModalInitialDate(dateKey)
+            setNewModalInitialStyle(undefined)
+            setNewModalInitialTitle(undefined)
+            setNewModalInitialHook(undefined)
+            setNewModalInitialNotes(undefined)
             setShowNewModal(true)
           }}
           onMoveStatus={handleMoveStatus}
@@ -632,6 +651,8 @@ export function App() {
           growth={state.growth}
           costRates={state.costRates}
           serviceBudget={state.serviceBudget}
+          channels={state.channels}
+          goals={state.goals}
           onSelectProject={openProject}
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
           onOpenCostRates={() => setShowCostRatesModal(true)}
@@ -665,6 +686,22 @@ export function App() {
           onSyncLiveCredits={handleSyncLiveServiceCredits}
           onOpenCostRates={() => setShowCostRatesModal(true)}
           onImportLocalTokens={handleImportLocalTokens}
+        />
+      )}
+
+      {view === "styles" && (
+        <StyleGalleryView
+          styles={state.styles}
+          projects={state.projects}
+          onOpenProject={openProject}
+          onCreateProjectWithStyle={(seed) => {
+            setNewModalInitialDate(undefined)
+            setNewModalInitialStyle(seed.styleId)
+            setNewModalInitialTitle(seed.title)
+            setNewModalInitialHook(seed.hook)
+            setNewModalInitialNotes(seed.notes)
+            setShowNewModal(true)
+          }}
         />
       )}
 
@@ -738,9 +775,17 @@ export function App() {
         <NewProjectModal
           styles={state.styles}
           initialDate={newModalInitialDate}
+          initialStyle={newModalInitialStyle}
+          initialTitle={newModalInitialTitle}
+          initialHook={newModalInitialHook}
+          initialNotes={newModalInitialNotes}
           onClose={() => {
             setShowNewModal(false)
             setNewModalInitialDate(undefined)
+            setNewModalInitialStyle(undefined)
+            setNewModalInitialTitle(undefined)
+            setNewModalInitialHook(undefined)
+            setNewModalInitialNotes(undefined)
           }}
           onSubmit={async (payload) => {
             const { id, state: next } = await api.createProject(payload)
@@ -768,6 +813,10 @@ export function App() {
           onSave={handleSaveSchedule}
           onCreateNewForDate={(dateKey) => {
             setNewModalInitialDate(dateKey)
+            setNewModalInitialStyle(undefined)
+            setNewModalInitialTitle(undefined)
+            setNewModalInitialHook(undefined)
+            setNewModalInitialNotes(undefined)
             setShowNewModal(true)
           }}
         />

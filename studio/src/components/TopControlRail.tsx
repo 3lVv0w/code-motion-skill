@@ -8,6 +8,7 @@ import {
   IconClapper,
   IconKanban,
   IconMic,
+  IconPalette,
   IconPlus,
   IconRescan,
   IconSettings,
@@ -60,6 +61,7 @@ export function TopControlRail({
 }: TopControlRailProps) {
   const s = state.growth.summary
   const sb = state.serviceBudget
+  const styleEngineCount = state.styles.filter((item) => item.id !== "custom").length
   const runningJobs = state.jobs.filter((j) => j.status === "running")
   const runningCount = runningJobs.length
   const primaryRunningJob = runningJobs.find((j) => j.progress) ?? runningJobs[0]
@@ -168,6 +170,19 @@ export function TopControlRail({
               }`}
             />
           )}
+        </a>
+
+        <a
+          href={buildStudioPath({ kind: "view", view: "styles" })}
+          className={`nav-tab has-tip ${view === "styles" ? "active" : ""}`}
+          aria-label={`Style Gallery (${styleEngineCount} engines)`}
+          aria-current={view === "styles" ? "page" : undefined}
+          data-tooltip={`Style Gallery · ${styleEngineCount} live canvas engines`}
+          onClick={handleNavClick("styles")}
+        >
+          <IconPalette size={16} />
+          <span className="nav-tab-label">Styles</span>
+          <span className="nav-micro-count">{styleEngineCount}</span>
         </a>
       </nav>
 

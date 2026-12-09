@@ -16,6 +16,10 @@
   const RED = '#ff453a'
   const INK = '#f5f5f7', GREY = '#a1a1a6'
   const MONO = '"IBM Plex Mono"'
+  const WAVE_E_OVERLAY = {
+    series: { name: 'Code Motion', episode: 1, showBadge: false },
+    progressBar: { enabled: true, position: 'top', color: '#b69cff' },
+  }
 
   // ---------- voiceover timing (ElevenLabs takes, word starts in seconds from each line's start) ----------
   const BEATS = [
@@ -1065,14 +1069,51 @@
 
   window.LAUNCH = { BEATS, WORDS, T, DURATION, STYLES, arrive, sm, io, eo }
   window.VIDEOS = window.VIDEOS || {}
+  const _origLaunchDraw = draw
+  function launchDrawSafe(ctx, W, Hh, t, variant) {
+    if (window.LAYOUT) window.LAYOUT.viewport(W, Hh)
+    return _origLaunchDraw(ctx, W, Hh, t, variant)
+  }
   window.VIDEOS.launch = {
     ...window.VIDEOS.launch,
-    draw,
+    draw: launchDrawSafe,
     duration: DURATION,
     width: 1920,
     height: 1080,
     fps: 60,
+    lang: 'en',
     voice: 'launch-voice.mp3',
+    captionTheme: 'neon-tech',
+    series: { name: 'Code Motion', episode: 1, showBadge: false },
+    progressBar: { enabled: true, position: 'top', color: '#b69cff' },
     score: window.LAUNCH_SCORE,
+  }
+
+  // __SAFE_FRAME_WRAPPED__
+  if (typeof window !== 'undefined' && window.VIDEOS) {
+    for (const _sid of ["launch"]) {
+      const _ent = window.VIDEOS[_sid]
+      if (!_ent || typeof _ent.draw !== 'function') continue
+      const _prevDraw = _ent.draw
+      window.VIDEOS[_sid] = {
+        ..._ent,
+        captions: false,
+        draw(ctx, W, Hh, t, variant) {
+          const vp = window.LAYOUT ? window.LAYOUT.viewport(W, Hh) : null
+          if (!vp) return _prevDraw(ctx, W, Hh, t, variant)
+          ctx.fillStyle = "#08080c"
+          ctx.fillRect(0, 0, W, Hh)
+          ctx.save()
+          const pad = 4
+          const s = Math.min((vp.safe.w - pad * 2) / W, (vp.safe.h - pad * 2) / Hh)
+          const ox = vp.safe.left + (vp.safe.w - W * s) / 2
+          const oy = vp.safe.top + (vp.safe.h - Hh * s) / 2
+          ctx.translate(ox, oy)
+          ctx.scale(s, s)
+          _prevDraw(ctx, W, Hh, t, variant)
+          ctx.restore()
+        },
+      }
+    }
   }
 })()

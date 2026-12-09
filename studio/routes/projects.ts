@@ -8,6 +8,7 @@ import { isCloudSyncConfigured, pushCloudSync } from "../lib/cloud-sync"
 import { backfillProjectCostArtifacts } from "../lib/cost"
 import { listJobs, startEngineJob } from "../lib/jobs"
 import { fetchYouTubeVideoStats } from "../lib/metrics"
+import { validateStatusTransition } from "../lib/quality-gate"
 import { isSafeProjectId, scanAllProjects, slugifyProjectId } from "../lib/scanner"
 import {
   isAllowedPublicAssetPath,
@@ -33,6 +34,7 @@ import type {
   EngineActionId,
   PlatformCode,
   ProjectCostOverride,
+  ReviewChecklist,
   TokenUsageEvent,
   WorkflowStatus,
 } from "../lib/types"
@@ -201,11 +203,32 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
     if (!validated.ok) {
       return jsonResponse({ error: validated.error }, 400)
     }
-    await withStudioDataLock(ctx.dataPath, () => {
+    const gateError = await withStudioDataLock(ctx.dataPath, () => {
       const studioData = loadStudioData(ctx.dataPath)
+      if (validated.patch.status === "scheduled") {
+        const current = scanAllProjects(ctx.repoRoot, studioData).find((p) => p.id === projectId)
+        if (current && current.status === "ready-to-review") {
+          const effectiveChecklist: ReviewChecklist = {
+            ...current.checklist,
+            ...(validated.patch.checklist ?? {}),
+          }
+          const gateCheck = validateStatusTransition(
+            current.status,
+            validated.patch.status,
+            effectiveChecklist
+          )
+          if (!gateCheck.ok) {
+            return gateCheck
+          }
+        }
+      }
       upsertProjectOverride(studioData, projectId, validated.patch)
       saveStudioData(ctx.dataPath, studioData)
+      return null
     })
+    if (gateError) {
+      return jsonResponse({ error: gateError.error, qualityGate: gateError.gate }, 400)
+    }
     return jsonResponse({ state: buildStatePayload(ctx) })
   }
 

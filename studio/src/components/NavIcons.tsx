@@ -143,3 +143,14 @@ export function IconPlus({ size = 15, className }: IconProps) {
     </svg>
   )
 }
+
+export function IconPalette({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3" y="3" width="7.5" height="7.5" rx="1.2" />
+      <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.2" />
+      <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.2" />
+      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.2" />
+    </svg>
+  )
+}

@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from "react"
 import { combineLocalDateAndTime, splitIsoToLocalDateTime } from "../../../lib/calendar"
+import {
+  getQualityGateStatus,
+  isScheduledBlockedByQualityGate,
+  REVIEW_CHECKLIST_ITEMS,
+} from "../../../lib/quality-gate"
 import type {
   CloudSyncStatusPayload,
   EngineActionId,
@@ -12,17 +17,7 @@ import { ALL_PLATFORMS, PLATFORM_META } from "../../../lib/types"
 import { safeHref } from "../../utils/format"
 import type { SettingsTabId } from "../SettingsModal"
 
-export const CHECKLIST_LABELS: Array<{ key: keyof ReviewChecklist; label: string }> = [
-  { key: "hook3s", label: "0–3s Visual & Spoken Hook" },
-  { key: "lintClean", label: "Still Lint / Safe Zones Clean" },
-  { key: "audioNormalized", label: "Audio & Voice Mix (-14 LUFS)" },
-  { key: "captionsSynced", label: "Kinetic Captions / SRT Verified" },
-  { key: "thumbnailReady", label: "Thumbnail & Vertical Cover Ready" },
-  { key: "ctaAndSeries", label: "CTA, Poll & Series Cliffhanger" },
-  { key: "syntheticDisclosureReviewed", label: "YT Synthetic Media Disclosure Checked" },
-  { key: "originalVoiceAndScript", label: "Human Script & Non-Generic Voiceover" },
-  { key: "channelUnique", label: "Unique to Target Channel (no cross-channel duplicate upload)" },
-]
+export const CHECKLIST_LABELS = REVIEW_CHECKLIST_ITEMS
 
 interface WorkflowTabProps {
   project: ProjectRecord
@@ -88,6 +83,8 @@ export function WorkflowTab({
   }, [project.id, project.scheduledAt, project.targetDate, project.scheduleNotes])
 
   const projectCloudMeta = cloudSync.syncedProjects[project.id]
+  const qualityGate = getQualityGateStatus(project.checklist)
+  const scheduleGateBlocked = isScheduledBlockedByQualityGate(project.status, project.checklist)
 
   const handleProjectCloudPush = async () => {
     if (!cloudSync.configured) {
@@ -159,10 +156,28 @@ export function WorkflowTab({
       <div className="section-card">
         <div className="section-heading">
           <span>Pre-Publish Quality Gate</span>
-          <span className="pill lime">
-            {Object.values(project.checklist).filter(Boolean).length} / {CHECKLIST_LABELS.length} PASSED
+          <span className={`pill ${qualityGate.isComplete ? "lime" : "amber"}`}>
+            {qualityGate.passed} / {qualityGate.total} PASSED
           </span>
         </div>
+        {project.status === "ready-to-review" && (
+          <div
+            style={{
+              fontSize: 11,
+              padding: "6px 10px",
+              borderRadius: 4,
+              background: "var(--bg-inset)",
+              border: `1px solid ${
+                qualityGate.isComplete ? "rgba(184,255,59,0.35)" : "rgba(255,176,32,0.4)"
+              }`,
+              color: qualityGate.isComplete ? "var(--accent-lime)" : "var(--accent-amber)",
+            }}
+          >
+            {qualityGate.isComplete
+              ? `All ${qualityGate.total}/${qualityGate.total} checks passed — unlocked for Ready to Review → Scheduled.`
+              : `Requires ${qualityGate.total}/${qualityGate.total} checks passed to move from Ready to Review to Scheduled (${qualityGate.total - qualityGate.passed} remaining).`}
+          </div>
+        )}
         <div className="checklist-grid">
           {CHECKLIST_LABELS.map((item) => {
             const checked = project.checklist[item.key]
@@ -430,13 +445,44 @@ export function WorkflowTab({
             <button
               type="button"
               className="btn btn-violet btn-sm"
-              disabled={savingSchedule}
+              disabled={savingSchedule || (Boolean(schedDate.trim()) && scheduleGateBlocked)}
+              title={
+                Boolean(schedDate.trim()) && scheduleGateBlocked
+                  ? `Pre-Publish Quality Gate requires ${qualityGate.total}/${qualityGate.total} checks passed to move Ready to Review → Scheduled (currently ${qualityGate.passed}/${qualityGate.total})`
+                  : undefined
+              }
               onClick={() => void saveScheduleSlot(true)}
             >
-              {savingSchedule ? "Saving..." : schedDate ? "Lock Schedule" : "Clear Slot"}
+              {savingSchedule
+                ? "Saving..."
+                : schedDate
+                  ? scheduleGateBlocked
+                    ? `Need ${qualityGate.total}/${qualityGate.total} QA`
+                    : "Lock Schedule"
+                  : "Clear Slot"}
             </button>
           </div>
         </div>
+
+        {scheduleGateBlocked && (
+          <div
+            style={{
+              fontSize: 11,
+              padding: "7px 10px",
+              borderRadius: 4,
+              background: "var(--bg-inset)",
+              border: "1px solid rgba(255,176,32,0.4)",
+              color: "var(--accent-amber)",
+            }}
+          >
+            Pre-Publish Quality Gate is at{" "}
+            <strong>
+              {qualityGate.passed}/{qualityGate.total}
+            </strong>
+            . Complete all {qualityGate.total}/{qualityGate.total} checks above to lock a Scheduled
+            slot from Ready to Review.
+          </div>
+        )}
 
         <div className="form-grid">
           <div className="field">

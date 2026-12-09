@@ -31,10 +31,11 @@ if (typeof window !== "undefined") {
 
 type Box = [number, number, number, number]
 
+type RecordedText = { text: string; box: Box; fontSize?: number }
+
 // For `bun run lint-stills`: records where every fillText/strokeText call lands on the canvas, in
 // device pixels after the current transform, skipping text drawn nearly transparent.
-const recordText = (ctx: CanvasRenderingContext2D) => {
-  const texts: { text: string; box: Box; fontSize?: number }[] = []
+const recordText = (ctx: CanvasRenderingContext2D, targetRef: { current: RecordedText[] }) => {
   const wrap =
     (draw: CanvasRenderingContext2D["fillText"]) => (text: string, x: number, y: number, maxWidth?: number) => {
       draw.call(ctx, text, x, y, maxWidth)
@@ -59,14 +60,14 @@ const recordText = (ctx: CanvasRenderingContext2D) => {
       const cssPxMatch = /(\d+(?:\.\d+)?)px\b/i.exec(ctx.font)
       const cssFontH = cssPxMatch ? Number(cssPxMatch[1]) * scaleY : 0
       const fontSize = Math.round(Math.max(cssFontH, fontBoxH)) || undefined
+      const bucket = targetRef.current
       // A stroked outline and its fill are one piece of text.
-      if (!texts.some((t) => t.text === text && t.box.every((v, i) => Math.abs(v - box[i]!) <= 2))) {
-        texts.push({ text, box, ...(fontSize ? { fontSize } : {}) })
+      if (!bucket.some((t) => t.text === text && t.box.every((v, i) => Math.abs(v - box[i]!) <= 2))) {
+        bucket.push({ text, box, ...(fontSize ? { fontSize } : {}) })
       }
     }
   ctx.fillText = wrap(CanvasRenderingContext2D.prototype.fillText)
   ctx.strokeText = wrap(CanvasRenderingContext2D.prototype.strokeText)
-  return texts
 }
 
 // Loads public/<file> written by voiceover-beats / voiceover --captions / captions; null when absent.
@@ -200,57 +201,68 @@ export const VideoCanvas = ({
     const t = frame / fps
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, width, height)
-    const texts = lint ? recordText(ctx) : null
-    video.draw(ctx, width, height, t, variant)
-    if (texts) {
-      delete (ctx as Partial<CanvasRenderingContext2D>).fillText
-      delete (ctx as Partial<CanvasRenderingContext2D>).strokeText
-      const r = document.querySelector("[data-captions]")?.getBoundingClientRect()
-      const capBox = r ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null
-      console.log("LINT " + JSON.stringify({ frame, texts, captions: capBox }))
-    }
-    const langOverride = variant?.lang === "th" || variant?.lang === "en" ? variant.lang : video.lang
-    const aiPlatformOverride =
-      typeof variant?.aiPlatform === "string" || variant?.aiPlatform === false
-        ? variant.aiPlatform
-        : aiPlatform
-    const brandLogoImg = video.logo ? loadedImages[video.logo] ?? null : null
-    const resolvedBrand = drawBrandOverlay(ctx, {
-      id,
-      duration: video.duration,
-      t,
-      width,
-      height,
-      lang: langOverride,
-      brand: video.brand,
-      logoImage: brandLogoImg,
-      safeMode: video.safeMode,
-      aiPlatform: aiPlatformOverride,
-    })
+    const texts: RecordedText[] | null = lint ? [] : null
+    const overlays: RecordedText[] | null = lint ? [] : null
+    const targetRef = texts ? { current: texts } : null
+    if (targetRef) recordText(ctx, targetRef)
+    try {
+      video.draw(ctx, width, height, t, variant)
+      if (targetRef && overlays) {
+        targetRef.current = overlays
+      }
+      const langOverride = variant?.lang === "th" || variant?.lang === "en" ? variant.lang : video.lang
+      const aiPlatformOverride =
+        typeof variant?.aiPlatform === "string" || variant?.aiPlatform === false
+          ? variant.aiPlatform
+          : aiPlatform
+      const brandLogoImg = video.logo ? loadedImages[video.logo] ?? null : null
+      const resolvedBrand = drawBrandOverlay(ctx, {
+        id,
+        duration: video.duration,
+        t,
+        width,
+        height,
+        lang: langOverride,
+        brand: video.brand,
+        logoImage: brandLogoImg,
+        safeMode: video.safeMode,
+        aiPlatform: aiPlatformOverride,
+      })
 
-    const presenterImg = video.presenter?.image
-      ? loadedImages[video.presenter.image] ?? null
-      : brandLogoImg ?? window.LOGO ?? null
-    const speechLevel = computeSpeechActivity(captions?.words, t)
-    const creatorHandle =
-      resolvedBrand.handle ||
-      (video.brand && typeof video.brand === "object" && video.brand.socialHandle) ||
-      undefined
-    drawCreatorOverlays(ctx, {
-      t,
-      duration: video.duration,
-      width,
-      height,
-      lang: resolvedBrand.lang,
-      handle: creatorHandle,
-      presenter: video.presenter,
-      presenterImage: presenterImg,
-      series: video.series,
-      prompts: video.engagementPrompts,
-      progressBar: video.progressBar,
-      speechLevel,
-      hideSeriesBadge: height > width * 1.1 && resolvedBrand.ctaActive && resolvedBrand.ctaPosition === "top-center",
-    })
+      const presenterImg = video.presenter?.image
+        ? loadedImages[video.presenter.image] ?? null
+        : brandLogoImg ?? window.LOGO ?? null
+      const speechLevel = computeSpeechActivity(captions?.words, t)
+      const creatorHandle =
+        resolvedBrand.handle ||
+        (video.brand && typeof video.brand === "object" && video.brand.socialHandle) ||
+        undefined
+      drawCreatorOverlays(ctx, {
+        t,
+        duration: video.duration,
+        width,
+        height,
+        lang: resolvedBrand.lang,
+        handle: creatorHandle,
+        presenter: video.presenter,
+        presenterImage: presenterImg,
+        series: video.series,
+        prompts: video.engagementPrompts,
+        progressBar: video.progressBar,
+        speechLevel,
+        hideSeriesBadge: height > width * 1.1 && resolvedBrand.ctaActive && resolvedBrand.ctaPosition === "top-center",
+      })
+      if (texts && overlays) {
+        const r = document.querySelector("[data-captions]")?.getBoundingClientRect()
+        const capBox = r ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null
+        console.log("LINT " + JSON.stringify({ frame, texts, overlays, captions: capBox }))
+      }
+    } finally {
+      if (targetRef) {
+        delete (ctx as Partial<CanvasRenderingContext2D>).fillText
+        delete (ctx as Partial<CanvasRenderingContext2D>).strokeText
+      }
+    }
   }, [id, frame, fps, ready, width, height, variant, lint, captions, aiPlatform])
 
   const video = VIDEOS[id]!

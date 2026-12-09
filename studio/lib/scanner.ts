@@ -404,6 +404,11 @@ function scanMediaAndLint(
           hasTiktokKit = true
         }
         if (entry.name.startsWith("lint-")) {
+          const belongsToId =
+            outDir.startsWith(projectDir) ||
+            entry.name === `lint-${id}` ||
+            entry.name.startsWith(`lint-${id}-`)
+          if (!belongsToId) continue
           const reportPath = join(full, "report.json")
           const report = safeReadJson<{ issues?: unknown[] }>(reportPath)
           if (report) {

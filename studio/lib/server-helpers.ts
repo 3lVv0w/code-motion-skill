@@ -199,6 +199,90 @@ export function isAllowedPublicAssetPath(publicDir: string, fullPath: string): b
   return true
 }
 
+const ALLOWED_GALLERY_FONT_EXTENSIONS = new Set([".css", ".woff2", ".woff", ".ttf", ".otf"])
+
+function isValidStyleGalleryRelative(rel: string): boolean {
+  const norm = rel.replace(/\\/g, "/")
+  if (!norm || hasHiddenSegment(norm)) return false
+  if (norm === "style-gallery.html") return true
+  if (norm.startsWith("src/style/") && norm.endsWith(".js") && norm.split("/").length === 3) {
+    return true
+  }
+  if (norm.startsWith("src/lib/") && norm.endsWith(".js") && norm.split("/").length === 3) {
+    return true
+  }
+  if (norm.startsWith("public/fonts/")) {
+    const ext = extname(norm).toLowerCase()
+    return ext.length > 0 && ALLOWED_GALLERY_FONT_EXTENSIONS.has(ext)
+  }
+  return false
+}
+
+/**
+ * Validates that a Style Gallery asset requested via `/style-gallery/...` resolves strictly
+ * inside `examples/tutorial/` to `style-gallery.html`, `src/style/*.js`, `src/lib/*.js`, or
+ * `public/fonts/*` (including after symlink resolution).
+ */
+export function isAllowedStyleGalleryAssetPath(tutorialRoot: string, fullPath: string): boolean {
+  const base = resolve(tutorialRoot)
+  const resolved = resolve(fullPath)
+  if (!isWithinRoot(resolved, base)) return false
+  const rel = relative(base, resolved)
+  if (!isValidStyleGalleryRelative(rel) || containsBlockedSecretName(resolved)) {
+    return false
+  }
+  if (existsSync(resolved)) {
+    try {
+      const realBase = existsSync(base) ? realpathSync(base) : base
+      const realTarget = realpathSync(resolved)
+      if (!isWithinRoot(realTarget, realBase)) return false
+      const realRel = relative(realBase, realTarget)
+      if (!isValidStyleGalleryRelative(realRel) || containsBlockedSecretName(realTarget)) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Validates that a prompt template requested via `/style-gallery/prompts/<name>.md`
+ * resolves strictly to a flat `.md` file inside `<repoRoot>/prompts/` (including
+ * after symlink resolution) with no hidden segments or traversal.
+ */
+export function isAllowedPromptFilePath(repoRoot: string, fullPath: string): boolean {
+  const promptsRoot = resolve(repoRoot, "prompts")
+  const resolved = resolve(fullPath)
+  if (!isWithinRoot(resolved, promptsRoot)) return false
+  const rel = relative(promptsRoot, resolved).replace(/\\/g, "/")
+  if (!rel || rel.includes("/") || hasHiddenSegment(rel) || !rel.toLowerCase().endsWith(".md")) {
+    return false
+  }
+  if (containsBlockedSecretName(resolved)) return false
+  if (existsSync(resolved)) {
+    try {
+      const realRoot = existsSync(promptsRoot) ? realpathSync(promptsRoot) : promptsRoot
+      const realTarget = realpathSync(resolved)
+      if (!isWithinRoot(realTarget, realRoot)) return false
+      const realRel = relative(realRoot, realTarget).replace(/\\/g, "/")
+      if (
+        !realRel ||
+        realRel.includes("/") ||
+        hasHiddenSegment(realRel) ||
+        !realRel.toLowerCase().endsWith(".md") ||
+        containsBlockedSecretName(realTarget)
+      ) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * Parses an HTTP `Range: bytes=start-end` header against a known file size.
  * Returns `{ ok: true, start, end }`, `{ ok: false }` for unsatisfiable 416, or `null` if header is not a byte range.

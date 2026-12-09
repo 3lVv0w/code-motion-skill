@@ -76,7 +76,9 @@ import {
   isAllowedFontPath,
   isAllowedHostHeader,
   isAllowedMediaPath,
+  isAllowedPromptFilePath,
   isAllowedPublicAssetPath,
+  isAllowedStyleGalleryAssetPath,
   isPrivateOrLoopbackHost,
   isSafeHttpUrl,
   parseByteRange,
@@ -2559,6 +2561,54 @@ process.on("SIGTERM", () => {
       expect(cleanIdea.idea.targetDurationSec).toBe(7200)
       expect(cleanIdea.idea.platforms).toEqual(["yt", "tt"])
       expect("maliciousPayload" in cleanIdea.idea).toBe(false)
+    }
+  })
+
+  test("isAllowedStyleGalleryAssetPath strictly allows only gallery HTML, style/lib scripts, and fonts", () => {
+    const tutorialRoot = join(REPO_ROOT, "examples", "tutorial")
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "style-gallery.html"))).toBe(true)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "src/style/manga.js"))).toBe(true)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "src/style/registry.js"))).toBe(true)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "src/lib/harness.js"))).toBe(true)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "public/fonts/fonts.css"))).toBe(true)
+
+    // Blocks traversal, secrets, package files, non-gallery scripts, and arbitrary assets
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "../.."))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "package.json"))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, ".env"))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "client_secrets.json"))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "scripts/render.ts"))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "src/videos/index.ts"))).toBe(false)
+    expect(isAllowedStyleGalleryAssetPath(tutorialRoot, join(tutorialRoot, "public/fonts/evil.js"))).toBe(false)
+
+    // Blocks symlink escaping outside tutorialRoot
+    const tmpBase = mkdtempSync(join(tmpdir(), "code-motion-gallery-test-"))
+    try {
+      const fakeTutorial = join(tmpBase, "tutorial")
+      mkdirSync(join(fakeTutorial, "src", "style"), { recursive: true })
+      const outsideSecret = join(tmpBase, "outside.js")
+      writeFileSync(outsideSecret, "console.log('secret')")
+      const escapingLink = join(fakeTutorial, "src", "style", "escape.js")
+      symlinkSync(outsideSecret, escapingLink)
+      expect(isAllowedStyleGalleryAssetPath(fakeTutorial, escapingLink)).toBe(false)
+
+      // isAllowedPromptFilePath strictly allows flat prompts/*.md and blocks traversal/symlinks
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "prompts", "brutalist.md"))).toBe(true)
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "prompts", "satellite-mapcast.md"))).toBe(true)
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "README.md"))).toBe(false)
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "prompts", "../README.md"))).toBe(false)
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "prompts", "nested/foo.md"))).toBe(false)
+      expect(isAllowedPromptFilePath(REPO_ROOT, join(REPO_ROOT, "prompts", "evil.js"))).toBe(false)
+
+      const fakeRepo = join(tmpBase, "repo")
+      mkdirSync(join(fakeRepo, "prompts"), { recursive: true })
+      const outsideMd = join(tmpBase, "secret.md")
+      writeFileSync(outsideMd, "# secret")
+      const escapingPrompt = join(fakeRepo, "prompts", "escape.md")
+      symlinkSync(outsideMd, escapingPrompt)
+      expect(isAllowedPromptFilePath(fakeRepo, escapingPrompt)).toBe(false)
+    } finally {
+      rmSync(tmpBase, { recursive: true, force: true })
     }
   })
 })

@@ -10,14 +10,11 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@remotion/renderer"
+import { evaluateFrames, type LintFrame } from "./lint-stills-lib"
 import { hasNarration, loadSpec, root, validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
-
-type Box = [number, number, number, number]
-type Frame = { frame: number; texts: { text: string; box: Box; fontSize?: number }[]; captions: Box | null }
-type Issue = { level: "error" | "warning"; rule: string; text: string; times: number[] }
 
 loadSocialEnv(root)
 
@@ -86,34 +83,10 @@ try {
   // Same zones as LAYOUT.viewport in src/lib/layout.js (organic or paid-ad safe mode).
   const vertical = H > W * 1.1
   const square = !vertical && W <= H * 1.1
-  const Z =
-    safeMode === "ad"
-      ? vertical
-        ? { top: 0.12, bottom: 0.3, left: 0.06, right: 0.15 }
-        : square
-          ? { top: 0.08, bottom: 0.16, left: 0.06, right: 0.06 }
-          : { top: 0.07, bottom: 0.16, left: 0.06, right: 0.08 }
-      : vertical
-        ? { top: 0.1, bottom: 0.2, left: 0.06, right: 0.14 }
-        : square
-          ? { top: 0.07, bottom: 0.12, left: 0.06, right: 0.06 }
-          : { top: 0.06, bottom: 0.1, left: 0.06, right: 0.06 }
-  const safe: Box = [W * Z.left, H * Z.top, W * (1 - Z.right), H * (1 - Z.bottom)]
 
-  const SLACK = 2
-  const overlaps = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
-  const issues = new Map<string, Issue>()
-  const flag = (level: Issue["level"], rule: string, text: string, t: number) => {
-    // Group text that differs only in digits (timers, counters) into one finding.
-    const k = `${rule}\u0000${text.replace(/\d/g, "#")}`
-    const issue = issues.get(k) ?? { level, rule, text, times: [] }
-    issue.times.push(t)
-    issues.set(k, issue)
-  }
-
-  const frames: (Frame & { t: number; png: string })[] = []
+  const frames: (LintFrame & { t: number; png: string })[] = []
   for (const t of times) {
-    let logged: Frame | null = null
+    let logged: LintFrame | null = null
     const png = join(dir, `${t.toFixed(2)}.png`)
     await renderStill({
       serveUrl,
@@ -124,25 +97,17 @@ try {
       puppeteerInstance,
       timeoutInMilliseconds,
       onBrowserLog: (log) => {
-        if (log.text.startsWith("LINT ")) logged = JSON.parse(log.text.slice(5)) as Frame
+        if (log.text.startsWith("LINT ")) logged = JSON.parse(log.text.slice(5)) as LintFrame
       },
     })
     if (!logged) throw new Error(`No LINT record at ${t}s; is the composition rendering through VideoCanvas?`)
-    const f = logged as Frame
+    const f = logged as LintFrame
     frames.push({ ...f, t, png })
-    const minTvFontHeightPx = tvMode ? Math.round(H * 0.022) : 0
-    for (const { text, box, fontSize } of f.texts) {
-      const [x0, y0, x1, y1] = box
-      if (x0 < -SLACK || y0 < -SLACK || x1 > W + SLACK || y1 > H + SLACK) flag("error", "runs off the canvas", text, t)
-      else if (x0 < safe[0] - SLACK || y0 < safe[1] - SLACK || x1 > safe[2] + SLACK || y1 > safe[3] + SLACK)
-        flag("warning", "outside the safe area", text, t)
-      if (f.captions && overlaps(box, f.captions)) flag("warning", "under the captions", text, t)
-      const measuredHeight = fontSize && fontSize > 0 ? fontSize : y1 - y0
-      if (tvMode && measuredHeight > 0 && measuredHeight < minTvFontHeightPx && text.trim().length > 2) {
-        flag("warning", `too small for 3m TV viewing (<${minTvFontHeightPx}px tall)`, text, t)
-      }
-    }
   }
+
+  const evaluation = evaluateFrames(frames, { width: W, height: H, safeMode, tvMode })
+  const { safe, issues: list, warnings, totalTexts, emptyTextWarning } = evaluation
+  errors = evaluation.errors
 
   // Contact sheet: up to 6 stills per row, scaled down.
   const cols = Math.min(6, frames.length)
@@ -158,11 +123,15 @@ try {
         frames.map((_, i) => `${offset(i % cols, "w0")}_${offset(Math.floor(i / cols), "h0")}`).join("|")
   execFileSync("ffmpeg", ["-y", "-v", "error", ...frames.flatMap((f) => ["-i", f.png]), "-filter_complex", stack, sheet])
 
-  const list = [...issues.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1))
-  writeFileSync(join(dir, "report.json"), JSON.stringify({ id, variant, size: [W, H], safe, times, issues: list, frames }, null, 2))
+  writeFileSync(
+    join(dir, "report.json"),
+    JSON.stringify({ id, variant, size: [W, H], safe, times, totalTexts, emptyTextWarning, issues: list, frames }, null, 2)
+  )
 
-  errors = list.filter((i) => i.level === "error").length
-  console.log(`[lint-stills] ${name}: ${times.length} stills, ${errors} error(s), ${list.length - errors} warning(s)  (${rows}x${cols} sheet)`)
+  console.log(`[lint-stills] ${name}: ${times.length} stills, ${errors} error(s), ${warnings} warning(s)  (${rows}x${cols} sheet)`)
+  if (emptyTextWarning) {
+    console.log("  note   0 canvas text calls recorded across all stills (offscreen canvas or non-text scene — verify sheet.png manually)")
+  }
   for (const i of list) {
     const shown = i.text.length > 40 ? `${i.text.slice(0, 37)}...` : i.text
     console.log(`  ${i.level === "error" ? "ERROR" : "warn "}  "${shown}" ${i.rule} at ${i.times.map((t) => `${t}s`).join(", ")}`)

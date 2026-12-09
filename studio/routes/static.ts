@@ -1,11 +1,13 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { getContentType } from "../lib/mime"
 import { isSpaRoutePath } from "../lib/router"
 import {
   isAllowedFontPath,
   isAllowedMediaPath,
+  isAllowedPromptFilePath,
   isAllowedPublicAssetPath,
+  isAllowedStyleGalleryAssetPath,
 } from "../lib/server-helpers"
 import { streamFileWithRange, type RouteHandler } from "./context"
 
@@ -48,6 +50,69 @@ export const handleStaticRoutes: RouteHandler = async (req, url, ctx) => {
       headers: {
         "Content-Type": getContentType(full),
         "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    })
+  }
+
+  if (pathname === "/style-gallery" && (req.method === "GET" || req.method === "HEAD")) {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: `/style-gallery/${url.search}` },
+    })
+  }
+
+  if (pathname.startsWith("/style-gallery/prompts/") && (req.method === "GET" || req.method === "HEAD")) {
+    let promptName: string
+    try {
+      promptName = decodeURIComponent(pathname.slice("/style-gallery/prompts/".length)).replace(/^\/+/, "")
+    } catch {
+      return new Response("Not found", { status: 404 })
+    }
+    const fullPath = resolve(ctx.repoRoot, "prompts", promptName)
+    if (!isAllowedPromptFilePath(ctx.repoRoot, fullPath) || !existsSync(fullPath)) {
+      return new Response("Not found", { status: 404 })
+    }
+    try {
+      if (!statSync(fullPath).isFile()) {
+        return new Response("Not found", { status: 404 })
+      }
+    } catch {
+      return new Response("Not found", { status: 404 })
+    }
+    return new Response(req.method === "HEAD" ? null : Bun.file(fullPath), {
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    })
+  }
+
+  if (pathname.startsWith("/style-gallery/") && (req.method === "GET" || req.method === "HEAD")) {
+    let relPath: string
+    try {
+      relPath = decodeURIComponent(pathname.slice("/style-gallery/".length)).replace(/^\/+/, "")
+    } catch {
+      return new Response("Not found", { status: 404 })
+    }
+    const targetRel = relPath === "" ? "style-gallery.html" : relPath
+    const fullPath = resolve(ctx.tutorialRoot, targetRel)
+    if (!isAllowedStyleGalleryAssetPath(ctx.tutorialRoot, fullPath) || !existsSync(fullPath)) {
+      return new Response("Not found", { status: 404 })
+    }
+    try {
+      if (!statSync(fullPath).isFile()) {
+        return new Response("Not found", { status: 404 })
+      }
+    } catch {
+      return new Response("Not found", { status: 404 })
+    }
+    const contentType = getContentType(fullPath)
+    return new Response(req.method === "HEAD" ? null : Bun.file(fullPath), {
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": contentType.startsWith("font/") ? "public, max-age=86400" : "no-store",
         "X-Content-Type-Options": "nosniff",
       },
     })

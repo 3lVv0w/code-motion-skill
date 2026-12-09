@@ -4,6 +4,7 @@ import {
   formatLocalDateKey,
   splitIsoToLocalDateTime,
 } from "../../lib/calendar"
+import { getQualityGateStatus, isScheduledBlockedByQualityGate } from "../../lib/quality-gate"
 import type {
   OptimalWindowInfo,
   PlatformCode,
@@ -73,6 +74,11 @@ export function ScheduleModal({
     activeProject?.scheduledAt ?? activeProject?.targetDate
   )
 
+  const activeQualityGate = activeProject ? getQualityGateStatus(activeProject.checklist) : null
+  const scheduleGateBlocked = activeProject
+    ? isScheduledBlockedByQualityGate(activeProject.status, activeProject.checklist)
+    : false
+
   const [dateKey, setDateKey] = useState<string>(
     initialDate ?? existingSlot?.dateKey ?? formatLocalDateKey(new Date())
   )
@@ -80,7 +86,10 @@ export function ScheduleModal({
     initialTime ?? existingSlot?.timeHHmm ?? "19:00"
   )
   const [markScheduled, setMarkScheduled] = useState<boolean>(
-    activeProject ? activeProject.status !== "published" : true
+    activeProject
+      ? activeProject.status !== "published" &&
+          !isScheduledBlockedByQualityGate(activeProject.status, activeProject.checklist)
+      : true
   )
   const [platforms, setPlatforms] = useState<PlatformCode[]>(
     activeProject?.scheduledPlatforms?.length
@@ -109,7 +118,10 @@ export function ScheduleModal({
           : ["yt", "tt", "ig"]
     )
     setScheduleNotes(proj.scheduleNotes ?? "")
-    setMarkScheduled(proj.status !== "published")
+    setMarkScheduled(
+      proj.status !== "published" && !isScheduledBlockedByQualityGate(proj.status, proj.checklist)
+    )
+    setError(null)
   }
 
   const togglePlatform = (code: PlatformCode) => {
@@ -147,10 +159,10 @@ export function ScheduleModal({
     setError(null)
     try {
       const iso = combineLocalDateAndTime(dateKey, timeHHmm || "19:00")
+      const shouldPromoteToScheduled =
+        markScheduled && !scheduleGateBlocked && activeProject.status !== "published"
       await onSave(activeProject.id, {
-        ...(markScheduled && activeProject.status !== "published"
-          ? { status: "scheduled" as WorkflowStatus }
-          : {}),
+        ...(shouldPromoteToScheduled ? { status: "scheduled" as WorkflowStatus } : {}),
         scheduledAt: iso,
         targetDate: dateKey,
         scheduledPlatforms: platforms.length > 0 ? platforms : activeProject.targetPlatforms,
@@ -284,6 +296,11 @@ export function ScheduleModal({
               </div>
               <div style={{ display: "flex", gap: 4 }}>
                 <span className="pill">{activeProject.status}</span>
+                {activeQualityGate && (
+                  <span className={`pill ${activeQualityGate.isComplete ? "lime" : "amber"}`}>
+                    QA {activeQualityGate.passed}/{activeQualityGate.total}
+                  </span>
+                )}
                 <span className={`pill ${activeProject.media.mp4s.length > 0 ? "lime" : "amber"}`}>
                   {activeProject.media.mp4s.length > 0
                     ? `${activeProject.media.mp4s.length} MP4`
@@ -414,7 +431,8 @@ export function ScheduleModal({
                 <label className="settings-checkbox-row">
                   <input
                     type="checkbox"
-                    checked={markScheduled}
+                    checked={markScheduled && !scheduleGateBlocked}
+                    disabled={scheduleGateBlocked}
                     onChange={(e) => setMarkScheduled(e.target.checked)}
                   />
                   <span>
@@ -422,6 +440,28 @@ export function ScheduleModal({
                     <code>{activeProject.status}</code> with a target date only)
                   </span>
                 </label>
+                {scheduleGateBlocked && activeQualityGate && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      padding: "8px 10px",
+                      borderRadius: 4,
+                      background: "var(--bg-inset)",
+                      border: "1px solid rgba(255,176,32,0.45)",
+                      color: "var(--accent-amber)",
+                      fontSize: 11,
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <strong>
+                      Pre-Publish Quality Gate ({activeQualityGate.passed}/{activeQualityGate.total})
+                    </strong>
+                    : All {activeQualityGate.total}/{activeQualityGate.total} checks must pass to
+                    move from <code>ready-to-review</code> to <code>scheduled</code>. Missing:{" "}
+                    {activeQualityGate.missingLabels.join(", ")}. You can still save a Target Date
+                    only below.
+                  </div>
+                )}
               </div>
             )}
 
@@ -465,7 +505,7 @@ export function ScheduleModal({
               <button type="submit" className="btn btn-violet" disabled={busy || !activeProject}>
                 {busy
                   ? "Saving..."
-                  : markScheduled
+                  : markScheduled && !scheduleGateBlocked
                     ? "Lock Schedule Slot"
                     : "Save Target Date"}
               </button>

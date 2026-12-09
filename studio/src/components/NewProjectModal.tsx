@@ -7,6 +7,10 @@ import type { StyleMeta } from "../../lib/scanner"
 interface Props {
   styles: StyleMeta[]
   initialDate?: string
+  initialStyle?: string
+  initialTitle?: string
+  initialHook?: string
+  initialNotes?: string
   onClose: () => void
   onSubmit: (payload: {
     id?: string
@@ -27,15 +31,24 @@ interface Props {
   }) => Promise<void>
 }
 
-export function NewProjectModal({ styles, initialDate, onClose, onSubmit }: Props) {
-  const [title, setTitle] = useState("")
+export function NewProjectModal({
+  styles,
+  initialDate,
+  initialStyle,
+  initialTitle,
+  initialHook,
+  initialNotes,
+  onClose,
+  onSubmit,
+}: Props) {
+  const [title, setTitle] = useState(initialTitle ?? "")
   const [id, setId] = useState("")
-  const [style, setStyle] = useState("wireframe")
+  const [style, setStyle] = useState(initialStyle || "wireframe")
   const [lang, setLang] = useState<"en" | "th" | "bilingual">("en")
   const [series, setSeries] = useState("")
   const [episode, setEpisode] = useState("")
-  const [hookText, setHookText] = useState("")
-  const [notes, setNotes] = useState("")
+  const [hookText, setHookText] = useState(initialHook ?? "")
+  const [notes, setNotes] = useState(initialNotes ?? "")
   const [priority, setPriority] = useState<"high" | "medium" | "low">("high")
   const [status, setStatus] = useState<WorkflowStatus>(initialDate ? "scheduled" : "draft")
   const [targetDate, setTargetDate] = useState(initialDate ?? "")

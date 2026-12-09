@@ -397,5 +397,20 @@
   }
 
   window.VIDEOS = window.VIDEOS || {};
-  window.VIDEOS.tutorial = { ...window.VIDEOS.tutorial, draw: explainer, duration: DURATION };
+  const _origExplainer = explainer;
+  function explainerSafe(ctx, W, H_, t, variant) {
+    if (window.LAYOUT) window.LAYOUT.viewport(W, H_);
+    return _origExplainer(ctx, W, H_, t, variant);
+  }
+  window.VIDEOS.tutorial = {
+    ...window.VIDEOS.tutorial,
+    draw: explainerSafe,
+    duration: DURATION,
+    fps: 60,
+    lang: 'en',
+    captionTheme: 'clean-light',
+    captionBottom: 0.08,
+    series: { name: 'Code Motion', episode: 1, showBadge: false },
+    progressBar: { enabled: true, position: 'top', color: '#e63946' },
+  };
 })();

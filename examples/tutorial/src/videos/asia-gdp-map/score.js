@@ -15,6 +15,10 @@
 
     // Subtle ambient bed (automatically omitted when voiceover: true)
     k0.bed('room', 0, D, { gain: 0.2 })
+    if (k.sfx) {
+      k.sfx.whoosh(B.globe.start + 0.05, { dur: 0.35, dir: 'up', gain: 0.16 })
+      k.sfx.pop(B.data.start + 0.2, { f: 680, gain: 0.14 })
+    }
 
     // Beat 1: 3D Earth dive into East Asia + cover headline
     k.play('whoosh', B.globe.start + 0.08, { dur: 0.65, gain: 0.42, minor: true })
@@ -36,5 +40,11 @@
     k.play('whoosh', B.data.start, { dur: 0.5, gain: 0.4, minor: true })
     k.play('tick', B.data.start + 0.55, { f: 2500, gain: 0.35, minor: true })
     k.play('ding', B.data.start + 1.1, { gain: 0.46 })
+  }
+  if (window.VIDEOS['asia-gdp-map-vertical']) {
+    window.VIDEOS['asia-gdp-map-vertical'].score = window.VIDEOS['asia-gdp-map'].score
+  }
+  if (window.VIDEOS['asia-gdp-map-square']) {
+    window.VIDEOS['asia-gdp-map-square'].score = window.VIDEOS['asia-gdp-map'].score
   }
 })()

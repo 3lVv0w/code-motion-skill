@@ -15,6 +15,10 @@
 
     // Subtle paper room bed (automatically dropped by sound.js when voiceover: true)
     k0.bed('room', 0, D, { gain: 0.22 })
+    if (k.sfx) {
+      k.sfx.whoosh(B.cover.start + 0.04, { dur: 0.32, dir: 'up', gain: 0.16 })
+      k.sfx.pop(B.outro.start + 0.2, { f: 640, gain: 0.14 })
+    }
 
     // Beat 1: Cover map reveal + highlighter sweep
     k.play('paper', B.cover.start + 0.06, { dur: 0.24, gain: 0.42 })

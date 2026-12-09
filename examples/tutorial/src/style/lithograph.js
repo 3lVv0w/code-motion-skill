@@ -308,7 +308,7 @@
       if (subtext) {
         ctx.fillStyle = PALETTE.crimson
         ctx.font = `700 ${Math.max(12, Math.round(r * 0.15))}px "Space Mono", monospace`
-        ctx.fillText(subtext, 0, r + 38)
+        ctx.fillText(subtext, 0, r + Math.max(46, Math.round(r * 0.4)))
       }
     }
     ctx.restore()

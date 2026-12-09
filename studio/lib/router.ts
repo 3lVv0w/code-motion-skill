@@ -1,4 +1,10 @@
-export type StudioListView = "pipeline" | "calendar" | "performance" | "growth" | "budget"
+export type StudioListView =
+  | "pipeline"
+  | "calendar"
+  | "performance"
+  | "growth"
+  | "budget"
+  | "styles"
 export type ProjectDetailTab = "review" | "workflow" | "performance" | "cost"
 
 export type StudioRoute =
@@ -11,6 +17,7 @@ export const STUDIO_LIST_VIEWS: readonly StudioListView[] = [
   "performance",
   "growth",
   "budget",
+  "styles",
 ]
 
 export const PROJECT_DETAIL_TABS: readonly ProjectDetailTab[] = [
@@ -26,6 +33,7 @@ const VIEW_LABELS: Record<StudioListView, string> = {
   performance: "Performance",
   growth: "Growth & Ideas",
   budget: "Budget & Credits",
+  styles: "Style Gallery",
 }
 
 const TAB_ALIASES: Record<string, ProjectDetailTab> = {

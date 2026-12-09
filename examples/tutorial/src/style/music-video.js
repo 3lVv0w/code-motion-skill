@@ -147,8 +147,12 @@
 
     scale *= 1 + pulse * 0.035
 
+    const vp = window.LAYOUT ? window.LAYOUT.viewport(w, h) : { safe: { left: w * 0.06, top: h * 0.1, right: w * 0.86, bottom: h * 0.8, w: w * 0.8, cx: w / 2 } }
+    const anchorX = vp.safe.cx
+    const anchorY = Math.min(h * 0.72, vp.safe.bottom - 120)
+
     ctx.save()
-    ctx.translate(w / 2, h * 0.76 + yOffset)
+    ctx.translate(anchorX, anchorY + yOffset)
     ctx.scale(scale, scale)
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
 
@@ -197,10 +201,16 @@
       return lines
     }
 
-    const maxTextW = w * 0.86
-    const mainFont = '800 62px "Kanit", "Archivo Black", sans-serif'
-    const mainLines = getLines(active.text, maxTextW, mainFont)
-    const lineHeight = 74
+    const maxTextW = Math.min(w * 0.82, vp.safe.w - 36) / Math.max(1, scale)
+    let mainPx = 56
+    let mainFont = `800 ${mainPx}px "Kanit", "Archivo Black", sans-serif`
+    let mainLines = getLines(active.text, maxTextW, mainFont)
+    while (mainPx > 24 && mainLines.some((l) => { ctx.font = mainFont; return ctx.measureText(l).width > maxTextW })) {
+      mainPx -= 2
+      mainFont = `800 ${mainPx}px "Kanit", "Archivo Black", sans-serif`
+      mainLines = getLines(active.text, maxTextW, mainFont)
+    }
+    const lineHeight = Math.round(mainPx * 1.2)
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -229,9 +239,15 @@
     })
 
     if (active.subText) {
-      const subFont = '600 34px "Mali", "Patrick Hand", sans-serif'
-      const subLines = getLines(active.subText, maxTextW, subFont)
-      const subBaseY = (mainLines.length / 2) * lineHeight + 36
+      let subPx = 30
+      let subFont = `600 ${subPx}px "Mali", "Patrick Hand", sans-serif`
+      let subLines = getLines(active.subText, maxTextW, subFont)
+      while (subPx > 16 && subLines.some((l) => { ctx.font = subFont; return ctx.measureText(l).width > maxTextW })) {
+        subPx -= 2
+        subFont = `600 ${subPx}px "Mali", "Patrick Hand", sans-serif`
+        subLines = getLines(active.subText, maxTextW, subFont)
+      }
+      const subBaseY = (mainLines.length / 2) * lineHeight + 30
 
       subLines.forEach((sLine, sIdx) => {
         const sY = subBaseY + sIdx * 42

@@ -918,7 +918,17 @@ export function CalendarView({
                           >
                             {p.status}
                           </span>
-                          <span style={{ fontSize: 9, color: "var(--ink-muted)" }}>
+                          <span
+                            style={{
+                              fontSize: 9,
+                              color:
+                                qaDone === qaTotal
+                                  ? "var(--accent-lime)"
+                                  : p.status === "ready-to-review"
+                                    ? "var(--accent-amber)"
+                                    : "var(--ink-muted)",
+                            }}
+                          >
                             QA {qaDone}/{qaTotal}
                           </span>
                         </div>
@@ -1111,7 +1121,9 @@ function AgendaRow({
             {slot.isOverdue ? "OVERDUE" : p.status}
           </span>
           <span className="pill">{p.styleName}</span>
-          <span className="pill">QA {qaDone}/{qaTotal}</span>
+          <span className={`pill ${qaDone === qaTotal ? "lime" : p.status === "ready-to-review" ? "amber" : ""}`}>
+            QA {qaDone}/{qaTotal}
+          </span>
           <span className={`pill ${p.cost.totalUsd > 0 ? "amber" : "lime"}`}>
             {formatCost(p.cost.totalUsd, costRates, { zeroLabel: "FREE", compact: true })}
           </span>

@@ -15,6 +15,10 @@
     }
 
     const D = DURATION
+    if (k.sfx) {
+      k.sfx.subDrop(0.12, { dur: 0.65, gain: 0.18 })
+      k.sfx.whoosh(0.28, { dur: 0.3, dir: 'up', gain: 0.14 })
+    }
     const bwoom = (t, g = 1, dur = 1.4, f = 58) => {
       k.tone(t, { f: [[0, f * 1.7], [0.1, f], [dur, f * 0.72]], dur, gain: 0.45 * g, a: 0.012, hold: dur * 0.15 })
       k.tone(t, { f: f * 2, dur: dur * 0.45, gain: 0.06 * g, a: 0.012 })

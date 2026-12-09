@@ -6,6 +6,9 @@
     // start every sound a quarter sample past the 48 kHz grid (Chrome spikes sources that land exactly on it)
     const sn = (t) => (Math.round(t * 48000) + 0.25) / 48000
     const base = { ...k0, play: (n, t, o) => k0.play(n, sn(t), o), tone: (t, o) => k0.tone(sn(t), o), noise: (t, o) => k0.noise(sn(t), o), hz: (n) => k0.hz(n) }
+    if (base.sfx) {
+      base.sfx.whoosh(0.08, { dur: 0.28, dir: 'up', gain: 0.14 })
+    }
     // play the following sounds in a page's local time
     let k
     const page = ({ offset }) => { k = { ...base, play: (n, t, o) => base.play(n, t + offset, o), tone: (t, o) => base.tone(t + offset, o), noise: (t, o) => base.noise(t + offset, o) } }

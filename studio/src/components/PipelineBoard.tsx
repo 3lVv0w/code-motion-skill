@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react"
 import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
+import { getQualityGateStatus, isScheduledBlockedByQualityGate } from "../../lib/quality-gate"
 import type { CostRates, ProjectRecord, WorkflowStatus } from "../../lib/types"
-import { PLATFORM_META, REVIEW_CHECKLIST_COUNT, WORKFLOW_COLUMNS } from "../../lib/types"
+import { PLATFORM_META, WORKFLOW_COLUMNS } from "../../lib/types"
 import type { StyleMeta } from "../../lib/scanner"
 import { formatCost, formatNumber, formatTokens, mediaUrl } from "../api"
 
@@ -252,8 +253,10 @@ export function PipelineBoard({
                     items.map((p) => {
                       const preview = mediaUrl(getPreviewPath(p))
                       const qaValues = Object.values(p.checklist)
-                      const qaDone = qaValues.filter(Boolean).length
-                      const qaTotal = qaValues.length || REVIEW_CHECKLIST_COUNT
+                      const qualityGate = getQualityGateStatus(p.checklist)
+                      const qaDone = qualityGate.passed
+                      const qaTotal = qualityGate.total
+                      const scheduleGateBlocked = isScheduledBlockedByQualityGate(p.status, p.checklist)
                       const nextStage = NEXT_STAGE[p.status]
                       const aspects = Array.from(new Set(p.media.mp4s.map((m) => m.aspect)))
                       const calSlot = getProjectCalendarSlot(p)
@@ -429,11 +432,28 @@ export function PipelineBoard({
                             )}
 
                             <div className="proof-footer">
-                              <div className="qa-pips" title={`Pre-publish QA: ${qaDone}/${qaTotal}`}>
+                              <div
+                                className="qa-pips"
+                                title={
+                                  qualityGate.isComplete
+                                    ? `Pre-Publish Quality Gate: ${qaDone}/${qaTotal} passed`
+                                    : `Pre-Publish Quality Gate: ${qaDone}/${qaTotal} passed · Missing: ${qualityGate.missingLabels.join(", ")}`
+                                }
+                              >
                                 {qaValues.map((ok, i) => (
                                   <span key={i} className={`qa-pip ${ok ? "on" : ""}`} />
                                 ))}
-                                <span style={{ fontSize: 10, color: "var(--ink-muted)", marginLeft: 4 }}>
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    color: qualityGate.isComplete
+                                      ? "var(--accent-lime)"
+                                      : p.status === "ready-to-review"
+                                        ? "var(--accent-amber)"
+                                        : "var(--ink-muted)",
+                                    marginLeft: 4,
+                                  }}
+                                >
                                   {qaDone}/{qaTotal}
                                 </span>
                               </div>
@@ -454,12 +474,18 @@ export function PipelineBoard({
                                   <button
                                     type="button"
                                     className="stage-move-btn"
+                                    disabled={scheduleGateBlocked}
+                                    title={
+                                      scheduleGateBlocked
+                                        ? `Pre-Publish Quality Gate requires ${qaTotal}/${qaTotal} checks passed to schedule (currently ${qaDone}/${qaTotal}; missing: ${qualityGate.missingLabels.join(", ")})`
+                                        : "Schedule release slot"
+                                    }
                                     onClick={(e) => {
                                       e.stopPropagation()
                                       onOpenScheduleModal(p)
                                     }}
                                   >
-                                    Schedule →
+                                    {scheduleGateBlocked ? `QA ${qaDone}/${qaTotal}` : "Schedule →"}
                                   </button>
                                 ) : (
                                   <>

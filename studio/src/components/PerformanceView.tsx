@@ -5,9 +5,13 @@ import type {
   PlatformCode,
   ProjectRecord,
   ServiceBudgetSummary,
+  SocialChannelPlatform,
+  SocialChannelSyncState,
+  StudioDataFile,
 } from "../../lib/types"
 import { PLATFORM_META } from "../../lib/types"
 import { formatCost, formatNumber, formatTokens } from "../api"
+import { OverallSummaryPanel } from "./OverallSummaryPanel"
 import { PlatformBarChart, StylePerformanceChart } from "./SparkCharts"
 
 interface Props {
@@ -15,6 +19,8 @@ interface Props {
   growth: GrowthReport
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
+  channels?: Record<SocialChannelPlatform, SocialChannelSyncState>
+  goals?: StudioDataFile["channelGoals"]
   onSelectProject: (id: string) => void
   onOpenMetricModal: (project: ProjectRecord, platform?: PlatformCode) => void
   onOpenCostRates: () => void
@@ -44,6 +50,8 @@ export function PerformanceView({
   growth,
   costRates,
   serviceBudget,
+  channels,
+  goals,
   onSelectProject,
   onOpenMetricModal,
   onOpenCostRates,
@@ -182,6 +190,17 @@ export function PerformanceView({
           </div>
         </div>
       )}
+
+      {/* Executive Overall Performance Summary & Export */}
+      <OverallSummaryPanel
+        projects={projects}
+        growth={growth}
+        costRates={costRates}
+        serviceBudget={serviceBudget}
+        channels={channels}
+        goals={goals}
+        onSelectProject={onSelectProject}
+      />
 
       {/* Production Cost & Unit Economics Summary */}
       {(() => {

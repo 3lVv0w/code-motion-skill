@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.13] - 2026-12-09
+
+### Added
+
+- **Content-Overlap Detection Engine & Unit Tests (`examples/tutorial/scripts/lint-stills-lib.ts`, `examples/tutorial/scripts/lint-stills.ts`, `examples/tutorial/src/VideoCanvas.tsx`, `examples/tutorial/tests/lint-stills.test.ts`)**:
+  - Upgraded `VideoCanvas` text instrumentation (`recordText`) to record both scene `texts` and brand/creator `overlays` inside an exception-safe `try / finally` block so `ctx.fillText` and `ctx.strokeText` are always restored.
+  - Extracted pure lint evaluation helpers into `lint-stills-lib.ts` with pairwise text-vs-text overlap checks (`error` / `warning`), direct overlay collision errors, padded overlay pill encroachment warnings, font-size-scaled shadow/echo deduplication (`shadowDedupTolerance`), digit-normalized cross-frame grouping across both `text` and `rule`, and an explicit offscreen-canvas warning (`emptyTextWarning`) when zero canvas texts are recorded.
+- **Studio Pre-Publish 9/9 Quality Gate, Overall Performance Summary & Embedded Style Gallery (`studio/lib/quality-gate.ts`, `studio/lib/analytics-summary.ts`, `studio/lib/router.ts`, `studio/lib/server-helpers.ts`, `studio/routes/projects.ts`, `studio/routes/static.ts`, `studio/src/App.tsx`, `studio/src/components/{OverallSummaryPanel,StyleGalleryView,PerformanceView,PipelineBoard,CalendarView,ScheduleModal,ProjectDrawer,TopControlRail,NavIcons,NewProjectModal}.tsx`, `studio/src/components/drawer/WorkflowTab.tsx`, `studio/src/styles.css`, `examples/tutorial/style-gallery.html`, `studio/tests/{quality-gate,analytics-summary,router,studio}.test.ts`)**:
+  - Added server- and UI-enforced 9/9 QA quality gates blocking `ready-to-review -> scheduled` transitions until all checklist items pass.
+  - Added `OverallSummaryPanel` and `analytics-summary.ts` computing pipeline funnel, language breakdown, top performers, unit economics, and markdown export inside Performance view.
+  - Added the `/styles` Studio route (`StyleGalleryView`), strict `isAllowedStyleGalleryAssetPath` static serving, and upgraded interactive `style-gallery.html`.
+- **Canonical Example Metadata & Vertical Cut Coverage (`examples/tutorial/src/videos/{asia-gdp-map,launch,suez-story,tutorial}/*`, `examples/tutorial/src/videos/index.ts`)**:
+  - Added `social.json`, `launch/narration.json`, `launch/timing.js`, and responsive portrait/safe-zone metadata across the canonical tutorial, launch, Suez, and Asia GDP map examples.
+
+### Fixed
+
+- **Style Engine & Canvas Overlap Hardening (`examples/tutorial/src/style/film-noir.js`, `examples/tutorial/src/style/lithograph.js`, `examples/tutorial/src/style/music-video.js`, `examples/tutorial/src/videos/tutorial/{visuals,vertical}.js`)**:
+  - Fixed `NOIR.evidenceCard` (`film-noir.js`) to auto-fit long lines, shrink font size instead of collapsing `lineH` on compact cards, and use word-bounded font-size regex matching; fixed `lithograph.js` safe-margin clamping and `music-video.js` safe-zone lyric wrapping/scaling.
+  - Cleared portrait caption overlap on `tutorial-vertical` (disabling redundant bottom captions where manga panels already carry full dialogue) and adjusted `tutorial` caption positioning (`captionBottom: 0.08`).
+
 ## [0.7.12] - 2026-12-08
 
 ### Added

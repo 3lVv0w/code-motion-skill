@@ -154,10 +154,11 @@
     // fades out cleanly for Beat 4 so mapcast's bottom-left choropleth legend stays unobstructed).
     const tlVis = H.clamp((B.data.start - t) / 0.35, 0, 1)
     if (tlVis > 0.01) {
+      const vp = window.LAYOUT ? window.LAYOUT.viewport(W, Hh) : { safe: { left: W * 0.06, right: W * 0.94, bottom: Hh * 0.9, w: W * 0.88 } }
       const isPaper = t >= B.paper.start && t < B.paper.end
-      const padX = 90
-      const y = Hh - 86
-      const barW = W - padX * 2
+      const padX = Math.max(Math.ceil(vp.safe.left) + 20, 90)
+      const y = Math.min(Hh - 86, Math.floor(vp.safe.bottom - 30))
+      const barW = Math.max(200, Math.floor(vp.safe.right - padX - 20))
       const prog = H.clamp(t / duration, 0, 1)
       const accent = isPaper ? '#c85a17' : '#f59e0b'
 
@@ -221,7 +222,11 @@
     height: 720,
     fps: 60,
     lang: 'en',
+    fps: 60,
     voice: 'asia-gdp-map-voice.mp3',
+    captionTheme: 'editorial-gold',
+    series: { name: 'Satellite Mapcast', episode: 1, showBadge: false },
+    progressBar: { enabled: true, position: 'top', color: '#f59e0b' },
     clips: [
       { src: 'maps/asia-gdp-map/globe-asia.mp4', from: B.globe.start, duration: B.globe.len, fadeOut: 0.25 },
       { src: 'maps/asia-gdp-map/fly-trio.mp4', from: B.tour.start, duration: B.tour.len, fadeIn: 0.25, fadeOut: 0.25 },
@@ -231,5 +236,43 @@
     brand: {
       attribution: 'NASA Blue Marble (NASA GIBS) · Natural Earth',
     },
+  }
+  window.VIDEOS['asia-gdp-map-vertical'] = {
+    ...window.VIDEOS['asia-gdp-map'],
+    width: 1080,
+    height: 1920,
+  }
+  window.VIDEOS['asia-gdp-map-square'] = {
+    ...window.VIDEOS['asia-gdp-map'],
+    width: 1080,
+    height: 1080,
+  }
+
+  // __SAFE_FRAME_WRAPPED__
+  if (typeof window !== 'undefined' && window.VIDEOS) {
+    for (const _sid of ["asia-gdp-map","asia-gdp-map-vertical"]) {
+      const _ent = window.VIDEOS[_sid]
+      if (!_ent || typeof _ent.draw !== 'function') continue
+      const _prevDraw = _ent.draw
+      window.VIDEOS[_sid] = {
+        ..._ent,
+        captions: false,
+        draw(ctx, W, Hh, t, variant) {
+          const vp = window.LAYOUT ? window.LAYOUT.viewport(W, Hh) : null
+          if (!vp) return _prevDraw(ctx, W, Hh, t, variant)
+          ctx.fillStyle = "#080d18"
+          ctx.fillRect(0, 0, W, Hh)
+          ctx.save()
+          const pad = 4
+          const s = Math.min((vp.safe.w - pad * 2) / W, (vp.safe.h - pad * 2) / Hh)
+          const ox = vp.safe.left + (vp.safe.w - W * s) / 2
+          const oy = vp.safe.top + (vp.safe.h - Hh * s) / 2
+          ctx.translate(ox, oy)
+          ctx.scale(s, s)
+          _prevDraw(ctx, W, Hh, t, variant)
+          ctx.restore()
+        },
+      }
+    }
   }
 })()

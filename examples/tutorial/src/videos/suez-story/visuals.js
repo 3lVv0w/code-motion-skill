@@ -140,7 +140,7 @@
           theme: 'editorial',
           mode: 'mercator',
           highlights,
-          graticuleLabels: !isPortrait,
+          graticuleLabels: false,
           backdropImage: optionalBackdrop || null,
           backdropOpts: { alpha: 0.4, blendMode: 'multiply' },
         }
@@ -482,9 +482,47 @@
   }
 
   window.VIDEOS = window.VIDEOS || {}
+  const _origSuezDraw = draw
+  function suezDrawSafe(ctx, W, Hh, t, variant) {
+    if (window.LAYOUT) window.LAYOUT.viewport(W, Hh)
+    return _origSuezDraw(ctx, W, Hh, t, variant)
+  }
   window.VIDEOS['suez-story'] = {
-    draw,
+    draw: suezDrawSafe,
     duration,
+    fps: 60,
+    lang: 'en',
     voice: 'suez-story-voice.mp3',
+    captionTheme: 'editorial-gold',
+    series: { name: 'Editorial Map', episode: 1, showBadge: false },
+    progressBar: { enabled: true, position: 'top', color: '#c87d2f' },
+  }
+
+  // __SAFE_FRAME_WRAPPED__
+  if (typeof window !== 'undefined' && window.VIDEOS) {
+    for (const _sid of ["suez-story"]) {
+      const _ent = window.VIDEOS[_sid]
+      if (!_ent || typeof _ent.draw !== 'function') continue
+      const _prevDraw = _ent.draw
+      window.VIDEOS[_sid] = {
+        ..._ent,
+        captions: false,
+        draw(ctx, W, Hh, t, variant) {
+          const vp = window.LAYOUT ? window.LAYOUT.viewport(W, Hh) : null
+          if (!vp) return _prevDraw(ctx, W, Hh, t, variant)
+          ctx.fillStyle = "#efe7d6"
+          ctx.fillRect(0, 0, W, Hh)
+          ctx.save()
+          const pad = 4
+          const s = Math.min((vp.safe.w - pad * 2) / W, (vp.safe.h - pad * 2) / Hh)
+          const ox = vp.safe.left + (vp.safe.w - W * s) / 2
+          const oy = vp.safe.top + (vp.safe.h - Hh * s) / 2
+          ctx.translate(ox, oy)
+          ctx.scale(s, s)
+          _prevDraw(ctx, W, Hh, t, variant)
+          ctx.restore()
+        },
+      }
+    }
   }
 })()
