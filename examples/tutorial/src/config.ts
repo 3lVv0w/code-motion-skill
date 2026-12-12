@@ -49,6 +49,10 @@ export const FONT_SPECS = [
   '400 24px "Silkscreen"',
   '400 40px "Fredoka"',
   '700 48px "Fredoka"',
+  '400 30px "Montserrat"',
+  '600 30px "Montserrat"',
+  '700 36px "Montserrat"',
+  '800 64px "Montserrat"',
 ]
 // Text that covers the scripts on screen, so the right font files load.
 export const FONT_SAMPLE = "AaZz09 © ติดตั้งอนุมัติ กดติดตามสงวนลิขสิทธิ์"

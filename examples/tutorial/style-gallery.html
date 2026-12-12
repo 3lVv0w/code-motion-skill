@@ -714,7 +714,7 @@
   <script src="src/lib/harness.js"></script>
   <script src="src/lib/world-atlas.js"></script>
   <script src="src/lib/map.js"></script>
-  <!-- All 28 style engines -->
+  <!-- All 30 style engines -->
   <script src="src/style/manga.js"></script>
   <script src="src/style/blueprint.js"></script>
   <script src="src/style/voxel.js"></script>
@@ -743,6 +743,8 @@
   <script src="src/style/ukiyoe.js"></script>
   <script src="src/style/art-deco.js"></script>
   <script src="src/style/origami.js"></script>
+  <script src="src/style/visual-parable.js"></script>
+  <script src="src/style/data-chart.js"></script>
   <script src="src/style/registry.js"></script>
 
   <script>
@@ -1025,6 +1027,46 @@
           ORIGAMI.foldBanner(ctx, W * 0.5, Hh * 0.7, W * 0.56, 48, 'ORIGAMI', { font: '800 26px "Inter"' })
           ORIGAMI.finish(ctx, W, Hh, t)
         },
+        'visual-parable'(ctx, W, Hh, t) {
+          const L = PARABLE.stageLayout(W, Hh)
+          const rainAmt = 0.5 + 0.5 * Math.sin(t * 0.9)
+          const aura = 1 - rainAmt * 0.65
+          PARABLE.beginStage(ctx, W, Hh, { x: 480, y: 600, zoom: 1.05 }, L)
+          PARABLE.nightSky(ctx, t, { rainIntensity: rainAmt, stars: 55 })
+          PARABLE.twoTierSlope(ctx, { rainIntensity: rainAmt })
+          const b = PARABLE.boulder(ctx, 260, PARABLE.slopeY(260, 'lower'), 78, { harness: true, shake: 0.7, t })
+          const smiling = (t % 3.2) > 2.1
+          const leo = PARABLE.character(ctx, {
+            x: 470,
+            y: PARABLE.slopeY(470, 'lower'),
+            scale: 1.05,
+            role: 'protagonist',
+            archetype: 'leo',
+            aura,
+            pose: smiling ? 'waving' : 'pulling',
+            expression: smiling ? 'maskSmile' : 'strained',
+            t,
+          })
+          PARABLE.rope(ctx, b.anchorRight, leo.shoulder, { slack: 0, t })
+          PARABLE.rain(ctx, t, rainAmt, { count: 70 })
+          PARABLE.endStage(ctx, W, Hh, L)
+          PARABLE.header(ctx, W, Hh, L, { handle: '@code-motion', sign: 'leo', title: 'LEO' })
+          PARABLE.thesisReveal(ctx, W, Hh, L, [{ text: 'TOO PROUD TO ASK. FIRST TO GIVE.', at: 0, size: 20 }], t)
+        },
+        'data-chart'(ctx, W, Hh, t) {
+          const L = STATS.layout(W, Hh)
+          STATS.canvas(ctx, W, Hh)
+          const frames = [
+            { t: 0, values: { Tokyo: 120, Delhi: 90, Shanghai: 105, 'São Paulo': 80, Cairo: 60 } },
+            { t: 1.5, values: { Tokyo: 128, Delhi: 125, Shanghai: 118, 'São Paulo': 86, Cairo: 79 } },
+            { t: 3, values: { Tokyo: 131, Delhi: 158, Shanghai: 129, 'São Paulo': 90, Cairo: 99 } },
+          ]
+          const tt = t % 4
+          STATS.title(ctx, L, 'DATA CHART', 'Bar race · rank swaps', H.clamp(tt / 0.6))
+          STATS.barRace(ctx, L.plot, frames, tt, { top: 5, highlight: 'Delhi', period: (x) => String(2000 + Math.min(30, Math.floor(x * 10))) })
+          STATS.sourceNote(ctx, L, 'Illustrative data', { size: 14 })
+          STATS.finish(ctx, W, Hh, t)
+        },
         'satellite-mapcast'(ctx, W, Hh, t) {
           // Simulated 3D satellite globe + DOC_MAP telemetry HUD
           const bg = ctx.createRadialGradient(W * 0.5, Hh * 0.48, Hh * 0.08, W * 0.5, Hh * 0.5, W * 0.65)
@@ -1228,6 +1270,16 @@
           title: 'How Japanese Origami Folded a 6.5-Meter Space Telescope Into a Rocket',
           hook: 'The James Webb mirror was too wide for any rocket — until Miura-ori paper folding unlocked space.',
           prompt: 'Make a 45s Origami / Layered Papercraft explainer using prompts/origami.md (window.ORIGAMI). Render matte cardstock layers with crisp multi-facet origami folds, directional cast shadows, stacked parallax ridges, and an unfolding geometric mirror emblem expanding from stowed to deployed.',
+        },
+        'visual-parable': {
+          title: 'Leo — Too Proud to Ask, First to Give',
+          hook: 'A 26-second wordless music-scored 2D parable where a glowing lion-maned figure hides their pain until someone else needs help.',
+          prompt: 'Make a 26s 9:16 Visual Parable short using prompts/visual-parable.md (window.PARABLE). Keep the first 80% pure pantomime on a two-tier starry hillside with snap-cut facial states, dimming aura, rain escalation, and an emotional felt-piano + rain score — then land a 3-line thesis cascade and glowing hand-drawn curved arrow CTA.',
+        },
+        'data-chart': {
+          title: 'The 5 Biggest Cities on Earth, 1950 → 2030',
+          hook: 'Watch Tokyo hold the crown for 70 years, then lose it in a single decade.',
+          prompt: 'Make a 40s Data Chart explainer using prompts/data-chart.md (window.STATS). Open on a count-up hero stat, run a keyframed bar race where rows slide on every rank swap and the axis rescales smoothly, then land on a leaderboard with movement arrows and a sourced footnote.',
         },
         'satellite-mapcast': {
           title: 'Asia’s $28.8T Economic Engine From Orbit',

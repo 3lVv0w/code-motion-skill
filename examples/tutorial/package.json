@@ -23,6 +23,7 @@
     "lint:policy:backfill": "bun scripts/lint-policy.ts --backfill-ledger",
     "social": "bun scripts/social.ts",
     "generate": "bun scripts/generate-project.ts",
+    "videomd": "bun scripts/videomd.ts",
     "discover": "bun scripts/discover-topics.ts",
     "pipeline": "bun scripts/pipeline.ts",
     "mapcast": "bun scripts/mapcast.ts",

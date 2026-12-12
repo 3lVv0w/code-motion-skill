@@ -1,4 +1,4 @@
-// Central Style Catalog for code-motion (28 visual style engines across template & internal builds).
+// Central Style Catalog for code-motion (30 visual style engines across template & internal builds).
 // Every entry maps a style id to its browser global, source file, prompt template, self-hosted fonts,
 // and medium-true SOUND.kit presets (src/lib/sound.js).
 ;(function () {
@@ -340,6 +340,30 @@
       fonts: ['Inter', 'Fredoka'],
       sounds: ['paper', 'swish', 'pop', 'slap', 'ding', 'sparkle'],
       summary: 'Tactile matte cardstock papercraft with crisp multi-facet origami folds, directional cast shadows, stacked parallax landscape ridges, and unfolding emblems.',
+    },
+    {
+      id: 'visual-parable',
+      name: 'Visual Parable',
+      family: 'Cinema & Social',
+      global: 'PARABLE',
+      source: 'internal',
+      file: 'src/style/visual-parable.js',
+      prompt: 'prompts/visual-parable.md',
+      fonts: ['Inter', 'Kanit'],
+      sounds: ['pop', 'ding', 'thud', 'whoosh', 'sparkle', 'success', 'stroke'],
+      summary: 'Wordless music-scored 2D emotional parable on a letterboxed starry night stage with two-tier slopes, snap-cut stick-figure acting, aura/rain telemetry, and a late punchline cascade.',
+    },
+    {
+      id: 'data-chart',
+      name: 'Data Chart / Leaderboard',
+      family: 'Data & Finance',
+      global: 'STATS',
+      source: 'internal',
+      file: 'src/style/data-chart.js',
+      prompt: 'prompts/data-chart.md',
+      fonts: ['Inter', 'IBM Plex Mono'],
+      sounds: ['tick', 'count', 'click', 'tock', 'whoosh', 'ding', 'success'],
+      summary: 'Broadcast-grade data graphics: bar races with smooth rank swaps, leaderboard tables with movement arrows, progressive line charts, count-up hero stats, and nice-number axes.',
     },
   ]
 
