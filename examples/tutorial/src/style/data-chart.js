@@ -314,6 +314,13 @@
     }
 
     const labelSize = opts.labelSize || Math.max(22, Math.round(Math.min(barH * 0.42, labelW * 0.16)))
+    // With a period band reserved (tall frames), keep rows leaving the top-N out of the band.
+    ctx.save()
+    if (band) {
+      ctx.beginPath()
+      ctx.rect(rect.x, rect.y, rect.w, head + plot.h)
+      ctx.clip()
+    }
     for (const r of visible) {
       const y = plot.y + r.pos * rowH + (rowH - barH) / 2
       const fade = H.clamp(top - r.pos)
@@ -340,6 +347,7 @@
       ctx.fillText(formatValue(r.value, opts.format || { compact: true }), plot.x + w + 12, y + barH / 2)
       ctx.restore()
     }
+    ctx.restore()
     return rows
   }
 

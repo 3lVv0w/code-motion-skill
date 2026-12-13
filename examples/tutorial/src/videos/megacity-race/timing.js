@@ -8,7 +8,7 @@
     { id: 'race', len: 12.5, label: '2018 → 2030' },
     { id: 'cross', len: 5.0, label: 'DELHI PASSES TOKYO' },
     { id: 'board', len: 6.0, label: '2030 RANKING' },
-    { id: 'outro', len: 4.5, label: 'FASTEST GROWTH' },
+    { id: 'outro', len: 4.5, label: 'MOST ADDED' },
   ]
 
   const r6 = (x) => Math.round(x * 1e6) / 1e6

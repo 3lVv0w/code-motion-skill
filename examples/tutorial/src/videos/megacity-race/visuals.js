@@ -35,11 +35,6 @@
   }
   const Y2028 = { Delhi: 37.2, Tokyo: 36.8 }
 
-  // Bar-race keyframes in clock time: 2018 at the start of the race, 2030 twelve seconds later.
-  const raceFrames = [
-    { t: timing.timeOfYear(2018), values: Y2018 },
-    { t: timing.timeOfYear(2030), values: Y2030 },
-  ]
   const raceOpts = { ease: 'linear', swap: 0.5 }
   const yearAt = (t) => H.clamp(2018 + (t - timing.timeOfYear(2018)) * timing.yearsPerSecond, 2018, 2030)
 
@@ -49,31 +44,44 @@
     { t: 1, values: Y2030 },
   ]
 
-  // Rank-swap moments inside the race, for score.js (sampled every 1/60 s, deterministic).
-  function findSwaps() {
-    const out = []
+  // Every time-based event is derived from the live beat table, so timing.shift() keeps picture and
+  // sound together. Recomputed only when a beat boundary moves.
+  let cacheKey = null
+  let cache = null
+  function events() {
+    const key = timing.beats.map((b) => b.start + ':' + b.end).join('|')
+    if (key === cacheKey) return cache
+    // Bar-race keyframes in clock time: 2018 at the start of the race, 2030 twelve seconds later.
+    const raceFrames = [
+      { t: timing.timeOfYear(2018), values: Y2018 },
+      { t: timing.timeOfYear(2030), values: Y2030 },
+    ]
+    // Rank-swap moments inside the race (sampled every 1/60 s, deterministic).
+    const swaps = []
     let prev = null
-    for (let t = B.race.start; t <= B.race.end; t += 1 / 60) {
+    for (let i = 0, t = B.race.start; t <= B.race.end; t = B.race.start + ++i / 60) {
       const order = Object.entries(window.STATS.interpolateFrames(raceFrames, t, raceOpts))
         .sort((a, b) => b[1] - a[1])
         .map((e) => e[0])
         .join('|')
-      if (prev && order !== prev) out.push(Math.round(t * 1000) / 1000)
+      if (prev && order !== prev) swaps.push(Math.round(t * 1000) / 1000)
       prev = order
     }
-    return out
+    // The moment Delhi's bar passes Tokyo's (straight-line interpolation ≈ mid-2027).
+    const delhiPassesAt = swaps.find((s) => {
+      const v = window.STATS.interpolateFrames(raceFrames, s, raceOpts)
+      return v.Delhi > v.Tokyo
+    })
+    const countUps = [
+      { at: B.hook.start + 0.4, len: 1.6 },
+      { at: B.cross.start + 0.5, len: 1.4 },
+      { at: B.outro.start + 0.4, len: 1.5 },
+    ]
+    cacheKey = key
+    cache = { raceFrames, swaps, delhiPassesAt, countUps }
+    return cache
   }
-  timing.swaps = findSwaps()
-  // The moment Delhi's bar passes Tokyo's in the race (straight-line interpolation ≈ mid-2027).
-  timing.delhiPassesAt = timing.swaps.find((s) => {
-    const v = window.STATS.interpolateFrames(raceFrames, s, raceOpts)
-    return v.Delhi > v.Tokyo
-  })
-  timing.countUps = [
-    { at: B.hook.start + 0.4, len: 1.6 },
-    { at: B.cross.start + 0.5, len: 1.4 },
-    { at: B.outro.start + 0.4, len: 1.5 },
-  ]
+  timing.events = events
 
   const SOURCE = 'Source: UN DESA, World Urbanization Prospects 2018 · in-between years interpolated'
   const SOURCE_SHORT = 'Source: UN DESA, WUP 2018'
@@ -102,7 +110,7 @@
     const L = S.layout(W, Hh)
     S.title(ctx, L, "The world's biggest city", 'UN estimate, 2018', prog(t, B.hook, 0, 0.6))
     const size = Math.round(Math.min(W * (L.vertical ? 0.24 : 0.17), Hh * 0.3))
-    const cu = timing.countUps[0]
+    const cu = events().countUps[0]
     S.bigStat(ctx, W / 2, L.plot.y + L.plot.h * 0.58, 37.468, 'people in greater Tokyo', H.clamp((t - cu.at) / cu.len), {
       size,
       format: M,
@@ -114,7 +122,7 @@
     const S = window.STATS
     const L = S.layout(W, Hh)
     S.title(ctx, L, 'Biggest cities, 2018 → 2030', 'Urban area population, millions', prog(t, B.race, 0, 0.6))
-    S.barRace(ctx, L.plot, raceFrames, t, {
+    S.barRace(ctx, L.plot, events().raceFrames, t, {
       ...raceOpts,
       top: 8,
       highlight: 'Delhi',
@@ -129,7 +137,7 @@
     const S = window.STATS
     const L = S.layout(W, Hh)
     S.title(ctx, L, 'Around 2028, Delhi passes Tokyo', 'UN projection, urban area population', prog(t, B.cross, 0, 0.6))
-    const cu = timing.countUps[1]
+    const cu = events().countUps[1]
     const p = H.clamp((t - cu.at) / cu.len)
     const size = Math.round(Math.min(W * (L.vertical ? 0.2 : 0.12), Hh * 0.22))
     const pts = L.vertical
@@ -175,10 +183,10 @@
   function drawOutro(ctx, W, Hh, t) {
     const S = window.STATS
     const L = S.layout(W, Hh)
-    S.title(ctx, L, 'Fastest growth of the eight', 'Delhi, 2018 → 2030', prog(t, B.outro, 0, 0.6))
-    const cu = timing.countUps[2]
+    S.title(ctx, L, 'Most people added of the eight', 'Delhi, 2018 → 2030', prog(t, B.outro, 0, 0.6))
+    const cu = events().countUps[2]
     const size = Math.round(Math.min(W * (L.vertical ? 0.24 : 0.17), Hh * 0.3))
-    S.bigStat(ctx, W / 2, L.plot.y + L.plot.h * 0.55, Y2030.Delhi - Y2018.Delhi, 'more people in 12 years', H.clamp((t - cu.at) / cu.len), {
+    S.bigStat(ctx, W / 2, L.plot.y + L.plot.h * 0.55, Y2030.Delhi - Y2018.Delhi, 'new residents in 12 years', H.clamp((t - cu.at) / cu.len), {
       size,
       format: { ...M, signed: true },
       color: S.PALETTE.highlight,
@@ -208,9 +216,9 @@
     fps: 60,
     lang: 'en',
     captions: false,
-    captionTheme: 'editorial-gold',
+    captionTheme: 'gold-editorial',
     highlightWords: ['Delhi', 'Tokyo'],
     progressBar: { enabled: true, position: 'top', color: '#ffb224' },
   }
-  window.MEGACITY = { Y2018, Y2030, Y2028, raceFrames, boardFrames, yearAt }
+  window.MEGACITY = { Y2018, Y2030, Y2028, boardFrames, yearAt, events }
 })()

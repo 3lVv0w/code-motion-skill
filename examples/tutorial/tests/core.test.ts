@@ -737,13 +737,23 @@ describe("megacity-race data-chart demo", () => {
     expect(w.MEGACITY.Y2030.Delhi).toBeCloseTo(38.939, 3)
 
     // Straight-line interpolation puts Delhi ahead of Tokyo between 2027 and 2029
-    expect(timing.delhiPassesAt).toBeGreaterThan(timing.timeOfYear(2027))
-    expect(timing.delhiPassesAt).toBeLessThan(timing.timeOfYear(2029))
-    expect(timing.swaps.length).toBeGreaterThan(3)
-    for (const s of timing.swaps) {
+    const ev = timing.events()
+    expect(ev.delhiPassesAt).toBeGreaterThan(timing.timeOfYear(2027))
+    expect(ev.delhiPassesAt).toBeLessThan(timing.timeOfYear(2029))
+    expect(ev.swaps.length).toBeGreaterThan(3)
+    for (const s of ev.swaps) {
       expect(s).toBeGreaterThanOrEqual(timing.B.race.start)
       expect(s).toBeLessThanOrEqual(timing.B.race.end)
     }
+    // timing.shift() moves the race keyframes, swaps and count-ups together with the beats
+    const passBefore = ev.delhiPassesAt
+    const outroCountBefore = ev.countUps[2].at
+    timing.shift("hook", 1)
+    expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore + 1, 2)
+    expect(timing.events().raceFrames[0].t).toBeCloseTo(timing.timeOfYear(2018), 6)
+    expect(timing.events().countUps[2].at).toBeCloseTo(outroCountBefore + 1, 6)
+    timing.shift("hook", -1)
+    expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore, 6)
     expect(w.MEGACITY.yearAt(timing.timeOfYear(2024.5))).toBeCloseTo(2024.5, 5)
 
     expect(w.VIDEOS["megacity-race-vertical"].width).toBe(1080)
@@ -766,7 +776,7 @@ describe("megacity-race data-chart demo", () => {
       noise: () => {},
     }
     w.VIDEOS["megacity-race"].score(kit)
-    expect(played.some(([n, t]) => n === "success" && Math.abs(t - timing.delhiPassesAt) < 0.001)).toBe(true)
+    expect(played.some(([n, t]) => n === "success" && Math.abs(t - timing.events().delhiPassesAt) < 0.001)).toBe(true)
     for (const [, t] of played) {
       expect(t).toBeGreaterThanOrEqual(0)
       expect(t).toBeLessThanOrEqual(timing.duration)

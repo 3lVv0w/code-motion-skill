@@ -493,7 +493,7 @@
     fps: 60,
     lang: 'en',
     voice: 'suez-story-voice.mp3',
-    captionTheme: 'editorial-gold',
+    captionTheme: 'gold-editorial',
     series: { name: 'Editorial Map', episode: 1, showBadge: false },
     progressBar: { enabled: true, position: 'top', color: '#c87d2f' },
   }
