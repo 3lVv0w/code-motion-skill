@@ -148,7 +148,7 @@ To keep the repository clean, reproducible, and lightweight:
 
 ---
 
-## Built-In Style Library (28 Engines + Prompt Templates)
+## Built-In Style Library (30 Engines + Prompt Templates)
 
 Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canvas 2D (`H.rng` / `H.makeNoise`), registered in `window.STYLE_CATALOG` (`src/style/registry.js`), previewable live in `examples/tutorial/style-gallery.html`, and paired with a ready-to-use prompt template in `prompts/`:
 
@@ -182,6 +182,8 @@ Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canv
 | **Ukiyo-e Woodblock Print** | Art & Craft | `UKIYOE` | `src/style/ukiyoe.js` | `prompts/ukiyoe.md` |
 | **Art Deco / Golden Luxury** | Art & Craft | `DECO` | `src/style/art-deco.js` | `prompts/art-deco.md` |
 | **Origami / Layered Papercraft** | Art & Craft | `ORIGAMI` | `src/style/origami.js` | `prompts/origami.md` |
+| **Visual Parable** | Cinema & Social | `PARABLE` | `src/style/visual-parable.js` | `prompts/visual-parable.md` |
+| **Data Chart / Leaderboard** | Data & Finance | `STATS` | `src/style/data-chart.js` | `prompts/data-chart.md` |
 
 > **Add more styles anytime:**
 > - **From any Futurepedia AI Style Atlas template:** `cd examples/tutorial && bun run setup-style prompts/<atlas-style>.md --register`

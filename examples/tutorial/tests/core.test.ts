@@ -269,13 +269,15 @@ describe("style modules", () => {
     "src/style/ukiyoe.js",
     "src/style/art-deco.js",
     "src/style/origami.js",
+    "src/style/visual-parable.js",
+    "src/style/data-chart.js",
     "src/style/registry.js",
   ]
 
-  test("all 28 style modules and STYLE_CATALOG register cleanly", () => {
+  test("all 30 style modules and STYLE_CATALOG register cleanly", () => {
     const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
     expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
-    expect(w.STYLE_CATALOG.length).toBe(28)
+    expect(w.STYLE_CATALOG.length).toBe(30)
 
     const galleryHtml = readFileSync(join(root, "style-gallery.html"), "utf8")
     const ids = new Set<string>()
@@ -586,6 +588,83 @@ describe("style modules", () => {
     w.ORIGAMI.foldEmblem(ctx, 320, 140, 70, w.ORIGAMI.PALETTE.coral, 1)
     w.ORIGAMI.foldBanner(ctx, 320, 260, 300, 56, "ORIGAMI")
     w.ORIGAMI.finish(ctx, 640, 360, 1)
+
+    // Visual Parable (wordless music-scored 2D storytelling)
+    const pLayout = w.PARABLE.stageLayout(1080, 1920)
+    expect(pLayout.vertical).toBe(true)
+    const pCam = w.PARABLE.cameraAt(
+      [
+        { t: 0, x: 450, y: 650, zoom: 1.0 },
+        { t: 2, x: 520, y: 580, zoom: 1.4 },
+      ],
+      1
+    )
+    expect(pCam.x).toBeCloseTo(485, 5)
+    w.PARABLE.beginStage(ctx, 640, 360, pCam)
+    w.PARABLE.nightSky(ctx, 1, { rainIntensity: 0.6 })
+    w.PARABLE.twoTierSlope(ctx, { rainIntensity: 0.6 })
+    const bRef = w.PARABLE.boulder(ctx, 260, w.PARABLE.slopeY(260, "lower"), 70, { harness: true, t: 1 })
+    const cRef = w.PARABLE.character(ctx, {
+      x: 460,
+      y: w.PARABLE.slopeY(460, "lower"),
+      role: "protagonist",
+      archetype: "leo",
+      aura: 0.7,
+      pose: "pulling",
+      expression: "strained",
+      t: 1,
+    })
+    w.PARABLE.rope(ctx, bRef.anchorRight, cRef.shoulder, { slack: 0, t: 1 })
+    w.PARABLE.rain(ctx, 1, 0.7)
+    w.PARABLE.endStage(ctx, 640, 360)
+    w.PARABLE.header(ctx, 640, 360, null, { sign: "leo", title: "LEO" })
+    w.PARABLE.thesisReveal(ctx, 640, 360, null, [{ text: "TOO PROUD TO ASK.", at: 0 }], 1)
+    w.PARABLE.curvedArrow(ctx, 420, 300, 320, 330, 220, 310, 1)
+    w.PARABLE.finish(ctx, 640, 360, 1)
+
+    // Data Chart / Leaderboard (bar race, leaderboard, line chart, hero stat)
+    const S = w.STATS
+    expect(S.formatValue(1234567)).toBe("1,234,567")
+    expect(S.formatValue(1250000, { compact: true })).toBe("1.3M")
+    expect(S.formatValue(4500, { prefix: "$" })).toBe("$4,500")
+    expect(S.formatValue(3.14, { suffix: "%", decimals: 1, signed: true })).toBe("+3.1%")
+    expect(S.formatValue(-2000, { compact: true })).toBe("-2K")
+    const sc = S.niceScale(0, 137, 4)
+    expect(sc.min).toBe(0)
+    expect(sc.max).toBeGreaterThanOrEqual(137)
+    expect([10, 20, 25, 50].includes(sc.step)).toBe(true)
+    const dFrames = [
+      { t: 0, values: { A: 100, B: 50, C: 10 } },
+      { t: 2, values: { A: 100, B: 150, C: 10 } },
+    ]
+    expect(S.interpolateFrames(dFrames, 1).B).toBeCloseTo(100, 5)
+    expect(S.interpolateFrames(dFrames, -1).B).toBe(50)
+    expect(S.interpolateFrames(dFrames, 9).B).toBe(150)
+    expect(S.rankOf({ A: 1, B: 3, C: 2 })).toEqual({ B: 0, C: 1, A: 2 })
+    // Before the swap A leads; well after it B leads; mid-swap positions are fractional and deterministic
+    expect(S.rankedRows(dFrames, 0)[0].name).toBe("A")
+    const settled = S.rankedRows(dFrames, 3)
+    expect(settled[0].name).toBe("B")
+    expect(settled[0].pos).toBe(0)
+    const midA = S.rankedRows(dFrames, 1.2).find((r: any) => r.name === "A").pos
+    expect(midA).toBeGreaterThan(0)
+    expect(midA).toBeLessThan(1)
+    expect(S.rankedRows(dFrames, 1.2).find((r: any) => r.name === "A").pos).toBe(midA)
+    // Colour index stays with the series, not the rank
+    expect(settled.find((r: any) => r.name === "B").index).toBe(1)
+    const dL = S.layout(1080, 1920)
+    expect(dL.vertical).toBe(true)
+    expect(dL.plot.y + dL.plot.h).toBeLessThanOrEqual(dL.foot.y + 1)
+    S.canvas(ctx, 640, 360)
+    S.canvas(ctx, 640, 360, { dark: false })
+    const L169 = S.layout(640, 360)
+    S.title(ctx, L169, "BIGGEST CITIES", "1950 to 2030", 1)
+    S.bigStat(ctx, 320, 200, 37400000, "people in Tokyo", 0.6, { format: { compact: true }, delta: -2.1 })
+    expect(S.barRace(ctx, L169.plot, dFrames, 1, { top: 2, highlight: "B", period: (t: number) => String(1950 + t) }).length).toBe(3)
+    expect(S.leaderboard(ctx, L169.plot, dFrames, 3, { top: 3 }).length).toBe(3)
+    const dLine = S.lineChart(ctx, L169.plot, [{ name: "A", points: [[0, 1], [1, 4], [2, 9]] }], 0.5, { xLabels: [[0, "2000"], [2, "2020"]] })
+    expect(dLine.ends[0][0]).toBeCloseTo(1, 5)
+    S.finish(ctx, 640, 360, 1)
   })
 
   test("setup-style parses generic Futurepedia Atlas templates and new-style scaffolds runnable engines", () => {

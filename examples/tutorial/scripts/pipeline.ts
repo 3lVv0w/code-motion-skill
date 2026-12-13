@@ -13,6 +13,7 @@ import {
 } from "./optimal-schedule"
 import {
   type AspectMode,
+  aspectTargets,
   auditPipelineEnv,
   computeStaggeredSchedule,
   getOrCreateProjectState,
@@ -21,6 +22,7 @@ import {
   type QueueItem,
   recordStep,
   recordUpload,
+  runLintGate,
   savePipelineState,
   shouldRunStep,
   shouldUploadPlatform,
@@ -283,15 +285,20 @@ async function processQueueItem(
 
   // 3. Lint Stills Gate
   if (!opts.skipLint && shouldRunStep(state, id, "lint", { force: opts.force })) {
-    const lintTarget = item.aspect === "16:9" ? id : `${id}-vertical`
     if (opts.dryRun) {
-      console.log(`🔍 [DRY RUN] Would run lint-stills ${lintTarget}`)
+      console.log(`🔍 [DRY RUN] Would run lint-stills ${aspectTargets(id, item.aspect).join(", ")}`)
     } else {
-      const lint = await runBunScript("lint-stills.ts", [lintTarget])
-      recordStep(state, id, "lint", lint.ok ? "done" : "failed", `target=${lintTarget}`)
+      const lint = await runLintGate(id, item.aspect, (target) => runBunScript("lint-stills.ts", [target]))
+      recordStep(
+        state,
+        id,
+        "lint",
+        lint.ok ? "done" : "failed",
+        lint.ok ? `targets=${lint.targets.join(",")}` : `failed=${lint.failed.join(",")}`
+      )
       savePipelineState(statePath, state)
       if (!lint.ok) {
-        console.error(`❌ [Lint] Visual lint gate failed for ${lintTarget}. Fix layout errors before rendering.`)
+        console.error(`❌ [Lint] Visual lint gate failed for ${lint.failed.join(", ")}. Fix layout errors before rendering.`)
         return false
       }
     }
@@ -299,7 +306,7 @@ async function processQueueItem(
 
   // 4. Render MP4(s)
   if (!opts.skipRender && shouldRunStep(state, id, "render", { force: opts.force })) {
-    const renderTargets = item.aspect === "both" ? [`${id}-vertical`, id] : item.aspect === "9:16" ? [`${id}-vertical`] : [id]
+    const renderTargets = aspectTargets(id, item.aspect)
     if (opts.dryRun) {
       console.log(`🔍 [DRY RUN] Would render: ${renderTargets.join(", ")}`)
     } else {
