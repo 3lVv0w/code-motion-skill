@@ -367,3 +367,37 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
     },
   ]
 }
+
+/**
+ * Composition ids to lint/render for an aspect mode, vertical first.
+ * `both` yields `[<id>-vertical, <id>]` so every rendered aspect is checked.
+ */
+export function aspectTargets(id: string, aspect: AspectMode): string[] {
+  if (aspect === "9:16") return [`${id}-vertical`]
+  if (aspect === "16:9") return [id]
+  return [`${id}-vertical`, id]
+}
+
+export interface LintGateResult {
+  ok: boolean
+  targets: string[]
+  failed: string[]
+}
+
+/**
+ * Run the visual lint gate on every aspect that will be rendered. Each target is
+ * linted (no early exit, so all errors are reported) and the gate fails if any did.
+ */
+export async function runLintGate(
+  id: string,
+  aspect: AspectMode,
+  lintTarget: (target: string) => Promise<{ ok: boolean }>
+): Promise<LintGateResult> {
+  const targets = aspectTargets(id, aspect)
+  const failed: string[] = []
+  for (const target of targets) {
+    const res = await lintTarget(target)
+    if (!res.ok) failed.push(target)
+  }
+  return { ok: failed.length === 0, targets, failed }
+}

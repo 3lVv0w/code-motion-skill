@@ -18,6 +18,7 @@ import {
 import type { TokenUsageEvent } from "../../../studio/lib/types"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
 import { loadSocialEnv, parseArgs, truncateForX } from "./social-utils"
+import { templateHookNarration, truncateWords } from "./text-fit"
 import { normalizeTtsEngineAlias } from "./tts-engines"
 
 const VALID_GENERATED_VOICE_ENGINES = new Set([
@@ -403,10 +404,10 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               id: "hook",
               chapter: "Hook",
               kicker: offerBadge,
-              headline: input.topic.slice(0, 44),
+              headline: truncateWords(input.topic, 44),
               stat: offerBadge,
               statLabel: brandName,
-              bullets: [benefit1.slice(0, 56)],
+              bullets: [truncateWords(benefit1, 56)],
               diagram: "hero",
               narration: `หยุดก่อน! ถ้านี่คือปัญหาที่คุณเจอทุกวัน ลองดู ${input.topic} ชิ้นนี้`,
             },
@@ -415,7 +416,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               chapter: "Problem & Shift",
               kicker: "ก่อน vs หลังใช้",
               headline: "เปลี่ยนความยุ่งยากให้จบในขั้นตอนเดียว",
-              bullets: [benefit1.slice(0, 56), benefit2.slice(0, 56)],
+              bullets: [truncateWords(benefit1, 56), truncateWords(benefit2, 56)],
               diagram: "beforeAfter",
               narration: `ไม่ต้องเสียเวลาลองผิดลองถูกอีกต่อไป เพราะ ${benefit1}`,
             },
@@ -423,10 +424,10 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               id: "reveal",
               chapter: "Product Reveal",
               kicker: brandName,
-              headline: input.topic.slice(0, 44),
+              headline: truncateWords(input.topic, 44),
               stat: newPrice,
               statLabel: "ราคาพิเศษเปิดตัว",
-              bullets: [benefit2.slice(0, 56), "พร้อมส่งทันทีทั่วประเทศ"],
+              bullets: [truncateWords(benefit2, 56), "พร้อมส่งทันทีทั่วประเทศ"],
               diagram: "packshot",
               narration: `พบกับ ${input.topic} จาก ${brandName} ${benefit2}`,
             },
@@ -437,7 +438,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               headline: "การันตีความพึงพอใจ 4.9 ดาว",
               stat: "4.9★",
               statLabel: "ผู้ซื้อจริงกว่า 5,000+ ราย",
-              bullets: [socialProof.slice(0, 58)],
+              bullets: [truncateWords(socialProof, 58)],
               diagram: "review",
               narration: socialProof,
             },
@@ -458,10 +459,10 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               id: "hook",
               chapter: "Hook",
               kicker: offerBadge,
-              headline: input.topic.slice(0, 44),
+              headline: truncateWords(input.topic, 44),
               stat: offerBadge,
               statLabel: brandName.toUpperCase(),
-              bullets: [benefit1.slice(0, 56)],
+              bullets: [truncateWords(benefit1, 56)],
               diagram: "hero",
               narration: `Stop scrolling. If you want faster results every day, meet ${input.topic}.`,
             },
@@ -470,7 +471,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               chapter: "Before vs After",
               kicker: "THE UPGRADE",
               headline: "Ditch the Old Way for Good",
-              bullets: [benefit1.slice(0, 56), benefit2.slice(0, 56)],
+              bullets: [truncateWords(benefit1, 56), truncateWords(benefit2, 56)],
               diagram: "beforeAfter",
               narration: `Skip the frustration and guesswork. ${benefit1}`,
             },
@@ -478,10 +479,10 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               id: "reveal",
               chapter: "Product Reveal",
               kicker: brandName.toUpperCase(),
-              headline: input.topic.slice(0, 44),
+              headline: truncateWords(input.topic, 44),
               stat: newPrice,
               statLabel: "LAUNCH OFFER",
-              bullets: [benefit2.slice(0, 56), "Ships fast with full warranty"],
+              bullets: [truncateWords(benefit2, 56), "Ships fast with full warranty"],
               diagram: "packshot",
               narration: `Introducing ${input.topic} by ${brandName}. ${benefit2}`,
             },
@@ -492,7 +493,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
               headline: "Loved by 5,000+ Customers",
               stat: "4.9★",
               statLabel: "VERIFIED RATING",
-              bullets: [socialProof.slice(0, 58)],
+              bullets: [truncateWords(socialProof, 58)],
               diagram: "review",
               narration: socialProof,
             },
@@ -554,8 +555,8 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
       id,
       format: "ad",
       topic: input.topic,
-      title: input.topic.slice(0, 46),
-      subtitle: `${brandName} · ${offerBadge}`.slice(0, 60),
+      title: truncateWords(input.topic, 46),
+      subtitle: truncateWords(`${brandName} · ${offerBadge}`, 60),
       badge: offerBadge,
       style: palette.id,
       lang,
@@ -580,7 +581,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
       beats: adBeats,
       social: {
         youtube: {
-          title: `${input.topic} — ${offerBadge} | ${brandName}`.slice(0, 98),
+          title: truncateWords(`${input.topic} — ${offerBadge} | ${brandName}`, 98),
           description: adCaption,
           tags: uniqueAdTags,
           categoryId: "22",
@@ -595,7 +596,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
           text: truncateForX(`${input.topic} — ${offerBadge} (${newPrice})\nCode: ${promoCode} · ${ctaUrl}`, 240),
         },
         linkedin: {
-          title: `${brandName}: ${input.topic}`.slice(0, 180),
+          title: truncateWords(`${brandName}: ${input.topic}`, 180),
           commentary: adCaption,
           visibility: "PUBLIC",
         },
@@ -636,10 +637,10 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "hook",
             chapter: "จุดเริ่มต้น",
             kicker: epLabel,
-            headline: input.topic.slice(0, 44),
+            headline: truncateWords(input.topic, 44),
             stat: "60 FPS",
             statLabel: "อธิบายจบใน 30 วินาที",
-            bullets: [f1.slice(0, 64)],
+            bullets: [truncateWords(f1, 64)],
             diagram: "hero",
             narration: `${input.topic} ทำงานอย่างไรในโลกจริง มาดูคำตอบในสามสิบวินาที`,
           },
@@ -650,7 +651,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "ทำไมเรื่องนี้ถึงสำคัญ",
             stat: "3x",
             statLabel: "ผลกระทบต่อระบบ",
-            bullets: [f1.slice(0, 60), f2.slice(0, 60)],
+            bullets: [truncateWords(f1, 60), truncateWords(f2, 60)],
             diagram: "metric",
             narration: f1,
           },
@@ -661,7 +662,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "ขั้นตอนการทำงานจริง",
             stat: "99.9%",
             statLabel: "ความแม่นยำ",
-            bullets: [f2.slice(0, 60), "ทำงานอัตโนมัติแบบเรียลไทม์"],
+            bullets: [truncateWords(f2, 60), "ทำงานอัตโนมัติแบบเรียลไทม์"],
             diagram: "timeline",
             narration: f2,
           },
@@ -672,7 +673,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "ตัวเลขและผลกระทบ",
             stat: "10x",
             statLabel: "ประสิทธิภาพที่เพิ่มขึ้น",
-            bullets: [f3.slice(0, 60), "พิสูจน์แล้วในระบบขนาดใหญ่"],
+            bullets: [truncateWords(f3, 60), "พิสูจน์แล้วในระบบขนาดใหญ่"],
             diagram: "bars",
             narration: f3,
           },
@@ -680,7 +681,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "poll",
             chapter: "ร่วมโหวต",
             kicker: "04 · คำถามชวนคิด",
-            headline: pollQuestion.slice(0, 44),
+            headline: truncateWords(pollQuestion, 44),
             bullets: [pollOptions[0], pollOptions[1]],
             diagram: "poll",
             narration: `${pollQuestion} คอมเมนต์เอหรือบีบอกกันได้เลย`,
@@ -689,7 +690,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "outro",
             chapter: "ตอนต่อไป",
             kicker: "ติดตามตอนต่อไป",
-            headline: input.nextTitle ? `ตอนหน้า: ${input.nextTitle.slice(0, 34)}` : "กดติดตามเพื่อดูตอนต่อไป",
+            headline: input.nextTitle ? `ตอนหน้า: ${truncateWords(input.nextTitle, 34)}` : "กดติดตามเพื่อดูตอนต่อไป",
             bullets: [`ติดตาม ${handle}`],
             diagram: "outro",
             narration: `กดติดตามช่องไว้เลย แล้วเจอกันใหม่ในตอนหน้าครับ`,
@@ -700,12 +701,12 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "hook",
             chapter: "The Hook",
             kicker: epLabel,
-            headline: input.topic.slice(0, 44),
+            headline: truncateWords(input.topic, 44),
             stat: "30 SEC",
             statLabel: "VISUAL BREAKDOWN",
-            bullets: [f1.slice(0, 64)],
+            bullets: [truncateWords(f1, 64)],
             diagram: "hero",
-            narration: `Here is how ${input.topic} actually works under the hood in thirty seconds.`,
+            narration: templateHookNarration(input.topic),
           },
           {
             id: "problem",
@@ -714,7 +715,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "Why Standard Approaches Break",
             stat: "100x",
             statLabel: "COST OF GETTING IT WRONG",
-            bullets: [f1.slice(0, 60), f2.slice(0, 60)],
+            bullets: [truncateWords(f1, 60), truncateWords(f2, 60)],
             diagram: "metric",
             narration: f1,
           },
@@ -725,7 +726,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "The Core Mechanism",
             stat: "3 STEPS",
             statLabel: "DETERMINISTIC PIPELINE",
-            bullets: [f2.slice(0, 60), "Zero guesswork, repeatable at scale"],
+            bullets: [truncateWords(f2, 60), "Zero guesswork, repeatable at scale"],
             diagram: "timeline",
             narration: f2,
           },
@@ -736,7 +737,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             headline: "Measured Performance Gain",
             stat: "99.99%",
             statLabel: "RELIABILITY TARGET",
-            bullets: [f3.slice(0, 60), "Battle-tested in production"],
+            bullets: [truncateWords(f3, 60), "Battle-tested in production"],
             diagram: "bars",
             narration: f3,
           },
@@ -744,7 +745,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "poll",
             chapter: "Audience Poll",
             kicker: "04 · YOUR TAKE",
-            headline: pollQuestion.slice(0, 44),
+            headline: truncateWords(pollQuestion, 44),
             bullets: [pollOptions[0], pollOptions[1]],
             diagram: "poll",
             narration: `${pollQuestion} Drop A or B in the comments.`,
@@ -753,7 +754,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
             id: "outro",
             chapter: "Next Episode",
             kicker: "UP NEXT",
-            headline: input.nextTitle ? `Next: ${input.nextTitle.slice(0, 36)}` : "Follow for More Breakdowns",
+            headline: input.nextTitle ? `Next: ${truncateWords(input.nextTitle, 36)}` : "Follow for More Breakdowns",
             bullets: [`Follow ${handle} · Animated in code`],
             diagram: "outro",
             narration: input.nextTitle
@@ -786,7 +787,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
   }
   const hashtags = hashtagList.join(" ")
 
-  const ytTitle = `${input.topic}${input.episode ? ` (${epLabel})` : ""} #shorts`.slice(0, 98)
+  const ytTitle = `${truncateWords(`${input.topic}${input.episode ? ` (${epLabel})` : ""}`, 98 - " #shorts".length)} #shorts`
   const ytDesc = [
     `${input.topic} — explained visually at 60 FPS.`,
     f1,
@@ -818,8 +819,8 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
   return {
     id,
     topic: input.topic,
-    title: input.topic.slice(0, 46),
-    subtitle: (f1 || "60 FPS Visual Explainer").slice(0, 60),
+    title: truncateWords(input.topic, 46),
+    subtitle: truncateWords(f1 || "60 FPS Visual Explainer", 60),
     badge: epLabel,
     style: palette.id,
     lang,
@@ -857,7 +858,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
         replyText: `${pollQuestion} (${pollOptions[0]} / ${pollOptions[1]})`,
       },
       linkedin: {
-        title: input.topic.slice(0, 180),
+        title: truncateWords(input.topic, 180),
         commentary: liCommentary,
         visibility: "PUBLIC",
       },
@@ -1108,12 +1109,12 @@ export function mergeLlmBlueprint(
           const diagram = allowedDiagrams.has(b.diagram as DiagramKind) ? (b.diagram as DiagramKind) : fallback.diagram
           return {
             id: beatId || `beat_${i + 1}`,
-            chapter: (b.chapter || fallback.chapter).slice(0, 40),
-            kicker: (b.kicker || fallback.kicker).slice(0, 32),
-            headline: (b.headline || fallback.headline).slice(0, 48),
-            stat: b.stat ? String(b.stat).slice(0, 16) : fallback.stat,
-            statLabel: b.statLabel ? String(b.statLabel).slice(0, 34) : fallback.statLabel,
-            bullets: Array.isArray(b.bullets) && b.bullets.length ? b.bullets.slice(0, 3).map((x) => String(x).slice(0, 64)) : fallback.bullets,
+            chapter: truncateWords(b.chapter || fallback.chapter, 40),
+            kicker: truncateWords(b.kicker || fallback.kicker, 32),
+            headline: truncateWords(b.headline || fallback.headline, 48),
+            stat: b.stat ? truncateWords(String(b.stat), 16) : fallback.stat,
+            statLabel: b.statLabel ? truncateWords(String(b.statLabel), 34) : fallback.statLabel,
+            bullets: Array.isArray(b.bullets) && b.bullets.length ? b.bullets.slice(0, 3).map((x) => truncateWords(String(x), 64)) : fallback.bullets,
             diagram,
             narration,
             dur: isAd
@@ -1136,9 +1137,9 @@ export function mergeLlmBlueprint(
   const mergedPoll: VideoBlueprint["poll"] =
     !isAd && (base.poll || parsed.poll?.question)
       ? {
-          question: (parsed.poll?.question || base.poll?.question || "").slice(0, 72),
+          question: truncateWords(parsed.poll?.question || base.poll?.question || "", 72),
           options: hasParsedPollOptions
-            ? [String(parsed.poll!.options![0]).slice(0, 34), String(parsed.poll!.options![1]).slice(0, 34)]
+            ? [truncateWords(String(parsed.poll!.options![0]), 34), truncateWords(String(parsed.poll!.options![1]), 34)]
             : (base.poll?.options ?? ["A", "B"]),
         }
       : base.poll
@@ -1157,8 +1158,8 @@ export function mergeLlmBlueprint(
 
   return {
     ...base,
-    title: (parsed.title || base.title).slice(0, 46),
-    subtitle: (parsed.subtitle || base.subtitle).slice(0, 60),
+    title: truncateWords(parsed.title || base.title, 46),
+    subtitle: truncateWords(parsed.subtitle || base.subtitle, 60),
     highlightWords:
       Array.isArray(parsed.highlightWords) && parsed.highlightWords.length
         ? parsed.highlightWords.slice(0, 10).map((w) => String(w))
@@ -1168,7 +1169,7 @@ export function mergeLlmBlueprint(
     social: {
       youtube: {
         ...base.social.youtube,
-        title: (parsed.social?.youtubeTitle || base.social.youtube.title).slice(0, 98),
+        title: truncateWords(parsed.social?.youtubeTitle || base.social.youtube.title, 98),
         description: ensureBuildWithHashtag(parsed.social?.youtubeDescription || base.social.youtube.description, ai),
         tags: mergedTags,
         pinnedComment: isAd
@@ -1203,7 +1204,7 @@ export function mergeLlmBlueprint(
       },
       linkedin: {
         ...base.social.linkedin,
-        title: (parsed.title || base.social.linkedin.title).slice(0, 180),
+        title: truncateWords(parsed.title || base.social.linkedin.title, 180),
         commentary: ensureBuildWithHashtag(parsed.social?.linkedinCommentary || base.social.linkedin.commentary, ai),
       },
     },
@@ -1367,15 +1368,25 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
       }
     : { ctaDurationSec: 2.6 }
 
-  const sceneData = bp.beats.map((b) => ({
-    id: b.id,
-    kicker: b.kicker,
-    headline: b.headline,
-    stat: b.stat || "",
-    statLabel: b.statLabel || "",
-    bullets: b.bullets,
-    diagram: b.diagram,
-  }))
+  const sceneData = bp.beats.map((b, i) => {
+    // The poll card overlay (engagementPrompts) already shows the question and the
+    // A/B options. A separate scene headline would sit under the card, so drop it
+    // and keep the scene bullets identical to the card's options.
+    const isPollScene = i === pollIdx && Boolean(bp.poll)
+    return {
+      id: b.id,
+      kicker: b.kicker,
+      headline: isPollScene ? "" : b.headline,
+      stat: b.stat || "",
+      statLabel: b.statLabel || "",
+      bullets: isPollScene ? [...bp.poll!.options] : b.bullets,
+      diagram: b.diagram,
+    }
+  })
+  const pollPrompt =
+    bp.poll && pollIdx >= 0
+      ? `{ type: "poll", start: beats[${pollIdx}].start + 0.15, duration: Math.max(2.5, beats[${pollIdx}].dur - 0.4), text: ${JSON.stringify(bp.poll.question)}, options: ${JSON.stringify(bp.poll.options)} }`
+      : null
 
   return `// Auto-generated deterministic Canvas 2D video for ${bp.id}
 // Topic: ${bp.topic} | Format: ${bp.format ?? "explainer"} | Style: ${palette.id} | 100% pure function draw(ctx, W, H, t)
@@ -1696,7 +1707,8 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
     })
 
     // Visual diagram card
-    const cardTop = headTop + headLines.length * (headSize * 1.18) + (vp.vertical ? 34 : 24)
+    // Reserve at least one headline row so a headline-less scene (poll) keeps its panel clear of the overlay card
+    const cardTop = headTop + Math.max(1, headLines.length) * (headSize * 1.18) + (vp.vertical ? 34 : 24)
     const cardH = Math.round(vp.vertical ? (IS_AD ? 380 : 360) : 220)
     drawDiagram(ctx, scene, { x: sx, y: cardTop, w: sw, h: cardH }, enter, t, t - beat.start)
 
@@ -1727,6 +1739,8 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
     ctx.restore()
   }
 
+  ${pollPrompt ? `const POLL_PROMPT = ${pollPrompt}
+` : ""}
   const sharedMeta = {
     duration,
     fps: 60,
@@ -1743,11 +1757,7 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
         ? `series: ${JSON.stringify({ ...bp.series, cliffhangerSec: 2.6, showBadge: true })},`
         : ""
     }
-    ${
-      bp.poll && pollIdx >= 0
-        ? `engagementPrompts: [{ type: "poll", start: beats[${pollIdx}].start + 0.15, duration: Math.max(2.5, beats[${pollIdx}].dur - 0.4), text: ${JSON.stringify(bp.poll.question)}, options: ${JSON.stringify(bp.poll.options)}, position: "top" }],`
-        : ""
-    }
+    ${pollPrompt ? `engagementPrompts: [{ ...POLL_PROMPT, position: "top" }],` : ""}
     progressBar: {
       enabled: true,
       position: "top",
@@ -1758,7 +1768,11 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
 
   window.VIDEOS = window.VIDEOS || {}
   window.VIDEOS[ID] = { draw, width: 1280, height: 720, ...sharedMeta }
-  window.VIDEOS[ID + "-vertical"] = { draw, width: 1080, height: 1920, ...sharedMeta }
+  window.VIDEOS[ID + "-vertical"] = {
+    draw, width: 1080, height: 1920, ...sharedMeta,
+    ${pollPrompt ? `// Portrait: the bottom slot (y≈H*0.62) clears the scene panel and the captions
+    engagementPrompts: [{ ...POLL_PROMPT, position: "bottom" }],` : ""}
+  }
   window.VIDEOS[ID + "-square"] = { draw, width: 1080, height: 1080, ...sharedMeta }
 })()
 `
