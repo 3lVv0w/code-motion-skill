@@ -529,7 +529,13 @@ function extractTimingData(
   if (!existsSync(timingPath)) return null
   const code = readFileSync(timingPath, "utf8")
   const sandbox: { window: { TIMING?: Record<string, unknown> } } = { window: {} }
-  runInNewContext(code, sandbox, { filename: timingPath })
+  // timing.js is the project's own generated source: its beat start/end times are computed
+  // by code, so it has to run. It runs in an empty context with a timeout and no eval/wasm.
+  runInNewContext(code, sandbox, { // NOSONAR typescript:S1523: trusted project file, sandboxed above
+    filename: timingPath,
+    timeout: 1000,
+    contextCodeGeneration: { strings: false, wasm: false },
+  })
   const registry = sandbox.window.TIMING ?? {}
   type RawTimingRow = { id?: string; start?: number; end?: number; dur?: number; at?: number[] }
   const entry = (registry[id] ?? registry[baseId] ?? Object.values(registry)[0]) as
@@ -584,8 +590,8 @@ function parseVisualsMetadata(visualsPath: string, id: string): {
   const isVerticalId = /-vertical$/i.test(id)
   const isSquareId = /-square$/i.test(id)
   const defaults = {
-    width: isVerticalId ? 1080 : isSquareId ? 1080 : 1920,
-    height: isVerticalId ? 1920 : isSquareId ? 1080 : 1080,
+    width: isVerticalId || isSquareId ? 1080 : 1920,
+    height: isVerticalId ? 1920 : 1080,
     fps: 60,
     style: "code-motion",
   }
