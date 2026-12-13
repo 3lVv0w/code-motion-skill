@@ -717,6 +717,63 @@ describe("style modules", () => {
   })
 })
 
+describe("megacity-race data-chart demo", () => {
+  test("uses sourced UN figures, finds Delhi passing Tokyo near 2028, and draws every beat in 16:9 and 9:16", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/layout.js",
+      "src/style/data-chart.js",
+      "src/videos/megacity-race/timing.js",
+      "src/videos/megacity-race/visuals.js",
+      "src/videos/megacity-race/score.js",
+      "src/videos/megacity-race/vertical.js",
+    ])
+    const timing = w.TIMING["megacity-race"]
+    expect(timing.duration).toBeCloseTo(32, 5)
+    expect(timing.B.race.end).toBeGreaterThanOrEqual(timing.timeOfYear(2030))
+
+    // UN DESA WUP 2018 anchor values (millions)
+    expect(w.MEGACITY.Y2018.Tokyo).toBeCloseTo(37.468, 3)
+    expect(w.MEGACITY.Y2030.Delhi).toBeCloseTo(38.939, 3)
+
+    // Straight-line interpolation puts Delhi ahead of Tokyo between 2027 and 2029
+    expect(timing.delhiPassesAt).toBeGreaterThan(timing.timeOfYear(2027))
+    expect(timing.delhiPassesAt).toBeLessThan(timing.timeOfYear(2029))
+    expect(timing.swaps.length).toBeGreaterThan(3)
+    for (const s of timing.swaps) {
+      expect(s).toBeGreaterThanOrEqual(timing.B.race.start)
+      expect(s).toBeLessThanOrEqual(timing.B.race.end)
+    }
+    expect(w.MEGACITY.yearAt(timing.timeOfYear(2024.5))).toBeCloseTo(2024.5, 5)
+
+    expect(w.VIDEOS["megacity-race-vertical"].width).toBe(1080)
+    expect(w.VIDEOS["megacity-race-vertical"].height).toBe(1920)
+    expect(typeof w.VIDEOS["megacity-race-vertical"].score).toBe("function")
+
+    const wide = createMockCanvas2D(1280, 720)
+    const tall = createMockCanvas2D(1080, 1920)
+    for (const sampleT of [0, 1.2, 5, 12.4, 16.6, 19, 22, 24, 28, 31.9, 40]) {
+      w.VIDEOS["megacity-race"].draw(wide, 1280, 720, sampleT)
+      w.VIDEOS["megacity-race-vertical"].draw(tall, 1080, 1920, sampleT)
+    }
+
+    const played: Array<[string, number]> = []
+    const kit = {
+      play: (n: string, t: number) => played.push([n, t]),
+      music: () => {},
+      bed: () => {},
+      tone: () => {},
+      noise: () => {},
+    }
+    w.VIDEOS["megacity-race"].score(kit)
+    expect(played.some(([n, t]) => n === "success" && Math.abs(t - timing.delhiPassesAt) < 0.001)).toBe(true)
+    for (const [, t] of played) {
+      expect(t).toBeGreaterThanOrEqual(0)
+      expect(t).toBeLessThanOrEqual(timing.duration)
+    }
+  })
+})
+
 describe("hybrid map engine & suez-story demo", () => {
   test("decodes Natural Earth TopoJSON, resolves aliases, projects accurately, and interpolates log-zoom camera", () => {
     const w = loadBrowserScripts([

@@ -56,6 +56,10 @@ import "./suez-story/square.js"
 import "./asia-gdp-map/timing.js"
 import "./asia-gdp-map/visuals.js"
 import "./asia-gdp-map/score.js"
+import "./megacity-race/timing.js"
+import "./megacity-race/visuals.js"
+import "./megacity-race/score.js"
+import "./megacity-race/vertical.js"
 
 // Load optional gitignored local projects (root projects/index.ts) without failing on clean clones.
 declare const require:

@@ -113,8 +113,9 @@
 
   // ---------- keyframed data ----------
 
-  // frames: [{ t, values: { name: number } }] sorted by t. Returns values at time t (eased per segment).
-  function interpolateFrames(frames, t) {
+  // frames: [{ t, values: { name: number } }] sorted by t. Returns values at time t.
+  // Eased per segment by default; pass { ease: 'linear' } for an even pace (e.g. one year per second).
+  function interpolateFrames(frames, t, opts = {}) {
     if (!frames.length) return {}
     if (t <= frames[0].t) return { ...frames[0].values }
     const last = frames[frames.length - 1]
@@ -123,7 +124,8 @@
     while (i < frames.length - 2 && t >= frames[i + 1].t) i++
     const a = frames[i]
     const b = frames[i + 1]
-    const k = H.ease.inOut(H.clamp((t - a.t) / (b.t - a.t)))
+    const f = H.clamp((t - a.t) / (b.t - a.t))
+    const k = opts.ease === 'linear' ? f : H.ease.inOut(f)
     const out = {}
     const names = new Set([...Object.keys(a.values), ...Object.keys(b.values)])
     for (const n of names) out[n] = H.lerp(a.values[n] ?? 0, b.values[n] ?? 0, k)
@@ -141,7 +143,7 @@
   // `swap` is how long (seconds) a rank change takes once the order flips.
   function rankedRows(frames, t, opts = {}) {
     const swap = opts.swap ?? 0.45
-    const values = interpolateFrames(frames, t)
+    const values = interpolateFrames(frames, t, opts)
     const now = rankOf(values)
     const order = Object.keys(frames[0]?.values || values)
     for (const n of Object.keys(values)) if (!order.includes(n)) order.push(n)
@@ -149,7 +151,7 @@
       name,
       value: values[name],
       rank: now[name],
-      pos: slidePos(frames, t, name, swap),
+      pos: slidePos(frames, t, name, swap, opts),
       index: order.indexOf(name), // stable colour index, independent of rank
     }))
     rows.sort((a, b) => a.pos - b.pos)
@@ -157,11 +159,11 @@
   }
 
   // Average the rank over the trailing `swap` window: continuous, deterministic, settles on integers.
-  function slidePos(frames, t, name, swap) {
-    if (swap <= 0) return rankOf(interpolateFrames(frames, t))[name]
+  function slidePos(frames, t, name, swap, opts = {}) {
+    if (swap <= 0) return rankOf(interpolateFrames(frames, t, opts))[name]
     const N = 8
     let sum = 0
-    for (let i = 0; i < N; i++) sum += rankOf(interpolateFrames(frames, t - (swap * i) / (N - 1)))[name]
+    for (let i = 0; i < N; i++) sum += rankOf(interpolateFrames(frames, t - (swap * i) / (N - 1), opts))[name]
     return sum / N
   }
 
@@ -172,8 +174,12 @@
     const p = H.ease.out(H.clamp(prog))
     if (p <= 0) return
     const r = L.title
-    const size = opts.size || Math.round(r.h * (L.vertical ? 0.34 : 0.36))
+    let size = opts.size || Math.round(r.h * (L.vertical ? 0.34 : 0.36))
+    const subSize = Math.max(22, Math.round(size * 0.42))
     ctx.save()
+    ctx.font = `800 ${size}px "Inter", sans-serif`
+    const tw = ctx.measureText(text).width
+    if (tw > r.w) size = Math.max(24, Math.floor((size * r.w) / tw))
     ctx.beginPath()
     ctx.rect(r.x - 4, r.y, r.w + 8, r.h)
     ctx.clip()
@@ -185,7 +191,7 @@
     if (sub) {
       ctx.globalAlpha = H.smooth(0.4, 1, p)
       ctx.fillStyle = th.muted
-      ctx.font = `600 ${Math.max(22, Math.round(size * 0.42))}px "Inter", sans-serif`
+      ctx.font = `600 ${subSize}px "Inter", sans-serif`
       ctx.fillText(sub, r.x, r.y + size * 1.22, r.w)
     }
     ctx.restore()
@@ -241,6 +247,8 @@
   // Hairline value gridlines with tick labels; orientation 'x' (bar race) or 'y' (line chart).
   function valueAxis(ctx, rect, scale, opts = {}) {
     const th = theme(opts)
+    const base = opts.axisFormat || opts.format || { compact: true }
+    const fmt = opts.axisFormat ? base : { ...base, decimals: Number.isInteger(scale.step) ? 0 : base.decimals }
     const horizontal = (opts.orientation || 'y') === 'x'
     ctx.save()
     ctx.strokeStyle = th.grid
@@ -257,7 +265,7 @@
         ctx.stroke()
         ctx.textAlign = 'center'
         ctx.textBaseline = 'bottom'
-        ctx.fillText(formatValue(v, opts.format || { compact: true }), x, rect.y - 6)
+        ctx.fillText(formatValue(v, fmt), x, rect.y - 6)
       } else {
         const y = rect.y + rect.h - f * rect.h
         ctx.moveTo(rect.x, y)
@@ -265,7 +273,7 @@
         ctx.stroke()
         ctx.textAlign = 'left'
         ctx.textBaseline = 'bottom'
-        ctx.fillText(formatValue(v, opts.format || { compact: true }), rect.x, y - 4)
+        ctx.fillText(formatValue(v, fmt), rect.x, y - 4)
       }
     }
     ctx.restore()
@@ -285,7 +293,9 @@
     const tick = opts.size || Math.max(20, Math.round(rect.w * (tall ? 0.03 : 0.022)))
     const labelW = Math.round(rect.w * (opts.labelRatio ?? (tall ? 0.3 : 0.22)))
     const head = tick + 12
-    const plot = { x: rect.x + labelW, y: rect.y + head, w: rect.w - labelW - Math.round(rect.w * (tall ? 0.17 : 0.12)), h: rect.h - head }
+    const periodSize = Math.round(Math.min(rect.h * 0.14, rect.w * (tall ? 0.18 : 0.13)))
+    const band = opts.period && tall ? Math.round(periodSize * 1.15) : 0
+    const plot = { x: rect.x + labelW, y: rect.y + head, w: rect.w - labelW - Math.round(rect.w * (tall ? 0.17 : 0.12)), h: rect.h - head - band }
     const rowH = plot.h / top
     const barH = rowH * (tall ? 0.6 : 0.7)
     if (opts.axis !== false) valueAxis(ctx, plot, scale, { ...opts, size: tick, orientation: 'x' })
@@ -295,8 +305,8 @@
       const label = typeof opts.period === 'function' ? opts.period(t) : String(opts.period)
       ctx.save()
       ctx.fillStyle = th.muted
-      ctx.globalAlpha = 0.55
-      ctx.font = `800 ${Math.round(Math.min(rect.h * 0.14, rect.w * 0.13))}px "Inter", sans-serif`
+      ctx.globalAlpha = tall ? 0.8 : 0.55
+      ctx.font = `800 ${periodSize}px "Inter", sans-serif`
       ctx.textAlign = 'right'
       ctx.textBaseline = 'bottom'
       ctx.fillText(label, rect.x + rect.w, rect.y + rect.h)
