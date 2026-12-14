@@ -126,9 +126,19 @@
   }
 
   function formatCount(n) {
-    return Math.round(n)
-      .toString()
-      .replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    const r = Math.round(n)
+    const digits = String(Math.abs(r))
+    let out = ''
+    for (let i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 === 0) out += ','
+      out += digits[i]
+    }
+    return (r < 0 ? '-' : '') + out
+  }
+
+  // Year tick label: 1969, or 500 BCE for negative years.
+  function yearLabel(y) {
+    return y < 0 ? `${-y} BCE` : String(y)
   }
 
   // ---------- range and mapping ----------
@@ -180,7 +190,7 @@
     const p = H.ease.out(H.clamp(prog))
     if (p <= 0) return
     const r = L.title
-    let size = opts.size || Math.round(r.h * (L.vertical ? 0.36 : 0.36))
+    let size = opts.size || Math.round(r.h * 0.36)
     const subSize = Math.max(22, Math.round(size * 0.42))
     ctx.save()
     ctx.font = `800 ${size}px "Inter", sans-serif`
@@ -251,42 +261,40 @@
     ctx.fillStyle = th.muted
     ctx.strokeStyle = th.ink
     ctx.lineWidth = 2
+    // Vertical labels sit clear of the era band and its rotated label, just left of the rule.
+    const m = eventMetrics(track, { size: opts.eventSize })
+    const labelX = track.x - m.size * 0.6 - Math.max(14, m.size * 0.62) - 18
+    const format = opts.format || yearLabel
     for (let y = Math.ceil(y0 / step) * step; y <= y1 + 1e-9; y += step) {
       const at = posOf(track, rg, y)
-      const f = horiz ? (at - track.x) / len : (at - track.y) / len
+      const f = ((horiz ? at - track.x : at - track.y)) / len
       if (f < -0.001 || f > p + 0.001) continue
-      const a = H.smooth(0, 0.04, p - f)
-      ctx.globalAlpha = a
-      ctx.beginPath()
-      if (horiz) {
-        ctx.moveTo(at, track.y - 7)
-        ctx.lineTo(at, track.y + 7)
-      } else {
-        ctx.moveTo(track.x - 7, at)
-        ctx.lineTo(track.x + 7, at)
-      }
-      ctx.stroke()
-      const label = opts.format ? opts.format(y) : y < 0 ? `${-y} BCE` : String(y)
-      if (horiz) {
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
-        ctx.fillText(label, at, track.y + 14)
-      } else {
-        // Clear of the era band and its rotated label, which sit just left of the rule.
-        const m = eventMetrics(track, { size: opts.eventSize })
-        ctx.textAlign = 'right'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(label, track.x - m.size * 0.6 - Math.max(14, m.size * 0.62) - 18, at)
-      }
+      ctx.globalAlpha = H.smooth(0, 0.04, p - f)
+      drawTick(ctx, track, at, format(y), horiz, labelX)
       ticks.push({ year: y, at })
     }
     ctx.restore()
     return ticks
   }
 
+  function drawTick(ctx, track, at, label, horiz, labelX) {
+    ctx.beginPath()
+    if (horiz) {
+      ctx.moveTo(at, track.y - 7)
+      ctx.lineTo(at, track.y + 7)
+    } else {
+      ctx.moveTo(track.x - 7, at)
+      ctx.lineTo(track.x + 7, at)
+    }
+    ctx.stroke()
+    ctx.textAlign = horiz ? 'center' : 'right'
+    ctx.textBaseline = horiz ? 'top' : 'middle'
+    if (horiz) ctx.fillText(label, at, track.y + 14)
+    else ctx.fillText(label, labelX, at)
+  }
+
   // Shaded eras behind the rule: [{ from, to, label, color }].
   function eras(ctx, track, rg, list, prog = 1, opts = {}) {
-    const th = theme(opts)
     const p = H.clamp(prog)
     if (p <= 0) return
     const horiz = !!track.w
@@ -383,27 +391,35 @@
     sorted.forEach((e, k) => {
       e.at = posDay(track, rg, e.day)
       e.blockH = m.size * (e.sub ? 3.3 : 2.2)
-      if (m.horiz) {
-        e.side = e.side || (k % 2 ? 'b' : 'a')
-        const x = H.clamp(e.at - m.cardW * 0.15, track.x, track.x + track.w - m.cardW)
-        let lane = lastEnd[e.side][0] > x ? 1 : 0
-        if (lane === 1 && lastEnd[e.side][1] > x) lane = lastEnd[e.side][1] < lastEnd[e.side][0] ? 1 : 0
-        lastEnd[e.side][lane] = x + m.cardW + m.size * 0.4
-        e.lane = lane
-        e.x = x
-        const out = (e.side === 'b' ? m.stem + m.ticks : Math.max(m.stem, m.eraClear)) + lane * (m.size * 3.3 + m.size * 0.5)
-        e.stemLen = out
-        e.y = e.side === 'b' ? track.y + out : track.y - out - e.blockH
-      } else {
-        e.side = 'a'
-        e.lane = 0
-        e.x = track.x + m.stem + m.size * 0.5
-        e.y = Math.max(e.at - m.size * 1.05, lastBottom + m.size * 0.45)
-        lastBottom = e.y + e.blockH
-        e.stemLen = m.stem
-      }
+      if (m.horiz) placeAcross(track, e, k, m, lastEnd)
+      else lastBottom = placeDown(track, e, m, lastBottom)
     })
     return sorted
+  }
+
+  // 16:9 card: pick a side and lane; lastEnd[side][lane] is the right edge of the last card there.
+  function placeAcross(track, e, k, m, lastEnd) {
+    e.side = e.side || (k % 2 ? 'b' : 'a')
+    const ends = lastEnd[e.side]
+    const x = H.clamp(e.at - m.cardW * 0.15, track.x, track.x + track.w - m.cardW)
+    let lane = 0
+    if (ends[0] > x) lane = ends[1] > x && ends[1] >= ends[0] ? 0 : 1
+    ends[lane] = x + m.cardW + m.size * 0.4
+    e.lane = lane
+    e.x = x
+    const base = e.side === 'b' ? m.stem + m.ticks : Math.max(m.stem, m.eraClear)
+    e.stemLen = base + lane * m.size * 3.8
+    e.y = e.side === 'b' ? track.y + e.stemLen : track.y - e.stemLen - e.blockH
+  }
+
+  // 9:16 card: to the right of the rule, pushed below the previous card. Returns the new bottom.
+  function placeDown(track, e, m, lastBottom) {
+    e.side = 'a'
+    e.lane = 0
+    e.x = track.x + m.stem + m.size * 0.5
+    e.y = Math.max(e.at - m.size * 1.05, lastBottom + m.size * 0.45)
+    e.stemLen = m.stem
+    return e.y + e.blockH
   }
 
   function drawEventStem(ctx, track, e, m, stemP) {
@@ -428,8 +444,9 @@
   function drawEventCard(ctx, e, m, th, cardP, opts) {
     const s = m.size
     const nudge = (1 - cardP) * s * 0.6
+    const dir = e.side === 'b' ? 1 : -1
     const x = m.horiz ? e.x : e.x + nudge
-    const y = m.horiz ? e.y + (e.side === 'b' ? nudge : -nudge) : e.y
+    const y = m.horiz ? e.y + dir * nudge : e.y
     ctx.globalAlpha = cardP
     ctx.textAlign = 'left'
     ctx.textBaseline = 'top'
@@ -506,7 +523,8 @@
     const groupGap = opts.groups === false ? 0 : size * 0.22
     const groups = Math.floor((digits - 1) / 3)
     const totalW = digits * cw + (digits - 1) * gap + groups * groupGap
-    let left = opts.align === 'left' ? x : opts.align === 'right' ? x - totalW : x - totalW / 2
+    const anchor = { left: 0, right: 1 }[opts.align] ?? 0.5
+    let left = x - totalW * anchor
     const top = y - size
     ctx.save()
     ctx.font = `700 ${size}px "Oswald", "Inter", sans-serif`
@@ -619,13 +637,15 @@
       const max = Math.max(Math.abs(a), Math.abs(b)) || 1
       const start = 0.2 + (i / Math.max(1, rows.length)) * 0.55
       const rp = H.ease.out(H.clamp((p - start) / 0.25))
-      const winner = a === b ? null : (a > b) !== !!row.lowerWins ? 'left' : 'right'
+      let winner = null
+      if (a !== b) winner = (a > b) !== !!row.lowerWins ? 'left' : 'right'
       results.push({ key: row.key, winner })
       if (rp <= 0) return
       const y = rect.y + head + i * rowH
       const barY = y + rowH * 0.5
       const barH = Math.max(6, rowH * 0.16)
       const fmt = row.format || ((v) => formatCount(v))
+      const loserFill = th.dark ? 'rgba(241,236,226,0.22)' : 'rgba(28,27,25,0.18)'
       // Row label centred over the spine.
       ctx.globalAlpha = rp
       ctx.fillStyle = th.muted
@@ -635,7 +655,7 @@
       ctx.fillText(row.label.toUpperCase(), cx, barY - barH - size * 0.25, rect.w * 0.5)
       const draw = (val, side, col, won) => {
         const w = (Math.abs(val) / max) * (half - size * 3.6) * rp
-        ctx.fillStyle = won ? col : th.dark ? 'rgba(241,236,226,0.22)' : 'rgba(28,27,25,0.18)'
+        ctx.fillStyle = won ? col : loserFill
         ctx.beginPath()
         if (side < 0) ctx.roundRect(cx - 4 - w, barY - barH / 2, w, barH, 3)
         else ctx.roundRect(cx + 4, barY - barH / 2, w, barH, 3)

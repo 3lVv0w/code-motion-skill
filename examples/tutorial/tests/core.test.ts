@@ -278,7 +278,7 @@ describe("style modules", () => {
   test("all 31 style modules and STYLE_CATALOG register cleanly", () => {
     const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
     expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
-    expect(w.STYLE_CATALOG.length).toBe(31)
+    expect(w.STYLE_CATALOG).toHaveLength(31)
 
     const galleryHtml = readFileSync(join(root, "style-gallery.html"), "utf8")
     const ids = new Set<string>()
@@ -681,6 +681,8 @@ describe("style modules", () => {
     expect(T.formatDate(T.toDay("1969-07-20"), "month")).toBe("Jul 1969")
     expect(T.formatDate(T.toDay("1969-07-20"))).toBe("1969")
     expect(T.formatCount(1234567)).toBe("1,234,567")
+    expect(T.formatCount(-999.6)).toBe("-1,000")
+    expect(T.formatCount(42)).toBe("42")
     expect(() => T.toDay("July 1969")).toThrow()
     expect([1, 2, 5, 10, 20, 25, 50].includes(T.yearStep(70))).toBe(true)
     expect(T.yearStep(70)).toBe(10)
@@ -716,7 +718,7 @@ describe("style modules", () => {
       expect(T.axis(c2, L2.track, full, 1).length).toBeGreaterThan(4)
       const cards = T.events(c2, L2.track, full, tlEvents, 2025)
       // Every event is shown once the playhead has passed it, and cards stay inside the body
-      expect(cards.length).toBe(tlEvents.length)
+      expect(cards).toHaveLength(tlEvents.length)
       for (const c of cards) {
         expect(c.y).toBeGreaterThanOrEqual(L2.body.y - 1)
         expect(c.y + c.h).toBeLessThanOrEqual(L2.body.y + L2.body.h + 1)
@@ -737,10 +739,10 @@ describe("style modules", () => {
       T.finish(c2, w2, h2, 1)
     }
     // Before the playhead reaches an event it is hidden; just after, it is appearing
-    expect(T.events(ctx, tlL.track, full, tlEvents, 1957.5).length).toBe(0)
-    expect(T.events(ctx, tlL.track, full, tlEvents, 1958).length).toBe(1)
+    expect(T.events(ctx, tlL.track, full, tlEvents, 1957.5)).toHaveLength(0)
+    expect(T.events(ctx, tlL.track, full, tlEvents, 1958)).toHaveLength(1)
     const cues = T.eventTimes(tlEvents, 1955, 2025, 2, 9)
-    expect(cues.length).toBe(tlEvents.length)
+    expect(cues).toHaveLength(tlEvents.length)
     expect(cues[0].label).toBe("Sputnik 1")
     expect(cues[0].at).toBeGreaterThan(2)
     expect(cues[5].at).toBeLessThan(9)
