@@ -1242,7 +1242,10 @@
     const maxW = L.safe.w - 16
     const PILL_H = 1.9 // pill height as a multiple of the font size
     const room = L.safe.bottom - 4 - y0
-    let sz = Math.min(L.vertical ? 30 : L.square ? 24 : 22, Math.floor(room / PILL_H))
+    let baseSize = 22
+    if (L.vertical) baseSize = 30
+    else if (L.square) baseSize = 24
+    let sz = Math.min(baseSize, Math.floor(room / PILL_H))
     if (sz < 18) return y0
     const mainText = `${label} ${handle}`
     const subSz = () => Math.round(sz * 0.72)
