@@ -620,6 +620,16 @@ describe("style modules", () => {
     w.PARABLE.header(ctx, 640, 360, null, { sign: "leo", title: "LEO" })
     w.PARABLE.thesisReveal(ctx, 640, 360, null, [{ text: "TOO PROUD TO ASK.", at: 0 }], 1)
     w.PARABLE.curvedArrow(ctx, 420, 300, 320, 330, 220, 310, 1)
+    // Follow CTA: hidden before `at` / without a handle, drawn when it fits, skipped when it would cross safe.bottom
+    const vL = w.PARABLE.stageLayout(1080, 1920)
+    expect(w.PARABLE.followCta(ctx, 1080, 1920, vL, 1, { handle: "@chan", at: 2, y: 1480 })).toBe(1480)
+    expect(w.PARABLE.followCta(ctx, 1080, 1920, vL, 3, { at: 2, y: 1480 })).toBe(1480)
+    const ctaBottom = w.PARABLE.followCta(ctx, 1080, 1920, vL, 3, { handle: "@chan", at: 2, y: 1480 })
+    expect(ctaBottom).toBeGreaterThan(1480)
+    expect(ctaBottom).toBeLessThanOrEqual(vL.safe.bottom)
+    expect(w.PARABLE.followCta(ctx, 1080, 1920, vL, 3, { handle: "@chan", at: 2, y: vL.safe.bottom - 20 })).toBe(
+      vL.safe.bottom - 20
+    )
     w.PARABLE.finish(ctx, 640, 360, 1)
 
     // Data Chart / Leaderboard (bar race, leaderboard, line chart, hero stat)

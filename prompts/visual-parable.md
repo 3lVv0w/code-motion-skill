@@ -6,11 +6,13 @@ MY CONTENT:
 STORYBOARD FIRST: before building the animation, make a VISUAL storyboard and wait for my OK.
 - One HTML page (or artifact) with a grid of panels, one per beat (6–8 beats over ~24–30 seconds). Draw each panel using `window.H` and `window.PARABLE` (`stageLayout`, `beginStage`, `nightSky`, `twoTierSlope`, `rain`, `boulder`, `rope`, `character`, `endStage`, `header`, `thesisReveal`, `curvedArrow`).
 - Under each panel: beat number, start/end time, camera scale (`medium` / `close-up` / `wide two-tier`), character pose & expression state, aura level (`0..1`), weather intensity, exact late-reveal text (only in the final 20% of runtime), and musical/Foley cues.
+- The last panel must show the follow CTA pill under the curved arrow (see FOLLOW CTA below).
 - Do **not** add voiceover unless explicitly requested — this format is **wordless pantomime carried by expressive music + rain/Foley sound design** (not silent!).
 
 WHAT TO BUILD
 - Pure deterministic `draw(ctx, W, H, t)` (seeded `H.rng` only, never `Math.random()`), native 9:16 vertical (`1080×1920`, 60 fps) with adaptive 1:1 and 16:9 support.
 - **80/20 Visual-First Rule:** Zero story captions for the first ~80% of the video — only the persistent top series header (`handle` + vector zodiac/archetype glyph + bold title). Crystallize the emotional paradox with a 3-line typographic punchline cascade + glowing hand-drawn curved arrow CTA in the final ~5 seconds.
+- **Follow CTA (mandatory):** end on `PARABLE.followCta(...)` — a gold pill reading `ติดตาม <channel handle> · ราศีถัดไปมาพรุ่งนี้ ✨` (`--lang en`: `Follow <handle> · your sign is next ✨`) that lands just under the curved arrow and **holds for at least 2.5 s before the video ends**. Give the final `thesis` beat a 4th timing item for it (~0.6 s after the arrow) and size the beat so the CTA stays up ≥2.5 s. Keep the built-in brand overlay CTA off (`brand.showCta: false`): in 9:16 it sits top-center on the series header. Why: single-sign parables held ~81% of viewers but converted zero followers without it.
 - Shared timing table (`timing.js`) so `visuals.js` and `score.js` lock facial snaps, weather shifts, camera cuts, and musical swells to the exact same timestamps.
 - Fonts (self-hosted in `examples/tutorial/public/fonts/fonts.css`): `Inter` (600/800) for English titles & punchlines, `Kanit` (600/800) for Thai titles & punchlines. Always render Thai strings whole (never character-sliced).
 
@@ -37,6 +39,7 @@ ENGINE API (`window.PARABLE`)
 - `header(ctx, W, H, layout, opts)` — persistent top series header (`handle`, vector glyph, bold title, optional subtitle)
 - `thesisReveal(ctx, W, H, layout, lines, t, opts)` — late-reveal bottom typographic cascade (Thai + English safe-width auto-fit)
 - `curvedArrow(ctx, x0, y0, cx, cy, x1, y1, prog, opts)` — glowing hand-drawn trim-path arrow CTA
+- `followCta(ctx, W, H, layout, t, { handle, at, y, lang, label?, teaser?, accent? })` — follow pill under the arrow; pass `y` = the arrow's visible bottom + ~12 px. It shrinks to fit above `layout.safe.bottom` and is skipped (never overlaps) when there is no room, as in 1:1 / 16:9 with a 3-line thesis
 - `scoreParable(k, opts)` — complete emotional felt-piano/strings + dynamic rain bed + Foley cue scheduler
 
 SOUND PALETTE (`window.SOUND` — NOT Silent!)
