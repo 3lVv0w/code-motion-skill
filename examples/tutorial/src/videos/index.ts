@@ -61,6 +61,10 @@ import "./megacity-race/timing.js"
 import "./megacity-race/visuals.js"
 import "./megacity-race/score.js"
 import "./megacity-race/vertical.js"
+import "./orbit-firsts/timing.js"
+import "./orbit-firsts/visuals.js"
+import "./orbit-firsts/score.js"
+import "./orbit-firsts/vertical.js"
 
 // Load optional gitignored local projects (root projects/index.ts) without failing on clean clones.
 declare const require:

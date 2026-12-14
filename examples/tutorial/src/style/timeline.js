@@ -548,8 +548,9 @@
       ctx.clip()
       ctx.fillStyle = opts.color || th.ink
       const mid = top + size * 0.6
-      ctx.fillText(String(base), left + cw / 2, mid - frac * size * 1.18)
-      ctx.fillText(String((base + 1) % 10), left + cw / 2, mid + (1 - frac) * size * 1.18)
+      // Only a rolling column draws the incoming digit, so a settled counter has no hidden text.
+      if (frac < 1) ctx.fillText(String(base), left + cw / 2, mid - frac * size * 1.18)
+      if (frac > 0) ctx.fillText(String((base + 1) % 10), left + cw / 2, mid + (1 - frac) * size * 1.18)
       ctx.restore()
       left += cw + gap
       if (i > 0 && i % 3 === 0) left += groupGap
