@@ -109,9 +109,27 @@ export async function fetchYouTubeVideoAnalytics(
   }).toString()
   const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${bearer}` } })
   if (!res.ok) {
-    throw new Error(`YouTube Analytics request failed (HTTP ${res.status}).`)
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+    throw new YouTubeAnalyticsError(res.status, body.error?.message)
   }
   return parseYouTubeAnalyticsReport(await res.json())
+}
+
+export class YouTubeAnalyticsError extends Error {
+  constructor(
+    readonly status: number,
+    googleMessage?: string
+  ) {
+    super(`YouTube Analytics request failed (HTTP ${status}${googleMessage ? `: ${googleMessage}` : ""}).`)
+    this.name = "YouTubeAnalyticsError"
+  }
+}
+
+/** User-facing warning for a failed Analytics call; only token errors (401) suggest re-authorizing. */
+export function describeAnalyticsFailure(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  const hint = err instanceof YouTubeAnalyticsError && err.status === 401 ? ` ${YOUTUBE_REAUTH_HINT}` : ""
+  return `${msg} Retention data was not updated.${hint}`
 }
 
 export function parseYouTubeAnalyticsReport(report: unknown): Map<string, YouTubeVideoAnalytics> {
@@ -908,7 +926,6 @@ async function loadVideoAnalytics(
   try {
     return { data: await fetchYouTubeVideoAnalytics(bearer, day(earliest), day(Date.now())) }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { data: new Map(), warning: `${msg} Retention data was not updated. ${YOUTUBE_REAUTH_HINT}` }
+    return { data: new Map(), warning: describeAnalyticsFailure(err) }
   }
 }

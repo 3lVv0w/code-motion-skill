@@ -3,6 +3,8 @@ import type { MetricSnapshot } from "../lib/types"
 import { viewsAtAge } from "../lib/velocity"
 import {
   buildSubscriberHistory,
+  describeAnalyticsFailure,
+  YouTubeAnalyticsError,
   parseIsoDurationSec,
   parseYouTubeAnalyticsReport,
 } from "../lib/youtube"
@@ -126,5 +128,14 @@ describe("resolveYouTubeTokenPath", () => {
       if (prev === undefined) delete process.env.REMOTION_YOUTUBE_CHANNEL
       else process.env.REMOTION_YOUTUBE_CHANNEL = prev
     }
+  })
+})
+
+describe("describeAnalyticsFailure", () => {
+  test("passes Google's reason through and suggests re-auth only for 401", () => {
+    const disabled = describeAnalyticsFailure(new YouTubeAnalyticsError(403, "YouTube Analytics API has not been used in project 1"))
+    expect(disabled).toContain("HTTP 403: YouTube Analytics API has not been used")
+    expect(disabled).not.toContain("re-authorize")
+    expect(describeAnalyticsFailure(new YouTubeAnalyticsError(401))).toContain("re-authorize")
   })
 })
