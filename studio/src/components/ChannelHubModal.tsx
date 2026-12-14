@@ -527,6 +527,26 @@ export function ChannelHubModal({
             </div>
           )}
 
+          {current.warning && (
+            <div
+              role="status"
+              style={{
+                padding: "10px 12px",
+                background: "var(--bg-inset)",
+                border: "1px solid rgba(255, 176, 32, 0.38)",
+                borderRadius: 2,
+                fontSize: 11,
+                color: "var(--ink-secondary)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+              }}
+            >
+              <strong style={{ color: "var(--accent-amber)" }}>Limited {meta.name} sync</strong>
+              <div>{current.warning}</div>
+            </div>
+          )}
+
           {/* Quick-Add Post / Reel URL (especially handy for TikTok oEmbed, IG Reels, FB Reels) */}
           {platform !== "yt" && (
             <form

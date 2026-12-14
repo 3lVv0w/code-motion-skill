@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, extname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path"
+import { resolveYouTubeTokenPath } from "./metrics"
 import { getContentType } from "./mime"
 import { isSafeProjectId } from "./scanner"
 import { isPrivateOrLoopbackHost, isSafeHttpUrl } from "./server-helpers"
@@ -1103,7 +1104,8 @@ export function buildIntegrationChecks(
   const cloudConfigured = isCloudSyncConfigured(repoRoot, studioData.settings.cloudSync)
   const cloudCreds = getCloudCredentialsStatus(repoRoot)
   const tutorialDir = join(repoRoot, "examples", "tutorial")
-  const hasYtToken = existsSync(join(tutorialDir, ".youtube-token.json"))
+  const ytTokenPath = resolveYouTubeTokenPath(repoRoot)
+  const hasYtToken = existsSync(ytTokenPath)
   const hasTtToken = existsSync(join(tutorialDir, ".tiktok-token.json"))
 
   const aipassKey = hasEnv("AIPASS_API_KEY", "TH_AI_PASSPORT_API_KEY")
@@ -1177,7 +1179,7 @@ export function buildIntegrationChecks(
       group: "social",
       label: "YouTube Data API / OAuth",
       configured: Boolean(ytKey || hasYtToken),
-      source: hasYtToken ? ".youtube-token.json" : ytKey ?? "public-rss",
+      source: hasYtToken ? basename(ytTokenPath) : ytKey ?? "public-rss",
       detail: ytKey || hasYtToken ? "Live stats sync & uploads ready" : "Public RSS fallback active; set YOUTUBE_API_KEY for full stats",
     },
     {

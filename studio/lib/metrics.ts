@@ -62,10 +62,39 @@ export function extractYouTubeVideoId(input: string): string | null {
   return m?.[1] ?? null
 }
 
-export async function getYouTubeApiAuth(repoRoot: string): Promise<{ apiKey?: string; bearer?: string }> {
-  loadWorkspaceEnv(repoRoot)
+/**
+ * OAuth token file for the active YouTube channel profile. Mirrors the naming used by
+ * examples/tutorial/scripts/youtube-meta.ts (`REMOTION_YOUTUBE_CHANNEL` → `.youtube-token.<id>.json`),
+ * falling back to the legacy `.youtube-token.json` when no profile token exists yet.
+ * Call after loadWorkspaceEnv so the profile variable is set.
+ */
+export function resolveYouTubeTokenPath(repoRoot: string): string {
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  const tokenPath = join(tutorialRoot, ".youtube-token.json")
+  const legacy = join(tutorialRoot, ".youtube-token.json")
+  const raw = (process.env.REMOTION_YOUTUBE_CHANNEL ?? "").trim().toLowerCase().replace(/^@+/, "")
+  if (!raw || ["default", "legacy", "main", "primary"].includes(raw)) return legacy
+  if (raw.includes("..") || raw.includes("/") || raw.includes("\\")) return legacy
+  const slug = raw.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-").replace(/^-+|-+$/g, "")
+  if (!slug) return legacy
+  const profilePath = join(tutorialRoot, `.youtube-token.${slug}.json`)
+  return existsSync(profilePath) ? profilePath : legacy
+}
+
+export interface YouTubeApiAuth {
+  apiKey?: string
+  bearer?: string
+  /** Why a saved OAuth token could not be used; private data (Analytics, retention) is unavailable. */
+  authWarning?: string
+}
+
+export const YOUTUBE_REAUTH_HINT =
+  "Run `bun run upload:yt --auth-only` in examples/tutorial to re-authorize YouTube."
+
+export async function getYouTubeApiAuth(repoRoot: string): Promise<YouTubeApiAuth> {
+  loadWorkspaceEnv(repoRoot)
+  let authWarning: string | undefined
+  const tutorialRoot = join(repoRoot, "examples", "tutorial")
+  const tokenPath = resolveYouTubeTokenPath(repoRoot)
 
   if (existsSync(tokenPath)) {
     try {
@@ -107,15 +136,22 @@ export async function getYouTubeApiAuth(repoRoot: string): Promise<{ apiKey?: st
           } catch {}
           return { bearer: fresh.access_token }
         }
+        const body = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }
+        const reason = (body.error_description || body.error || `HTTP ${res.status}`).replace(/\.$/, "")
+        authWarning = `YouTube OAuth token refresh failed (${reason}). ${YOUTUBE_REAUTH_HINT}`
+      } else if (!tokenData.refresh_token) {
+        authWarning = `YouTube OAuth token expired and has no refresh token. ${YOUTUBE_REAUTH_HINT}`
+      } else {
+        authWarning = `YouTube OAuth client credentials missing (YOUTUBE_CLIENT_ID / client_secrets.json). ${YOUTUBE_REAUTH_HINT}`
       }
-    } catch {
-      // Fall back to API key
+    } catch (err) {
+      authWarning = `YouTube OAuth token unusable (${err instanceof Error ? err.message : String(err)}). ${YOUTUBE_REAUTH_HINT}`
     }
   }
 
   const apiKey = process.env.YOUTUBE_API_KEY
-  if (apiKey) return { apiKey }
-  return {}
+  if (apiKey) return { apiKey, authWarning }
+  return { authWarning }
 }
 
 export async function fetchYouTubeVideoStats(

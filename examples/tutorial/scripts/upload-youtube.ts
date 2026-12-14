@@ -184,6 +184,8 @@ async function getValidAccessToken(channelArg?: string): Promise<string> {
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
     "https://www.googleapis.com/auth/youtube.force-ssl",
+    // Lets Code Motion Studio read per-video retention (average view duration / %).
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
   ]
   const state = randomBytes(16).toString("hex")
   const authUrl =

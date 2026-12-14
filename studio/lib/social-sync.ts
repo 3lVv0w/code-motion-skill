@@ -7,7 +7,7 @@ import {
   parseTikTokScopes,
   readTikTokTokenFile,
 } from "../../examples/tutorial/scripts/tiktok-auth"
-import { loadWorkspaceEnv } from "./metrics"
+import { loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
 import { isSafeHttpUrl } from "./server-helpers"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
@@ -35,7 +35,7 @@ export function getPlatformDefaults(
   setupHint: string
 } {
   loadWorkspaceEnv(repoRoot)
-  const ytTokenExists = existsSync(join(repoRoot, "examples", "tutorial", ".youtube-token.json"))
+  const ytTokenExists = existsSync(resolveYouTubeTokenPath(repoRoot))
 
   switch (platform) {
     case "yt": {
@@ -184,6 +184,7 @@ export function getAllChannelSyncStates(
         missingEnvKeys: def.missingEnvKeys,
         setupHint: def.setupHint,
         error: yt.error,
+        warning: yt.authWarning,
         posts: yt.videos.map((v) => ({
           platform: "yt",
           externalId: v.videoId,
@@ -193,6 +194,9 @@ export function getAllChannelSyncStates(
           thumbnailUrl: v.thumbnailUrl,
           publishedAt: v.publishedAt,
           isShort: v.isShort,
+          durationSec: v.durationSec,
+          language: v.language,
+          avgWatchPercent: v.avgWatchPercent,
           views: v.views,
           likes: v.likes,
           comments: v.comments,
@@ -228,6 +232,7 @@ export function getAllChannelSyncStates(
       missingEnvKeys: def.missingEnvKeys,
       setupHint: def.setupHint,
       error: saved?.error,
+      warning: saved?.warning,
       posts: saved?.posts ?? [],
       followerHistory: saved?.followerHistory ?? [],
     }
@@ -753,6 +758,7 @@ export async function syncSocialChannel(
       apiConfigured: def.apiConfigured,
       missingEnvKeys: def.missingEnvKeys,
       setupHint: def.setupHint,
+      warning: ytRes.sync.authWarning,
       posts: ytRes.sync.videos.map((v) => ({
         platform: "yt",
         externalId: v.videoId,
@@ -762,6 +768,9 @@ export async function syncSocialChannel(
         thumbnailUrl: v.thumbnailUrl,
         publishedAt: v.publishedAt,
         isShort: v.isShort,
+        durationSec: v.durationSec,
+        language: v.language,
+        avgWatchPercent: v.avgWatchPercent,
         views: v.views,
         likes: v.likes,
         comments: v.comments,
