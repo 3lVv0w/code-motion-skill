@@ -12,22 +12,7 @@
     { id: 'outro', len: 3.4, label: 'TODAY' },
   ]
 
-  const r6 = (x) => Math.round(x * 1e6) / 1e6
-  const layout = () => {
-    let cur = 0
-    for (const b of beats) {
-      b.start = r6(cur)
-      b.end = cur = r6(cur + b.len)
-    }
-    return cur
-  }
-
-  const B = Object.fromEntries(beats.map((b) => [b.id, b]))
-  const timing = { beats, B, duration: layout() }
-  timing.shift = (id, dt) => {
-    B[id].len = r6(B[id].len + dt)
-    timing.duration = layout()
-  }
+  const timing = window.BEATS.table(beats)
 
   window.TIMING = window.TIMING || {}
   window.TIMING['suez-story'] = timing

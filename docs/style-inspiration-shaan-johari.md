@@ -3,6 +3,7 @@
 **Source:** https://ruby-cotija-fb5.notion.site/Animation-styles-you-can-build-with-Claude-or-Codex-3fa28691eca3814ebb34c73a7cc261bf
 **Author:** Shaan Johari ([@viashaan](https://www.instagram.com/viashaan)) — all card content, prompts and hex palettes belong to the author.
 **Indexed:** 2026-12-12 (the page grows; new parts are added at the top)
+**Coverage last updated:** 2026-12-14 (`timeline` engine and its example video)
 
 This file is an **index and gap map only**. It does not copy the author's prompts or recipes —
 open the source card when you want the full look (palette, fonts, texture, motion, "never" list,
@@ -31,6 +32,8 @@ Useful as a lint-style addendum to any of our prompts:
 
 Legend: **✓ engine** = an existing style id covers it closely · **~ partial** = an existing id is
 in the same family · **— gap** = no engine yet (candidate).
+
+Parts 1–3 (the 28 single-card styles): **10 ✓ · 11 ~ · 7 gaps**.
 
 ### Part 1
 | # | Card | Coverage |
@@ -82,8 +85,9 @@ Red Relief (~ `editorial-map`), Ink Doodle (~ `whiteboard`), Deep Time (gap),
 Neon Silhouette (~ `synthwave`), POV Doodle (~ `whiteboard`), Blue Grid (~ `blueprint`).
 
 ### Part 6 — Black Friday shop posts
-Billboard takeover, Branded bag, Low battery alert, Photo pile, Spin to win, Countdown widget,
-Basket fill — all **gaps** (closest: `product-launch`).
+Billboard takeover, Branded bag, Low battery alert, Photo pile, Spin to win, Basket fill — all
+**gaps** (closest: `product-launch`). Countdown widget (~ `timeline`: the odometer counts down as
+well as up).
 
 ### Part 7 — big-channel looks
 Clay City (~ `clay-iso`), Paint Comic (~ `manga`), Math Space (~ `chalkboard-math`),
@@ -110,6 +114,16 @@ Lawn Bunker, Specimen Sheet (~ `vintage-lithograph`), Ant Vault, Candy Desk, Cit
 (~ `clay-iso`), Lamp Treehouse, Toy Machines, Paper Maps (~ `editorial-map`), Gloss Blocks,
 Soft Pendulum — mostly **gaps**.
 
+## Built from this index
+
+| Engine | Covers | Example video |
+|--------|--------|---------------|
+| `data-chart` (`window.STATS`) | Stat Chart, Ranking bars, Live Leaderboard | `megacity-race` (+ `-vertical`): UN WUP 2018 bar race, Delhi passes Tokyo by 2028 |
+| `timeline` (`window.TIMELINE`) | Timeline, Day counter, Versus | `orbit-firsts` (+ `-vertical`): eight firsts in orbit 1957 → 2015, a 9,131-day ISS counter, Saturn V vs Falcon Heavy |
+
+Both are our own engines and prompts (`prompts/data-chart.md`, `prompts/timeline.md`), written from
+the card *names* and the checklist above, not from the author's recipes.
+
 ## Highest-value gaps (suggested next engines)
 
 Data/social formats our explainers lack, each reusable across many videos:
@@ -119,3 +133,6 @@ Data/social formats our explainers lack, each reusable across many videos:
 3. **Frosted Glass UI** — glassmorphism panels; complements `product-launch`.
 4. ~~**Timeline / Day counter**~~ — built as `timeline` (`window.TIMELINE`), which also has a versus board.
 5. **Before and after slider** — comparison engine (Versus is covered by `timeline`).
+
+Remaining single-card gaps after these: Frosted Glass UI, Oscilloscope, Blue Editorial,
+Screen-Recording Zoom, Notification stack, Before and after slider, Social post receipt.

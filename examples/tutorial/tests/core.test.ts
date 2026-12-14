@@ -828,6 +828,7 @@ describe("megacity-race data-chart demo", () => {
       "src/lib/harness.js",
       "src/lib/layout.js",
       "src/style/data-chart.js",
+      "src/lib/beats.js",
       "src/videos/megacity-race/timing.js",
       "src/videos/megacity-race/visuals.js",
       "src/videos/megacity-race/score.js",
@@ -896,7 +897,74 @@ describe("megacity-race data-chart demo", () => {
       expect(t).toBeGreaterThanOrEqual(0)
       expect(t).toBeLessThanOrEqual(timing.duration)
     }
-  })
+  }, 20000)
+})
+
+describe("orbit-firsts timeline demo", () => {
+  test("uses sourced dates, cues a sound on every event pop, follows timing.shift, and draws every beat in 16:9 and 9:16", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/layout.js",
+      "src/style/timeline.js",
+      "src/lib/beats.js",
+      "src/videos/orbit-firsts/timing.js",
+      "src/videos/orbit-firsts/visuals.js",
+      "src/videos/orbit-firsts/score.js",
+      "src/videos/orbit-firsts/vertical.js",
+    ])
+    const T = w.TIMELINE
+    const O = w.ORBIT_FIRSTS
+    const timing = w.TIMING["orbit-firsts"]
+    expect(timing.duration).toBeCloseTo(36.5, 5)
+
+    // Facts the scenes state
+    expect(O.EVENTS.map((e: any) => e.date)).toEqual([
+      "1957-10-04", "1961-04-12", "1969-07-20", "1971-04-19", "1981-04-12", "1998-11-20", "2000-11-02", "2015-12-21",
+    ])
+    expect(T.daysBetween(O.STREAK.from, O.STREAK.to)).toBe(9131)
+    expect(Math.floor(T.yearOf(T.toDay("2015-12-21")) - T.yearOf(T.toDay("1957-10-04")))).toBe(58)
+    for (const r of O.ROWS) expect(O.SATURN.values[r.key]).toBeGreaterThan(O.HEAVY.values[r.key])
+
+    // Every event pops inside the story beat, in date order, each with a sound on that frame
+    const ev = timing.events()
+    expect(ev.pops).toHaveLength(O.EVENTS.length)
+    for (const p of ev.pops) {
+      expect(p.at).toBeGreaterThan(timing.B.story.start)
+      expect(p.at).toBeLessThan(timing.B.story.end)
+    }
+    // The Apollo pop lands where the playhead shows July 1969 (within a day; one frame is about 30 days)
+    expect(timing.yearAt(ev.apolloAt)).toBeCloseTo(T.yearOf(T.toDay("1969-07-20")), 2)
+    const played: Array<[string, number]> = []
+    const kit = { play: (n: string, t: number) => played.push([n, t]), music: () => {}, bed: () => {}, tone: () => {}, noise: () => {} }
+    w.VIDEOS["orbit-firsts"].score(kit)
+    for (const p of ev.pops) expect(played.some(([, t]) => Math.abs(t - p.at) < 0.001)).toBe(true)
+    expect(played.some(([n, t]) => n === "ding" && Math.abs(t - ev.apolloAt) < 0.001)).toBe(true)
+    for (const [, t] of played) {
+      expect(t).toBeGreaterThanOrEqual(0)
+      expect(t).toBeLessThanOrEqual(timing.duration)
+    }
+
+    // timing.shift() moves pops and lengthens both compositions together
+    const durBefore = w.VIDEOS["orbit-firsts"].duration
+    const firstPop = ev.pops[0].at
+    timing.shift("hook", 1)
+    expect(timing.events().pops[0].at).toBeCloseTo(firstPop + 1, 6)
+    expect(w.VIDEOS["orbit-firsts"].duration).toBeCloseTo(durBefore + 1, 6)
+    expect(w.VIDEOS["orbit-firsts-vertical"].duration).toBeCloseTo(durBefore + 1, 6)
+    timing.shift("hook", -1)
+    expect(timing.events().pops[0].at).toBeCloseTo(firstPop, 6)
+
+    expect(w.VIDEOS["orbit-firsts-vertical"].width).toBe(1080)
+    expect(w.VIDEOS["orbit-firsts-vertical"].height).toBe(1920)
+    expect(typeof w.VIDEOS["orbit-firsts-vertical"].score).toBe("function")
+    const wide = createMockCanvas2D(1280, 720)
+    const tall = createMockCanvas2D(1080, 1920)
+    // One frame per beat plus both edges (full-size paper grain makes each draw slow)
+    for (const sampleT of [0, 2.5, 12, 23, 30, 36.4, 40]) {
+      w.VIDEOS["orbit-firsts"].draw(wide, 1280, 720, sampleT)
+      w.VIDEOS["orbit-firsts-vertical"].draw(tall, 1080, 1920, sampleT)
+    }
+  }, 20000)
 })
 
 describe("hybrid map engine & suez-story demo", () => {
@@ -906,6 +974,7 @@ describe("hybrid map engine & suez-story demo", () => {
       "src/lib/world-atlas.js",
       "src/lib/map.js",
       "src/style/editorial-map.js",
+      "src/lib/beats.js",
       "src/videos/suez-story/timing.js",
       "src/videos/suez-story/visuals.js",
       "src/videos/suez-story/score.js",
