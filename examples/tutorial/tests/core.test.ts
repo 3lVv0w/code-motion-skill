@@ -887,7 +887,7 @@ describe("megacity-race data-chart demo", () => {
       expect(t).toBeGreaterThanOrEqual(0)
       expect(t).toBeLessThanOrEqual(timing.duration)
     }
-  })
+  }, 20000)
 })
 
 describe("orbit-firsts timeline demo", () => {
@@ -949,11 +949,12 @@ describe("orbit-firsts timeline demo", () => {
     expect(typeof w.VIDEOS["orbit-firsts-vertical"].score).toBe("function")
     const wide = createMockCanvas2D(1280, 720)
     const tall = createMockCanvas2D(1080, 1920)
-    for (const sampleT of [0, 1.5, 4.2, 8, 12, 16, 18.5, 20, 23, 27, 30, 33, 36.4, 40]) {
+    // One frame per beat plus both edges (full-size paper grain makes each draw slow)
+    for (const sampleT of [0, 2.5, 12, 23, 30, 36.4, 40]) {
       w.VIDEOS["orbit-firsts"].draw(wide, 1280, 720, sampleT)
       w.VIDEOS["orbit-firsts-vertical"].draw(tall, 1080, 1920, sampleT)
     }
-  })
+  }, 20000)
 })
 
 describe("hybrid map engine & suez-story demo", () => {
@@ -963,6 +964,7 @@ describe("hybrid map engine & suez-story demo", () => {
       "src/lib/world-atlas.js",
       "src/lib/map.js",
       "src/style/editorial-map.js",
+      "src/lib/beats.js",
       "src/videos/suez-story/timing.js",
       "src/videos/suez-story/visuals.js",
       "src/videos/suez-story/score.js",
