@@ -210,7 +210,7 @@
 
   function draw(ctx, W, Hh, t) {
     const tt = H.clamp(t, 0, timing.duration - 1e-6)
-    const scene = SCENES.find(([b]) => tt >= b.start && tt < b.end) || SCENES[SCENES.length - 1]
+    const scene = SCENES.find(([b]) => tt >= b.start && tt < b.end) || SCENES.at(-1)
     frame(ctx, W, Hh, tt, (c, w, h) => scene[1](c, w, h, tt))
     window.STATS.finish(ctx, W, Hh, tt)
   }

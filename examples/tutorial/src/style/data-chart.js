@@ -301,17 +301,7 @@
     if (opts.axis !== false) valueAxis(ctx, plot, scale, { ...opts, size: tick, orientation: 'x' })
 
     // Big period label sits behind the bars (drawn first), bottom-right, as in broadcast bar races.
-    if (opts.period) {
-      const label = typeof opts.period === 'function' ? opts.period(t) : String(opts.period)
-      ctx.save()
-      ctx.fillStyle = th.muted
-      ctx.globalAlpha = tall ? 0.8 : 0.55
-      ctx.font = `800 ${periodSize}px "Inter", sans-serif`
-      ctx.textAlign = 'right'
-      ctx.textBaseline = 'bottom'
-      ctx.fillText(label, rect.x + rect.w, rect.y + rect.h)
-      ctx.restore()
-    }
+    if (opts.period) drawPeriod(ctx, rect, opts.period, t, { size: periodSize, alpha: tall ? 0.8 : 0.55, color: th.muted })
 
     const labelSize = opts.labelSize || Math.max(22, Math.round(Math.min(barH * 0.42, labelW * 0.16)))
     // With a period band reserved (tall frames), keep rows leaving the top-N out of the band.
@@ -321,34 +311,52 @@
       ctx.rect(rect.x, rect.y, rect.w, head + plot.h)
       ctx.clip()
     }
+    const bar = { plot, barH, labelW, labelSize, ink: th.ink }
     for (const r of visible) {
       const y = plot.y + r.pos * rowH + (rowH - barH) / 2
-      const fade = H.clamp(top - r.pos)
       const w = Math.max(0, (r.value / scale.max) * plot.w)
-      const col = colorFor(r.name, r.index, opts)
-      ctx.save()
-      ctx.globalAlpha = fade
-      ctx.fillStyle = col
-      ctx.beginPath()
-      ctx.roundRect(plot.x, y, w, barH, Math.min(6, barH / 4))
-      ctx.fill()
-      if (opts.highlight === r.name) {
-        ctx.strokeStyle = th.ink
-        ctx.lineWidth = 3
-        ctx.stroke()
-      }
-      ctx.fillStyle = th.ink
-      ctx.font = `700 ${labelSize}px "Inter", sans-serif`
-      ctx.textAlign = 'right'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(r.name, plot.x - 14, y + barH / 2, labelW - 20)
-      ctx.textAlign = 'left'
-      ctx.font = `600 ${labelSize}px "IBM Plex Mono", monospace`
-      ctx.fillText(formatValue(r.value, opts.format || { compact: true }), plot.x + w + 12, y + barH / 2)
-      ctx.restore()
+      drawBarRow(ctx, r, y, w, H.clamp(top - r.pos), bar, opts)
     }
     ctx.restore()
     return rows
+  }
+
+  // Big period label (e.g. the year), bottom-right of rect.
+  function drawPeriod(ctx, rect, period, t, o) {
+    const label = typeof period === 'function' ? period(t) : String(period)
+    ctx.save()
+    ctx.fillStyle = o.color
+    ctx.globalAlpha = o.alpha
+    ctx.font = `800 ${o.size}px "Inter", sans-serif`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'bottom'
+    ctx.fillText(label, rect.x + rect.w, rect.y + rect.h)
+    ctx.restore()
+  }
+
+  // One bar-race row: the bar, its name to the left and its value at the bar's end.
+  function drawBarRow(ctx, r, y, w, fade, bar, opts) {
+    const { plot, barH, labelW, labelSize, ink } = bar
+    ctx.save()
+    ctx.globalAlpha = fade
+    ctx.fillStyle = colorFor(r.name, r.index, opts)
+    ctx.beginPath()
+    ctx.roundRect(plot.x, y, w, barH, Math.min(6, barH / 4))
+    ctx.fill()
+    if (opts.highlight === r.name) {
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 3
+      ctx.stroke()
+    }
+    ctx.fillStyle = ink
+    ctx.font = `700 ${labelSize}px "Inter", sans-serif`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(r.name, plot.x - 14, y + barH / 2, labelW - 20)
+    ctx.textAlign = 'left'
+    ctx.font = `600 ${labelSize}px "IBM Plex Mono", monospace`
+    ctx.fillText(formatValue(r.value, opts.format || { compact: true }), plot.x + w + 12, y + barH / 2)
+    ctx.restore()
   }
 
   // Leaderboard table: rank, name, value, movement arrow. Same ranking engine as barRace.
