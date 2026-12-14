@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs"
-import { join } from "node:path"
 import type {
   GrowthAction,
   GrowthReport,
@@ -15,7 +14,7 @@ import type {
 import { ALL_PLATFORMS, PLATFORM_META } from "./types"
 import { buildCostSummary } from "./cost"
 import { getStyleName } from "./scanner"
-import { loadWorkspaceEnv } from "./metrics"
+import { loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
 import {
   callOpenAiCompatibleChat,
   getAiPassQuotaStatus,
@@ -103,7 +102,7 @@ export function detectAiProvider(repoRoot: string): {
   const provider = resolveActiveLlmProvider(process.env, { repoRoot })
   const quota = getAiPassQuotaStatus(repoRoot, process.env)
 
-  const tokenPath = join(repoRoot, "examples", "tutorial", ".youtube-token.json")
+  const tokenPath = resolveYouTubeTokenPath(repoRoot)
   const youtubeTokenPresent = existsSync(tokenPath)
   const youtubeApiConfigured = Boolean(
     process.env.YOUTUBE_API_KEY || (process.env.YOUTUBE_CLIENT_ID && process.env.YOUTUBE_CLIENT_SECRET)

@@ -131,11 +131,14 @@ export interface DetectedChannelPost {
   thumbnailUrl?: string
   publishedAt?: string
   isShort?: boolean
+  durationSec?: number
+  language?: string
   views: number
   likes: number
   comments: number
   shares: number
   saves: number
+  avgWatchPercent?: number
   source:
     | "youtube-api"
     | "youtube-rss"
@@ -166,6 +169,8 @@ export interface SocialChannelSyncState {
   missingEnvKeys: string[]
   setupHint: string
   error?: string
+  /** Non-fatal sync problem, e.g. an expired OAuth token that forced a public-data fallback. */
+  warning?: string
   posts: DetectedChannelPost[]
   followerHistory: Array<{ at: string; count: number }>
 }
@@ -178,9 +183,17 @@ export interface DetectedYouTubeVideo {
   thumbnailUrl: string
   publishedAt?: string
   isShort: boolean
+  /** Video length in seconds (YouTube Data API contentDetails.duration). */
+  durationSec?: number
+  /** BCP-47 audio language (snippet.defaultAudioLanguage, else defaultLanguage). */
+  language?: string
   views: number
   likes: number
   comments: number
+  /** Per-video retention from YouTube Analytics (OAuth only). */
+  avgViewDurationSec?: number
+  avgWatchPercent?: number
+  subscribersGained?: number
   source: "youtube-api" | "youtube-rss" | "youtube-public"
   matchedProjectId?: string
   matchConfidence: number
@@ -198,8 +211,19 @@ export interface YouTubeChannelSyncState {
   lastSyncedAt?: string
   syncMode?: "youtube-api" | "public-feed"
   error?: string
+  /** Set when a saved OAuth token exists but can no longer be used (sync fell back to API key / public feed). */
+  authWarning?: string
+  /** True when per-video retention was pulled from YouTube Analytics on the last sync. */
+  analyticsSynced?: boolean
   videos: DetectedYouTubeVideo[]
-  subscriberHistory: Array<{ at: string; count: number }>
+  subscriberHistory: SubscriberHistoryPoint[]
+}
+
+export interface SubscriberHistoryPoint {
+  at: string
+  count: number
+  /** Channel the count belongs to; points from another channel are dropped on sync. */
+  channelId?: string
 }
 
 export interface MetricSnapshot {

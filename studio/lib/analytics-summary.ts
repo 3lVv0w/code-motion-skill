@@ -9,6 +9,7 @@ import type {
   StudioDataFile,
 } from "./types"
 import { PLATFORM_META } from "./types"
+import { viewsAtAge } from "./velocity"
 
 export interface LanguagePerformanceRow {
   lang: string
@@ -71,6 +72,8 @@ export interface OverallAnalyticsSummary {
     costUsd: number
     costPer1kViewsUsd: number | null
     platforms: PlatformCode[]
+    /** YouTube views 48 h after publish, from sync snapshots; null when not observed. */
+    ytViews48h: number | null
   }>
   economics: {
     totalCostUsd: number
@@ -200,6 +203,7 @@ export function buildOverallAnalyticsSummary(input: {
       costPer1kViewsUsd:
         p.totals.views > 0 ? round((p.cost.totalUsd / p.totals.views) * 1000, 2) : null,
       platforms: p.totals.platformsPublished,
+      ytViews48h: viewsAtAge(p.snapshots, "yt", p.performance.yt?.publishedAt, 48),
     }
   })
 
@@ -387,11 +391,11 @@ export function formatAnalyticsSummaryMarkdown(
     ``,
     `## Top Performing Videos`,
     ``,
-    `| Project | Style | Lang | Platforms | Views | Eng. Rate | Cost / 1K |`,
-    `| --- | --- | :---: | --- | ---: | ---: | ---: |`,
+    `| Project | Style | Lang | Platforms | Views | YT 48h | Eng. Rate | Cost / 1K |`,
+    `| --- | --- | :---: | --- | ---: | ---: | ---: | ---: |`,
     ...summary.topVideos.map(
       (v) =>
-        `| \`${v.id}\` | ${v.styleName} | ${v.lang.toUpperCase()} | ${v.platforms.map((p) => p.toUpperCase()).join(", ")} | ${v.views.toLocaleString()} | ${v.engagementRate}% | ${fmtMoney(v.costPer1kViewsUsd)} |`
+        `| \`${v.id}\` | ${v.styleName} | ${v.lang.toUpperCase()} | ${v.platforms.map((p) => p.toUpperCase()).join(", ")} | ${v.views.toLocaleString()} | ${v.ytViews48h === null ? "—" : v.ytViews48h.toLocaleString()} | ${v.engagementRate}% | ${fmtMoney(v.costPer1kViewsUsd)} |`
     ),
     ``,
     `## Key Insights`,

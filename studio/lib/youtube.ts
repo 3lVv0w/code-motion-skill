@@ -1,9 +1,10 @@
-import { getYouTubeApiAuth, loadWorkspaceEnv } from "./metrics"
+import { getYouTubeApiAuth, loadWorkspaceEnv, YOUTUBE_REAUTH_HINT } from "./metrics"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
   DetectedYouTubeVideo,
   ProjectRecord,
   StudioDataFile,
+  SubscriberHistoryPoint,
   YouTubeChannelSyncState,
 } from "./types"
 
@@ -72,6 +73,106 @@ export function normalizeYouTubeHandle(raw: string | undefined): {
     handle,
     channelUrl: `https://www.youtube.com/${handle}`,
   }
+}
+
+/** Parses an ISO-8601 duration such as `PT1M31S`; returns undefined when it cannot be read. */
+export function parseIsoDurationSec(iso: string | undefined): number | undefined {
+  const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso ?? "")
+  if (!m || iso === "P" || iso === "PT") return undefined
+  return Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3] || 0) * 60 + Number(m[4] || 0)
+}
+
+export interface YouTubeVideoAnalytics {
+  avgViewDurationSec: number
+  avgWatchPercent: number
+  subscribersGained: number
+}
+
+/**
+ * Per-video retention from the YouTube Analytics API (`reports.query`, dimensions=video).
+ * Needs an OAuth bearer for the channel owner; an API key cannot read Analytics.
+ */
+export async function fetchYouTubeVideoAnalytics(
+  bearer: string,
+  startDate: string,
+  endDate: string
+): Promise<Map<string, YouTubeVideoAnalytics>> {
+  const url = new URL("https://youtubeanalytics.googleapis.com/v2/reports")
+  url.search = new URLSearchParams({
+    ids: "channel==MINE",
+    startDate,
+    endDate,
+    metrics: "views,averageViewDuration,averageViewPercentage,subscribersGained",
+    dimensions: "video",
+    sort: "-views",
+    maxResults: "200",
+  }).toString()
+  const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${bearer}` } })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+    throw new YouTubeAnalyticsError(res.status, body.error?.message)
+  }
+  return parseYouTubeAnalyticsReport(await res.json())
+}
+
+export class YouTubeAnalyticsError extends Error {
+  constructor(
+    readonly status: number,
+    googleMessage?: string
+  ) {
+    const detail = googleMessage ? `: ${googleMessage}` : ""
+    super(`YouTube Analytics request failed (HTTP ${status}${detail}).`)
+    this.name = "YouTubeAnalyticsError"
+  }
+}
+
+/** User-facing warning for a failed Analytics call; only token errors (401) suggest re-authorizing. */
+export function describeAnalyticsFailure(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  const hint = err instanceof YouTubeAnalyticsError && err.status === 401 ? ` ${YOUTUBE_REAUTH_HINT}` : ""
+  return `${msg} Retention data was not updated.${hint}`
+}
+
+export function parseYouTubeAnalyticsReport(report: unknown): Map<string, YouTubeVideoAnalytics> {
+  const out = new Map<string, YouTubeVideoAnalytics>()
+  const r = report as { columnHeaders?: Array<{ name?: string }>; rows?: unknown[][] }
+  const cols = (r.columnHeaders ?? []).map((h) => h.name ?? "")
+  const col = (name: string) => cols.indexOf(name)
+  const iVideo = col("video")
+  const iDur = col("averageViewDuration")
+  const iPct = col("averageViewPercentage")
+  const iSubs = col("subscribersGained")
+  if (iVideo < 0) return out
+  for (const row of r.rows ?? []) {
+    const id = row[iVideo]
+    if (typeof id !== "string") continue
+    out.set(id, {
+      avgViewDurationSec: Number(row[iDur] ?? 0) || 0,
+      avgWatchPercent: Math.round((Number(row[iPct] ?? 0) || 0) * 10) / 10,
+      subscribersGained: Number(row[iSubs] ?? 0) || 0,
+    })
+  }
+  return out
+}
+
+/**
+ * Appends a subscriber count, keeping only points that belong to `channelId`.
+ * Untagged legacy points are trusted only when the previous sync was for the same channel.
+ */
+export function buildSubscriberHistory(
+  prev: SubscriberHistoryPoint[],
+  prevChannelId: string | undefined,
+  channelId: string,
+  count: number | undefined,
+  at: string,
+  limit = 90
+): SubscriberHistoryPoint[] {
+  const sameChannel = prevChannelId === channelId
+  const history = prev.filter((p) => (p.channelId ? p.channelId === channelId : sameChannel))
+  if (typeof count === "number") {
+    if (history.at(-1)?.count !== count) history.push({ at, count, channelId })
+  }
+  return history.slice(-limit)
 }
 
 export function parseCompactCount(text: string | undefined): number {
@@ -314,12 +415,9 @@ async function fetchViaYouTubeDataApi(
     const id = String(item.id)
     const title = String(item.snippet?.title || id)
     const description = String(item.snippet?.description || "")
-    const isoDur = String(item.contentDetails?.duration || "")
-    const secMatch = isoDur.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/)
-    const totalSec = secMatch
-      ? Number(secMatch[1] || 0) * 3600 + Number(secMatch[2] || 0) * 60 + Number(secMatch[3] || 0)
-      : 999
-    const isShort = totalSec <= 65 || /#shorts?\b/i.test(title)
+    const durationSec = parseIsoDurationSec(item.contentDetails?.duration)
+    const isShort = (durationSec ?? 999) <= 65 || /#shorts?\b/i.test(title)
+    const language = item.snippet?.defaultAudioLanguage || item.snippet?.defaultLanguage || undefined
 
     return {
       videoId: id,
@@ -332,6 +430,8 @@ async function fetchViaYouTubeDataApi(
         item.snippet?.thumbnails?.high?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
       publishedAt: item.snippet?.publishedAt,
       isShort,
+      durationSec,
+      language,
       views: Number(item.statistics?.viewCount ?? 0),
       likes: Number(item.statistics?.likeCount ?? 0),
       comments: Number(item.statistics?.commentCount ?? 0),
@@ -739,6 +839,14 @@ export async function syncYouTubeChannel(
     syncMode = "public-feed"
   }
 
+  const analytics = await loadVideoAnalytics(auth.bearer, fetched.videos)
+  if (analytics.data.size > 0) {
+    fetched.videos = fetched.videos.map((v) => {
+      const a = analytics.data.get(v.videoId)
+      return a ? { ...v, ...a } : v
+    })
+  }
+
   const matchedVideos = matchYouTubeVideosToProjects(
     fetched.videos,
     projects,
@@ -759,8 +867,9 @@ export async function syncYouTubeChannel(
       comments: Math.max(video.comments, existingYt?.comments ?? 0),
       shares: existingYt?.shares ?? 0,
       saves: existingYt?.saves ?? 0,
-      followersGained: existingYt?.followersGained ?? 0,
-      avgWatchPercent: existingYt?.avgWatchPercent,
+      followersGained: Math.max(video.subscribersGained ?? 0, existingYt?.followersGained ?? 0),
+      avgWatchPercent: video.avgWatchPercent ?? existingYt?.avgWatchPercent,
+      avgViewDurationSec: video.avgViewDurationSec ?? existingYt?.avgViewDurationSec,
       ctrPercent: existingYt?.ctrPercent,
       notes: existingYt?.notes,
       source: syncMode === "youtube-api" ? "youtube-api" : "youtube-auto",
@@ -772,14 +881,13 @@ export async function syncYouTubeChannel(
   }
 
   const now = new Date().toISOString()
-  const prevHistory = studioData.youtubeSync?.subscriberHistory ?? []
-  const subscriberHistory = [...prevHistory]
-  if (typeof fetched.subscriberCount === "number") {
-    const last = subscriberHistory[subscriberHistory.length - 1]
-    if (!last || last.count !== fetched.subscriberCount) {
-      subscriberHistory.push({ at: now, count: fetched.subscriberCount })
-    }
-  }
+  const subscriberHistory = buildSubscriberHistory(
+    studioData.youtubeSync?.subscriberHistory ?? [],
+    studioData.youtubeSync?.channelId,
+    fetched.channelId,
+    fetched.subscriberCount,
+    now
+  )
 
   const sync: YouTubeChannelSyncState = {
     handle,
@@ -790,8 +898,10 @@ export async function syncYouTubeChannel(
     subscriberLabel: fetched.subscriberLabel,
     lastSyncedAt: now,
     syncMode,
+    authWarning: auth.authWarning ?? analytics.warning,
+    analyticsSynced: analytics.data.size > 0,
     videos: matchedVideos,
-    subscriberHistory: subscriberHistory.slice(-90),
+    subscriberHistory,
   }
 
   studioData.youtubeSync = sync
@@ -800,5 +910,22 @@ export async function syncYouTubeChannel(
     sync,
     matchedCount: updatedProjects.length,
     updatedProjects,
+  }
+}
+
+async function loadVideoAnalytics(
+  bearer: string | undefined,
+  videos: DetectedYouTubeVideo[]
+): Promise<{ data: Map<string, YouTubeVideoAnalytics>; warning?: string }> {
+  if (!bearer || videos.length === 0) return { data: new Map() }
+  const earliest = videos
+    .map((v) => (v.publishedAt ? Date.parse(v.publishedAt) : Number.NaN))
+    .filter(Number.isFinite)
+    .reduce((min, t) => Math.min(min, t), Date.now())
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10)
+  try {
+    return { data: await fetchYouTubeVideoAnalytics(bearer, day(earliest), day(Date.now())) }
+  } catch (err) {
+    return { data: new Map(), warning: describeAnalyticsFailure(err) }
   }
 }
