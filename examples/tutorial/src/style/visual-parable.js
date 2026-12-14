@@ -1219,6 +1219,91 @@
     ctx.restore()
   }
 
+  // Follow CTA pill that lands at the tip of the curved arrow in the final seconds.
+  // Lives in the bottom letterbox (clear of the top series header and the built-in brand CTA slot)
+  // and must fit between opts.y and layout.safe.bottom (Shorts/Reels title overlay). The font shrinks to the
+  // space available; below 18px it is skipped rather than drawn over the text above it.
+  // opts: { handle (required), at (seconds), y (top, usually just under the arrow), lang: 'th'|'en',
+  //         label, teaser, accent }. Returns the pill's bottom y (or the requested y when hidden).
+  function followCta(ctx, W, Hh, layout, t, opts = {}) {
+    const L = layout || stageLayout(W, Hh)
+    const handle = (opts.handle || '').trim()
+    const y0 = opts.y ?? L.thesisY
+    const local = t - (opts.at ?? 0)
+    if (!handle || local <= 0) return y0
+
+    const th = (opts.lang ?? 'th') === 'th'
+    const label = opts.label ?? (th ? 'ติดตาม' : 'Follow')
+    const teaser = opts.teaser ?? (th ? 'ราศีถัดไปมาพรุ่งนี้ ✨' : 'your sign is next ✨')
+    const accent = opts.accent || PALETTE.goldBright
+    const enter = H.ease.back(H.clamp(local / 0.5))
+    const alpha = H.clamp(local / 0.3)
+
+    const maxW = L.safe.w - 16
+    const PILL_H = 1.9 // pill height as a multiple of the font size
+    const room = L.safe.bottom - 4 - y0
+    let baseSize = 22
+    if (L.vertical) baseSize = 30
+    else if (L.square) baseSize = 24
+    let sz = Math.min(baseSize, Math.floor(room / PILL_H))
+    if (sz < 18) return y0
+    const mainText = `${label} ${handle}`
+    const subSz = () => Math.round(sz * 0.72)
+    const fontMain = (s) => `800 ${s}px "Kanit", "Inter", sans-serif`
+    const fontSub = (s) => `600 ${s}px "Kanit", "Inter", sans-serif`
+    const padX = () => Math.round(sz * 0.9)
+    const gap = () => Math.round(sz * 0.55)
+    const measure = () => {
+      ctx.font = fontMain(sz)
+      const mw = ctx.measureText(mainText).width
+      ctx.font = fontSub(subSz())
+      const sw = teaser ? ctx.measureText(teaser).width : 0
+      return { mw, sw, total: padX() * 2 + mw + (teaser ? gap() + sw : 0) }
+    }
+    let m = measure()
+    while (sz > 18 && m.total > maxW) {
+      sz -= 1
+      m = measure()
+    }
+
+    const h = Math.round(sz * PILL_H)
+    const y = y0
+    const w = m.total
+    const x = L.cx - w / 2
+    const pulse = local > 0.6 ? 0.5 + 0.5 * Math.sin((local - 0.6) * 4.2) : 0
+
+    ctx.save()
+    ctx.globalAlpha = alpha
+    ctx.translate(L.cx, y + h / 2)
+    ctx.scale(0.86 + 0.14 * enter, 0.86 + 0.14 * enter)
+    ctx.translate(-L.cx, -(y + h / 2))
+
+    ctx.beginPath()
+    ctx.roundRect(x, y, w, h, h / 2)
+    ctx.fillStyle = 'rgba(255, 190, 61, 0.12)'
+    ctx.fill()
+    ctx.lineWidth = L.vertical ? 3 : 2
+    ctx.strokeStyle = accent
+    ctx.shadowColor = accent
+    ctx.shadowBlur = 10 + 10 * pulse
+    ctx.stroke()
+    ctx.shadowBlur = 0
+
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
+    const cy = y + h / 2 + 1
+    ctx.font = fontMain(sz)
+    ctx.fillStyle = PALETTE.white
+    ctx.fillText(mainText, x + padX(), cy)
+    if (teaser) {
+      ctx.font = fontSub(subSz())
+      ctx.fillStyle = accent
+      ctx.fillText(teaser, x + padX() + m.mw + gap(), cy)
+    }
+    ctx.restore()
+    return y + h
+  }
+
   // Reusable emotional music + Foley sound designer for wordless visual parables.
   // NOT silent: layers intimate felt-piano/strings, dynamic rain bed, and timed character Foley cues.
   function scoreParable(k, opts = {}) {
@@ -1399,6 +1484,7 @@
     header,
     thesisReveal,
     curvedArrow,
+    followCta,
     scoreParable,
     finish,
   }
