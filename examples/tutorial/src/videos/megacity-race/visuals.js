@@ -11,7 +11,7 @@
   'use strict'
 
   const timing = window.TIMING['megacity-race']
-  const { B, duration } = timing
+  const { B } = timing
 
   const Y2018 = {
     Tokyo: 37.468,
@@ -34,6 +34,11 @@
     Dhaka: 28.076,
   }
   const Y2028 = { Delhi: 37.2, Tokyo: 36.8 }
+  // Full 2028 keyframe: the UN figures for Delhi and Tokyo, the other six straight-line between 2018 and 2030.
+  // With it the bars at the "2028" label show the same numbers as the cross scene.
+  const Y2028_ALL = Object.fromEntries(
+    Object.keys(Y2018).map((k) => [k, Y2028[k] ?? Y2018[k] + ((Y2030[k] - Y2018[k]) * 10) / 12]),
+  )
 
   const raceOpts = { ease: 'linear', swap: 0.5 }
   const yearAt = (t) => H.clamp(2018 + (t - timing.timeOfYear(2018)) * timing.yearsPerSecond, 2018, 2030)
@@ -54,6 +59,7 @@
     // Bar-race keyframes in clock time: 2018 at the start of the race, 2030 twelve seconds later.
     const raceFrames = [
       { t: timing.timeOfYear(2018), values: Y2018 },
+      { t: timing.timeOfYear(2028), values: Y2028_ALL },
       { t: timing.timeOfYear(2030), values: Y2030 },
     ]
     // Rank-swap moments inside the race (sampled every 1/60 s, deterministic).
@@ -67,7 +73,7 @@
       if (prev && order !== prev) swaps.push(Math.round(t * 1000) / 1000)
       prev = order
     }
-    // The moment Delhi's bar passes Tokyo's (straight-line interpolation ≈ mid-2027).
+    // The moment Delhi's bar passes Tokyo's (during 2027 on the straight line to the UN 2028 figures).
     const delhiPassesAt = swaps.find((s) => {
       const v = window.STATS.interpolateFrames(raceFrames, s, raceOpts)
       return v.Delhi > v.Tokyo
@@ -136,7 +142,7 @@
   function drawCross(ctx, W, Hh, t) {
     const S = window.STATS
     const L = S.layout(W, Hh)
-    S.title(ctx, L, 'Around 2028, Delhi passes Tokyo', 'UN projection, urban area population', prog(t, B.cross, 0, 0.6))
+    S.title(ctx, L, 'By 2028, Delhi has passed Tokyo', 'UN projection, urban area population', prog(t, B.cross, 0, 0.6))
     const cu = events().countUps[1]
     const p = H.clamp((t - cu.at) / cu.len)
     const size = Math.round(Math.min(W * (L.vertical ? 0.2 : 0.12), Hh * 0.22))
@@ -203,7 +209,7 @@
   ]
 
   function draw(ctx, W, Hh, t) {
-    const tt = H.clamp(t, 0, duration - 1e-6)
+    const tt = H.clamp(t, 0, timing.duration - 1e-6)
     const scene = SCENES.find(([b]) => tt >= b.start && tt < b.end) || SCENES[SCENES.length - 1]
     frame(ctx, W, Hh, tt, (c, w, h) => scene[1](c, w, h, tt))
     window.STATS.finish(ctx, W, Hh, tt)
@@ -212,7 +218,10 @@
   window.VIDEOS = window.VIDEOS || {}
   window.VIDEOS['megacity-race'] = {
     draw,
-    duration,
+    // A getter, so timing.shift() lengthens the composition too.
+    get duration() {
+      return timing.duration
+    },
     fps: 60,
     lang: 'en',
     captions: false,

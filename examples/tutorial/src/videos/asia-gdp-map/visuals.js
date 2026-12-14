@@ -224,7 +224,7 @@
     lang: 'en',
     fps: 60,
     voice: 'asia-gdp-map-voice.mp3',
-    captionTheme: 'gold-editorial',
+    captionTheme: 'default', // explicit: keeps the look these captions have always rendered with
     series: { name: 'Satellite Mapcast', episode: 1, showBadge: false },
     progressBar: { enabled: true, position: 'top', color: '#f59e0b' },
     clips: [

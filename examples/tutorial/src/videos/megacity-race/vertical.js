@@ -3,9 +3,12 @@
 ;(function () {
   'use strict'
   window.VIDEOS = window.VIDEOS || {}
-  window.VIDEOS['megacity-race-vertical'] = {
-    ...window.VIDEOS['megacity-race'],
-    width: 1080,
-    height: 1920,
-  }
+  // Copy property descriptors (not values) so the live duration getter carries over.
+  const base = window.VIDEOS['megacity-race']
+  window.VIDEOS['megacity-race-vertical'] = Object.defineProperties(
+    { width: 1080, height: 1920 },
+    Object.fromEntries(
+      Object.entries(Object.getOwnPropertyDescriptors(base)).filter(([k]) => k !== 'width' && k !== 'height'),
+    ),
+  )
 })()

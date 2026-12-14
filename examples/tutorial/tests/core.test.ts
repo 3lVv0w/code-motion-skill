@@ -748,12 +748,22 @@ describe("megacity-race data-chart demo", () => {
     // timing.shift() moves the race keyframes, swaps and count-ups together with the beats
     const passBefore = ev.delhiPassesAt
     const outroCountBefore = ev.countUps[2].at
+    const durBefore = w.VIDEOS["megacity-race"].duration
     timing.shift("hook", 1)
+    // The composition length follows the shift in both aspects, so the outro is not cut off
+    expect(w.VIDEOS["megacity-race"].duration).toBeCloseTo(durBefore + 1, 6)
+    expect(w.VIDEOS["megacity-race-vertical"].duration).toBeCloseTo(durBefore + 1, 6)
     expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore + 1, 2)
     expect(timing.events().raceFrames[0].t).toBeCloseTo(timing.timeOfYear(2018), 6)
     expect(timing.events().countUps[2].at).toBeCloseTo(outroCountBefore + 1, 6)
     timing.shift("hook", -1)
+    expect(w.VIDEOS["megacity-race"].duration).toBeCloseTo(durBefore, 6)
     expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore, 6)
+    // At the "2028" label the bars show the UN 2028 figures the cross scene quotes, Delhi ahead
+    const at2028 = w.STATS.interpolateFrames(timing.events().raceFrames, timing.timeOfYear(2028), { ease: "linear" })
+    expect(at2028.Delhi).toBeCloseTo(w.MEGACITY.Y2028.Delhi, 6)
+    expect(at2028.Tokyo).toBeCloseTo(w.MEGACITY.Y2028.Tokyo, 6)
+    expect(ev.delhiPassesAt).toBeLessThan(timing.timeOfYear(2028))
     expect(w.MEGACITY.yearAt(timing.timeOfYear(2024.5))).toBeCloseTo(2024.5, 5)
 
     expect(w.VIDEOS["megacity-race-vertical"].width).toBe(1080)
