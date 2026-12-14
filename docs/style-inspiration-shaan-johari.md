@@ -57,7 +57,7 @@ in the same family · **— gap** = no engine yet (candidate).
 | 6 | Stat Chart | ✓ `data-chart` |
 | 7 | App Mockup | ~ `product-launch` |
 | 8 | Screen-Recording Zoom | — gap |
-| 9 | Timeline | — gap |
+| 9 | Timeline | ✓ `timeline` |
 
 ### Part 3
 | # | Card | Coverage |
@@ -69,8 +69,8 @@ in the same family · **— gap** = no engine yet (candidate).
 | 5 | Before and after slider | — gap |
 | 6 | Ranking bars | ✓ `data-chart` |
 | 7 | Social post receipt | — gap |
-| 8 | Day counter | — gap |
-| 9 | Versus | — gap |
+| 8 | Day counter | ✓ `timeline` |
+| 9 | Versus | ✓ `timeline` |
 
 ### Part 4 — 3D styles
 Product turntable, Money stack, Card flip, Receipt, Iceberg, Text thread, Scale lineup,
@@ -117,5 +117,5 @@ Data/social formats our explainers lack, each reusable across many videos:
 1. ~~**Stat Chart / Ranking bars / Live Leaderboard**~~ — built as `data-chart` (`window.STATS`).
 2. **Notification stack / Text thread / Social post receipt** — a phone-UI "proof" engine.
 3. **Frosted Glass UI** — glassmorphism panels; complements `product-launch`.
-4. **Timeline / Day counter** — chronological explainer engine.
-5. **Before and after slider / Versus** — comparison engine.
+4. ~~**Timeline / Day counter**~~ — built as `timeline` (`window.TIMELINE`), which also has a versus board.
+5. **Before and after slider** — comparison engine (Versus is covered by `timeline`).

@@ -714,7 +714,7 @@
   <script src="src/lib/harness.js"></script>
   <script src="src/lib/world-atlas.js"></script>
   <script src="src/lib/map.js"></script>
-  <!-- All 30 style engines -->
+  <!-- All 31 style engines -->
   <script src="src/style/manga.js"></script>
   <script src="src/style/blueprint.js"></script>
   <script src="src/style/voxel.js"></script>
@@ -745,6 +745,7 @@
   <script src="src/style/origami.js"></script>
   <script src="src/style/visual-parable.js"></script>
   <script src="src/style/data-chart.js"></script>
+  <script src="src/style/timeline.js"></script>
   <script src="src/style/registry.js"></script>
 
   <script>
@@ -1067,6 +1068,25 @@
           STATS.sourceNote(ctx, L, 'Illustrative data', { size: 14 })
           STATS.finish(ctx, W, Hh, t)
         },
+        timeline(ctx, W, Hh, t) {
+          // Card-sized: no headline (the card badges cover the top), the rule a little below centre.
+          TIMELINE.canvas(ctx, W, Hh)
+          const tt = t % 6
+          const full = TIMELINE.range(1950, 2025)
+          const s = Math.round(Hh * 0.05)
+          const track = { x: W * 0.05, y: Hh * 0.56, w: W * 0.9, h: 0, room: Hh * 0.42 }
+          TIMELINE.eras(ctx, track, full, [{ from: 1957, to: 1975, label: 'Space race' }, { from: 1998, to: 2025, label: 'Reuse' }], H.clamp(tt / 0.8), { eventSize: s })
+          TIMELINE.axis(ctx, track, full, H.clamp(tt / 0.8), { size: Math.round(s * 0.8), eventSize: s, maxTicks: 6 })
+          const now = 1950 + H.clamp((tt - 0.6) / 4.4) * 75
+          TIMELINE.events(ctx, track, full, [
+            { date: '1957-10-04', label: 'Sputnik 1', sub: 'First satellite' },
+            { date: '1969-07-20', label: 'Apollo 11', sub: 'Moon landing', highlight: true },
+            { date: '1998-11-20', label: 'ISS', sub: 'First module' },
+            { date: '2015-12-21', label: 'Falcon 9', sub: 'Booster lands' },
+          ], now, { size: s, cardWidth: W * 0.24 })
+          TIMELINE.playhead(ctx, track, full, now, { size: Math.round(s * 0.8) })
+          TIMELINE.finish(ctx, W, Hh, t)
+        },
         'satellite-mapcast'(ctx, W, Hh, t) {
           // Simulated 3D satellite globe + DOC_MAP telemetry HUD
           const bg = ctx.createRadialGradient(W * 0.5, Hh * 0.48, Hh * 0.08, W * 0.5, Hh * 0.5, W * 0.65)
@@ -1277,9 +1297,14 @@
           prompt: 'Make a 26s 9:16 Visual Parable short using prompts/visual-parable.md (window.PARABLE). Keep the first 80% pure pantomime on a two-tier starry hillside with snap-cut facial states, dimming aura, rain escalation, and an emotional felt-piano + rain score — then land a 3-line thesis cascade and glowing hand-drawn curved arrow CTA.',
         },
         'data-chart': {
-          title: 'The 5 Biggest Cities on Earth, 1950 → 2030',
-          hook: 'Watch Tokyo hold the crown for 70 years, then lose it in a single decade.',
+          title: 'The World’s Biggest City Is About to Change',
+          hook: 'Eight megacities race from 2018 to 2030 on UN data. By 2028, Delhi has passed Tokyo.',
           prompt: 'Make a 40s Data Chart explainer using prompts/data-chart.md (window.STATS). Open on a count-up hero stat, run a keyframed bar race where rows slide on every rank swap and the axis rescales smoothly, then land on a leaderboard with movement arrows and a sourced footnote.',
+        },
+        timeline: {
+          title: 'Firsts in Orbit: From Sputnik to Landing Boosters',
+          hook: 'Seventy years of spaceflight on one ruler, then a day counter for every day humans have lived in orbit.',
+          prompt: 'Make a 40s Timeline explainer using prompts/timeline.md (window.TIMELINE). Draw the dated rule, run the playhead so each first pops off it on cue with shaded eras behind, roll an odometer day counter for continuous ISS occupation, and close on a Saturn V vs Falcon Heavy versus board with a source line.',
         },
         'satellite-mapcast': {
           title: 'Asia’s $28.8T Economic Engine From Orbit',
