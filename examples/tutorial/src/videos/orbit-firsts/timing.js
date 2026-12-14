@@ -11,32 +11,15 @@
     { id: 'outro', len: 4.5, label: '58 YEARS' },
   ]
 
-  const r6 = (x) => Math.round(x * 1e6) / 1e6
-  const layout = () => {
-    let cur = 0
-    for (const b of beats) {
-      b.start = r6(cur)
-      b.end = cur = r6(cur + b.len)
-    }
-    return cur
-  }
-
-  const B = Object.fromEntries(beats.map((b) => [b.id, b]))
-  const timing = {
-    beats,
-    B,
-    duration: layout(),
+  const timing = Object.assign(window.BEATS.table(beats), {
     // The playhead runs from fromYear to toYear across the story beat, after a short lead-in and
     // stopping a little before the beat ends so the last card can settle.
     fromYear: 1955,
     toYear: 2020,
     storyLead: 0.4,
     storyTail: 1.2,
-  }
-  timing.shift = (id, dt) => {
-    B[id].len = r6(B[id].len + dt)
-    timing.duration = layout()
-  }
+  })
+  const { B } = timing
   // Playhead start and end (clock seconds).
   timing.playStart = () => B.story.start + timing.storyLead
   timing.playEnd = () => B.story.end - timing.storyTail

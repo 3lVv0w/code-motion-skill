@@ -11,29 +11,12 @@
     { id: 'outro', len: 4.5, label: 'MOST ADDED' },
   ]
 
-  const r6 = (x) => Math.round(x * 1e6) / 1e6
-  const layout = () => {
-    let cur = 0
-    for (const b of beats) {
-      b.start = r6(cur)
-      b.end = cur = r6(cur + b.len)
-    }
-    return cur
-  }
-
-  const B = Object.fromEntries(beats.map((b) => [b.id, b]))
-  const timing = {
-    beats,
-    B,
-    duration: layout(),
+  const timing = Object.assign(window.BEATS.table(beats), {
     // The race runs 2018 → 2030 at one year per second, starting this long into its beat.
     raceLead: 0.3,
     yearsPerSecond: 1,
-  }
-  timing.shift = (id, dt) => {
-    B[id].len = r6(B[id].len + dt)
-    timing.duration = layout()
-  }
+  })
+  const { B } = timing
   // Clock time (s) at which the bar race shows a given (fractional) year.
   timing.timeOfYear = (year) => B.race.start + timing.raceLead + (year - 2018) / timing.yearsPerSecond
 
