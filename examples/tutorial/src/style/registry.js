@@ -365,6 +365,18 @@
       sounds: ['tick', 'count', 'click', 'tock', 'whoosh', 'ding', 'success'],
       summary: 'Broadcast-grade data graphics: bar races with smooth rank swaps, leaderboard tables with movement arrows, progressive line charts, count-up hero stats, and nice-number axes.',
     },
+    {
+      id: 'timeline',
+      name: 'Timeline / Day Counter',
+      family: 'Data & Finance',
+      global: 'TIMELINE',
+      source: 'internal',
+      file: 'src/style/timeline.js',
+      prompt: 'prompts/timeline.md',
+      fonts: ['Inter', 'Oswald', 'IBM Plex Mono'],
+      sounds: ['tick', 'count', 'pop', 'click', 'whoosh', 'paper', 'ding', 'success'],
+      summary: 'Almanac-style history graphics on warm paper: a self-drawing dated rule with a playhead, events that pop off it, shaded eras, a rolling odometer day counter, and a mirrored head-to-head versus board.',
+    },
   ]
 
   window.STYLE_CATALOG = STYLE_CATALOG

@@ -271,13 +271,14 @@ describe("style modules", () => {
     "src/style/origami.js",
     "src/style/visual-parable.js",
     "src/style/data-chart.js",
+    "src/style/timeline.js",
     "src/style/registry.js",
   ]
 
-  test("all 30 style modules and STYLE_CATALOG register cleanly", () => {
+  test("all 31 style modules and STYLE_CATALOG register cleanly", () => {
     const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
     expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
-    expect(w.STYLE_CATALOG.length).toBe(30)
+    expect(w.STYLE_CATALOG).toHaveLength(31)
 
     const galleryHtml = readFileSync(join(root, "style-gallery.html"), "utf8")
     const ids = new Set<string>()
@@ -665,6 +666,100 @@ describe("style modules", () => {
     const dLine = S.lineChart(ctx, L169.plot, [{ name: "A", points: [[0, 1], [1, 4], [2, 9]] }], 0.5, { xLabels: [[0, "2000"], [2, "2020"]] })
     expect(dLine.ends[0][0]).toBeCloseTo(1, 5)
     S.finish(ctx, 640, 360, 1)
+
+    // Timeline / Day Counter (dates, axis, events, playhead, odometer, versus)
+    const T = w.TIMELINE
+    expect(T.toDay("1970-01-01")).toBe(0)
+    expect(T.toDay("1970-01-02")).toBe(1)
+    expect(T.toDay(1970)).toBe(0)
+    expect(T.toDay({ y: 1970, m: 2, d: 1 })).toBe(31)
+    expect(T.toDay("1969")).toBe(T.toDay("1969-01-01"))
+    expect(T.daysBetween("2000-11-02", "2025-11-02")).toBe(9131)
+    expect(T.daysBetween("2024-01-01", "2025-01-01")).toBe(366)
+    expect(T.yearOf(T.toDay(2027.5))).toBeCloseTo(2027.5, 6)
+    expect(T.formatDate(T.toDay("1969-07-20"), "day")).toBe("20 Jul 1969")
+    expect(T.formatDate(T.toDay("1969-07-20"), "month")).toBe("Jul 1969")
+    expect(T.formatDate(T.toDay("1969-07-20"))).toBe("1969")
+    expect(T.formatCount(1234567)).toBe("1,234,567")
+    expect(T.formatCount(-999.6)).toBe("-1,000")
+    expect(T.formatCount(42)).toBe("42")
+    expect(() => T.toDay("July 1969")).toThrow()
+    expect([1, 2, 5, 10, 20, 25, 50].includes(T.yearStep(70))).toBe(true)
+    expect(T.yearStep(70)).toBe(10)
+    const tlL = T.layout(1280, 720)
+    expect(tlL.vertical).toBe(false)
+    expect(tlL.track.h).toBe(0)
+    const tlV = T.layout(1080, 1920)
+    expect(tlV.track.w).toBe(0)
+    expect(tlV.body.y + tlV.body.h).toBeLessThanOrEqual(tlV.foot.y + 1)
+    const full = T.range(1955, 2025)
+    // Plain numbers are years, so the rule's ends are the range's ends
+    expect(T.posOf(tlL.track, full, 1955)).toBeCloseTo(tlL.track.x, 6)
+    expect(T.posOf(tlL.track, full, 2025)).toBeCloseTo(tlL.track.x + tlL.track.w, 6)
+    expect(T.posOf(tlV.track, full, 1990)).toBeCloseTo(tlV.track.y + tlV.track.h / 2, 0)
+    const zoomed = T.lerpRange(full, T.range(1960, 1975), 1)
+    expect(zoomed.from).toBeCloseTo(T.toDay(1960), 6)
+    const win = T.follow(full, 2024, 3650)
+    expect(win.to).toBeCloseTo(full.to, 6)
+    expect(win.to - win.from).toBeCloseTo(3650, 6)
+    const tlEvents = [
+      { date: "1957-10-04", label: "Sputnik 1", sub: "First satellite" },
+      { date: "1961-04-12", label: "Gagarin", sub: "First human in orbit" },
+      { date: "1969-07-20", label: "Apollo 11", sub: "First Moon landing", highlight: true },
+      { date: "1971-04-19", label: "Salyut 1", sub: "First space station" },
+      { date: "1981-04-12", label: "Shuttle" },
+      { date: "1998-11-20", label: "ISS" },
+    ]
+    for (const [L2, w2, h2] of [[tlL, 1280, 720], [tlV, 1080, 1920]] as const) {
+      const c2 = createMockCanvas2D(w2, h2)
+      T.canvas(c2, w2, h2)
+      T.title(c2, L2, "Firsts in orbit", "From Sputnik to landing boosters", 1)
+      T.eras(c2, L2.track, full, [{ from: 1957, to: 1975, label: "Space Race" }], 1)
+      expect(T.axis(c2, L2.track, full, 1).length).toBeGreaterThan(4)
+      const cards = T.events(c2, L2.track, full, tlEvents, 2025)
+      // Every event is shown once the playhead has passed it, and cards stay inside the body
+      expect(cards).toHaveLength(tlEvents.length)
+      for (const c of cards) {
+        expect(c.y).toBeGreaterThanOrEqual(L2.body.y - 1)
+        expect(c.y + c.h).toBeLessThanOrEqual(L2.body.y + L2.body.h + 1)
+        expect(c.x + c.w).toBeLessThanOrEqual(L2.body.x + L2.body.w + 1)
+      }
+      // No two cards on the same side and lane overlap
+      for (let i = 0; i < cards.length; i++)
+        for (let j = i + 1; j < cards.length; j++) {
+          const a2 = cards[i]
+          const b2 = cards[j]
+          const sameSlot = a2.side === b2.side && a2.lane === b2.lane
+          const overlapX = a2.x < b2.x + b2.w && b2.x < a2.x + a2.w
+          const overlapY = a2.y < b2.y + b2.h && b2.y < a2.y + a2.h
+          if (sameSlot) expect(overlapX && overlapY).toBe(false)
+        }
+      T.playhead(c2, L2.track, full, 1990.4)
+      T.sourceNote(c2, L2, "Source: NASA", { handle: "@code-motion" })
+      T.finish(c2, w2, h2, 1)
+    }
+    // Before the playhead reaches an event it is hidden; just after, it is appearing
+    expect(T.events(ctx, tlL.track, full, tlEvents, 1957.5)).toHaveLength(0)
+    expect(T.events(ctx, tlL.track, full, tlEvents, 1958)).toHaveLength(1)
+    const cues = T.eventTimes(tlEvents, 1955, 2025, 2, 9)
+    expect(cues).toHaveLength(tlEvents.length)
+    expect(cues[0].label).toBe("Sputnik 1")
+    expect(cues[0].at).toBeGreaterThan(2)
+    expect(cues[5].at).toBeLessThan(9)
+    expect(T.dayCounter(ctx, 320, 200, "2000-11-02", "2025-11-02", 1).shown).toBe(9131)
+    expect(T.dayCounter(ctx, 320, 200, "2000-11-02", "2025-11-02", 0).shown).toBe(0)
+    expect(T.odometer(ctx, 320, 200, 1234.5, { size: 80 }).digits).toBe(4)
+    const vs = T.versus(
+      ctx,
+      tlL.body,
+      { name: "Saturn V", values: { h: 110.6, cost: 1230 } },
+      { name: "Falcon Heavy", values: { h: 70, cost: 97 } },
+      [{ key: "h", label: "Height (m)" }, { key: "cost", label: "Cost ($M)", lowerWins: true }],
+      1
+    )
+    expect(vs.map((r: any) => r.winner)).toEqual(["left", "right"])
+    T.canvas(ctx, 640, 360, { dark: true })
+    T.finish(ctx, 640, 360, 1, { dark: true })
   })
 
   test("setup-style parses generic Futurepedia Atlas templates and new-style scaffolds runnable engines", () => {

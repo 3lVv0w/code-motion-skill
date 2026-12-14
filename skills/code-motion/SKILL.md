@@ -41,14 +41,14 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    Edge TTS first; ElevenLabs when `ELEVENLABS_API_KEY` is set; or Paxa Labs via `--engine paxa` with `PAXALABS_API_KEY` for native Thai/Isan/multi-speaker casts) on top of the synthesized
    sound, and if so the voice style (gender, accent, tone). Pick the voice and ElevenLabs model
    from the tables in REFERENCE.md. Ask once, in a single question, for whatever is missing.
-2. **Style prompt.** Either pick one of the 30 built-in style engines in `examples/tutorial/src/style/`
+2. **Style prompt.** Either pick one of the 31 built-in style engines in `examples/tutorial/src/style/`
    (indexed in `src/style/registry.js` / `window.STYLE_CATALOG` and previewable live in
    `examples/tutorial/style-gallery.html`) with its matching template in `prompts/<style>.md`
    (`flat-science`, `tech-glow`, `chalkboard-math`, `risograph`, `retro-crt`, `synthwave`,
    `film-noir`, `whiteboard`, `watercolor`, `clay-iso`, `editorial-map`, `swiss-bauhaus`,
    `news-journal`, `brutalist`, `circuit-pcb`, `xray-scan`, `pixel-rpg`, `ukiyoe`, `art-deco`,
    `origami`, `product-launch-keynote`, `vintage-lithograph`, `wireframe`, `low-poly`,
-   `voxel-diorama`, `manga`, `blueprint`, `music-video`, `visual-parable`, `data-chart`), OR scaffold a custom internal engine with
+   `voxel-diorama`, `manga`, `blueprint`, `music-video`, `visual-parable`, `data-chart`, `timeline`), OR scaffold a custom internal engine with
    `bun run new-style <slug>`, OR ask the user to pick another style on
    https://www.futurepedia.io/resources/ai-style-atlas/view, save its prompt as `prompts/<style>.md`,
    and extract it with `bun run setup-style prompts/<style>.md --register`. Read all of the chosen
