@@ -717,6 +717,83 @@ describe("style modules", () => {
   })
 })
 
+describe("megacity-race data-chart demo", () => {
+  test("uses sourced UN figures, finds Delhi passing Tokyo near 2028, and draws every beat in 16:9 and 9:16", () => {
+    const w = loadBrowserScripts([
+      "src/lib/harness.js",
+      "src/lib/layout.js",
+      "src/style/data-chart.js",
+      "src/videos/megacity-race/timing.js",
+      "src/videos/megacity-race/visuals.js",
+      "src/videos/megacity-race/score.js",
+      "src/videos/megacity-race/vertical.js",
+    ])
+    const timing = w.TIMING["megacity-race"]
+    expect(timing.duration).toBeCloseTo(32, 5)
+    expect(timing.B.race.end).toBeGreaterThanOrEqual(timing.timeOfYear(2030))
+
+    // UN DESA WUP 2018 anchor values (millions)
+    expect(w.MEGACITY.Y2018.Tokyo).toBeCloseTo(37.468, 3)
+    expect(w.MEGACITY.Y2030.Delhi).toBeCloseTo(38.939, 3)
+
+    // Straight-line interpolation puts Delhi ahead of Tokyo between 2027 and 2029
+    const ev = timing.events()
+    expect(ev.delhiPassesAt).toBeGreaterThan(timing.timeOfYear(2027))
+    expect(ev.delhiPassesAt).toBeLessThan(timing.timeOfYear(2029))
+    expect(ev.swaps.length).toBeGreaterThan(3)
+    for (const s of ev.swaps) {
+      expect(s).toBeGreaterThanOrEqual(timing.B.race.start)
+      expect(s).toBeLessThanOrEqual(timing.B.race.end)
+    }
+    // timing.shift() moves the race keyframes, swaps and count-ups together with the beats
+    const passBefore = ev.delhiPassesAt
+    const outroCountBefore = ev.countUps[2].at
+    const durBefore = w.VIDEOS["megacity-race"].duration
+    timing.shift("hook", 1)
+    // The composition length follows the shift in both aspects, so the outro is not cut off
+    expect(w.VIDEOS["megacity-race"].duration).toBeCloseTo(durBefore + 1, 6)
+    expect(w.VIDEOS["megacity-race-vertical"].duration).toBeCloseTo(durBefore + 1, 6)
+    expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore + 1, 2)
+    expect(timing.events().raceFrames[0].t).toBeCloseTo(timing.timeOfYear(2018), 6)
+    expect(timing.events().countUps[2].at).toBeCloseTo(outroCountBefore + 1, 6)
+    timing.shift("hook", -1)
+    expect(w.VIDEOS["megacity-race"].duration).toBeCloseTo(durBefore, 6)
+    expect(timing.events().delhiPassesAt).toBeCloseTo(passBefore, 6)
+    // At the "2028" label the bars show the UN 2028 figures the cross scene quotes, Delhi ahead
+    const at2028 = w.STATS.interpolateFrames(timing.events().raceFrames, timing.timeOfYear(2028), { ease: "linear" })
+    expect(at2028.Delhi).toBeCloseTo(w.MEGACITY.Y2028.Delhi, 6)
+    expect(at2028.Tokyo).toBeCloseTo(w.MEGACITY.Y2028.Tokyo, 6)
+    expect(ev.delhiPassesAt).toBeLessThan(timing.timeOfYear(2028))
+    expect(w.MEGACITY.yearAt(timing.timeOfYear(2024.5))).toBeCloseTo(2024.5, 5)
+
+    expect(w.VIDEOS["megacity-race-vertical"].width).toBe(1080)
+    expect(w.VIDEOS["megacity-race-vertical"].height).toBe(1920)
+    expect(typeof w.VIDEOS["megacity-race-vertical"].score).toBe("function")
+
+    const wide = createMockCanvas2D(1280, 720)
+    const tall = createMockCanvas2D(1080, 1920)
+    for (const sampleT of [0, 1.2, 5, 12.4, 16.6, 19, 22, 24, 28, 31.9, 40]) {
+      w.VIDEOS["megacity-race"].draw(wide, 1280, 720, sampleT)
+      w.VIDEOS["megacity-race-vertical"].draw(tall, 1080, 1920, sampleT)
+    }
+
+    const played: Array<[string, number]> = []
+    const kit = {
+      play: (n: string, t: number) => played.push([n, t]),
+      music: () => {},
+      bed: () => {},
+      tone: () => {},
+      noise: () => {},
+    }
+    w.VIDEOS["megacity-race"].score(kit)
+    expect(played.some(([n, t]) => n === "success" && Math.abs(t - timing.events().delhiPassesAt) < 0.001)).toBe(true)
+    for (const [, t] of played) {
+      expect(t).toBeGreaterThanOrEqual(0)
+      expect(t).toBeLessThanOrEqual(timing.duration)
+    }
+  })
+})
+
 describe("hybrid map engine & suez-story demo", () => {
   test("decodes Natural Earth TopoJSON, resolves aliases, projects accurately, and interpolates log-zoom camera", () => {
     const w = loadBrowserScripts([

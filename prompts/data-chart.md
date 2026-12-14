@@ -32,7 +32,7 @@ ENGINE API (`window.STATS`)
 - `canvas(ctx, W, H, opts)` — fills the background (`dark: false` for paper); returns the theme
 - `formatValue(v, { prefix, suffix, decimals, compact, signed })` — `1.2M`, `$4,500`, `+3.1%`
 - `countUp(from, to, prog)` / `niceScale(min, max, ticks)` — eased count and 1-2-2.5-5 axis steps
-- `interpolateFrames(frames, t)` / `rankOf(values)` / `rankedRows(frames, t, { swap })` — keyframed data and fractional ranks
+- `interpolateFrames(frames, t, { ease })` / `rankOf(values)` / `rankedRows(frames, t, { swap, ease })` (`ease: 'linear'` for an even pace) — keyframed data and fractional ranks
 - `title(ctx, L, text, sub, prog, opts)` — clipped slide-up headline with subtitle
 - `bigStat(ctx, x, y, value, label, prog, { size, format, delta })` — count-up hero number with optional ▲/▼ delta
 - `barRace(ctx, rect, frames, t, { top, highlight, colors, format, period, swap, fixedMax })` — horizontal bar race; `period` can be a function of `t` for the big year label
