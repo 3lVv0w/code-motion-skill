@@ -68,13 +68,21 @@ export function extractYouTubeVideoId(input: string): string | null {
  * falling back to the legacy `.youtube-token.json` when no profile token exists yet.
  * Call after loadWorkspaceEnv so the profile variable is set.
  */
+function trimDashes(s: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === "-") start++
+  while (end > start && s[end - 1] === "-") end--
+  return s.slice(start, end)
+}
+
 export function resolveYouTubeTokenPath(repoRoot: string): string {
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
   const legacy = join(tutorialRoot, ".youtube-token.json")
   const raw = (process.env.REMOTION_YOUTUBE_CHANNEL ?? "").trim().toLowerCase().replace(/^@+/, "")
   if (!raw || ["default", "legacy", "main", "primary"].includes(raw)) return legacy
   if (raw.includes("..") || raw.includes("/") || raw.includes("\\")) return legacy
-  const slug = raw.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-").replace(/^-+|-+$/g, "")
+  const slug = trimDashes(raw.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-"))
   if (!slug) return legacy
   const profilePath = join(tutorialRoot, `.youtube-token.${slug}.json`)
   return existsSync(profilePath) ? profilePath : legacy
@@ -90,65 +98,81 @@ export interface YouTubeApiAuth {
 export const YOUTUBE_REAUTH_HINT =
   "Run `bun run upload:yt --auth-only` in examples/tutorial to re-authorize YouTube."
 
-export async function getYouTubeApiAuth(repoRoot: string): Promise<YouTubeApiAuth> {
-  loadWorkspaceEnv(repoRoot)
-  let authWarning: string | undefined
-  const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  const tokenPath = resolveYouTubeTokenPath(repoRoot)
+interface StoredYouTubeToken {
+  access_token?: string
+  refresh_token?: string
+  expiry_date?: number
+}
 
-  if (existsSync(tokenPath)) {
-    try {
-      const tokenData = JSON.parse(readFileSync(tokenPath, "utf8")) as {
-        access_token?: string
-        refresh_token?: string
-        expiry_date?: number
-      }
-      if (tokenData.access_token && tokenData.expiry_date && tokenData.expiry_date > Date.now() + 60_000) {
-        return { bearer: tokenData.access_token }
-      }
-      let clientId = process.env.YOUTUBE_CLIENT_ID
-      let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-      const secretsPath = join(tutorialRoot, "client_secrets.json")
-      if ((!clientId || !clientSecret) && existsSync(secretsPath)) {
-        const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
-        const creds = raw.installed || raw.web || raw
-        clientId = creds.client_id
-        clientSecret = creds.client_secret
-      }
-      if (tokenData.refresh_token && clientId && clientSecret) {
-        const res = await fetch("https://oauth2.googleapis.com/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            client_id: clientId,
-            client_secret: clientSecret,
-            refresh_token: tokenData.refresh_token,
-            grant_type: "refresh_token",
-          }).toString(),
-        })
-        if (res.ok) {
-          const fresh = (await res.json()) as { access_token: string; expires_in: number }
-          tokenData.access_token = fresh.access_token
-          tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
-          writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
-          try {
-            chmodSync(tokenPath, 0o600)
-          } catch {}
-          return { bearer: fresh.access_token }
-        }
-        const body = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }
-        const reason = (body.error_description || body.error || `HTTP ${res.status}`).replace(/\.$/, "")
-        authWarning = `YouTube OAuth token refresh failed (${reason}). ${YOUTUBE_REAUTH_HINT}`
-      } else if (!tokenData.refresh_token) {
-        authWarning = `YouTube OAuth token expired and has no refresh token. ${YOUTUBE_REAUTH_HINT}`
-      } else {
-        authWarning = `YouTube OAuth client credentials missing (YOUTUBE_CLIENT_ID / client_secrets.json). ${YOUTUBE_REAUTH_HINT}`
-      }
-    } catch (err) {
-      authWarning = `YouTube OAuth token unusable (${err instanceof Error ? err.message : String(err)}). ${YOUTUBE_REAUTH_HINT}`
+function readOAuthClient(tutorialRoot: string): { clientId?: string; clientSecret?: string } {
+  const clientId = process.env.YOUTUBE_CLIENT_ID
+  const clientSecret = process.env.YOUTUBE_CLIENT_SECRET
+  const secretsPath = join(tutorialRoot, "client_secrets.json")
+  if ((clientId && clientSecret) || !existsSync(secretsPath)) return { clientId, clientSecret }
+  const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
+  const creds = raw.installed || raw.web || raw
+  return { clientId: creds.client_id, clientSecret: creds.client_secret }
+}
+
+/** Refreshes and saves the token; returns a bearer, or a warning saying why it could not. */
+async function refreshStoredToken(
+  tokenPath: string,
+  tokenData: StoredYouTubeToken,
+  client: { clientId?: string; clientSecret?: string }
+): Promise<{ bearer?: string; authWarning?: string }> {
+  if (!tokenData.refresh_token) {
+    return { authWarning: `YouTube OAuth token expired and has no refresh token. ${YOUTUBE_REAUTH_HINT}` }
+  }
+  if (!client.clientId || !client.clientSecret) {
+    return {
+      authWarning: `YouTube OAuth client credentials missing (YOUTUBE_CLIENT_ID / client_secrets.json). ${YOUTUBE_REAUTH_HINT}`,
     }
   }
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      refresh_token: tokenData.refresh_token,
+      grant_type: "refresh_token",
+    }).toString(),
+  })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string }
+    const reason = (body.error_description || body.error || `HTTP ${res.status}`).replace(/\.$/, "")
+    return { authWarning: `YouTube OAuth token refresh failed (${reason}). ${YOUTUBE_REAUTH_HINT}` }
+  }
+  const fresh = (await res.json()) as { access_token: string; expires_in: number }
+  tokenData.access_token = fresh.access_token
+  tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
+  writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
+  try {
+    chmodSync(tokenPath, 0o600)
+  } catch {}
+  return { bearer: fresh.access_token }
+}
 
+async function bearerFromStoredToken(repoRoot: string): Promise<{ bearer?: string; authWarning?: string }> {
+  const tokenPath = resolveYouTubeTokenPath(repoRoot)
+  if (!existsSync(tokenPath)) return {}
+  try {
+    const tokenData = JSON.parse(readFileSync(tokenPath, "utf8")) as StoredYouTubeToken
+    if (tokenData.access_token && tokenData.expiry_date && tokenData.expiry_date > Date.now() + 60_000) {
+      return { bearer: tokenData.access_token }
+    }
+    const client = readOAuthClient(join(repoRoot, "examples", "tutorial"))
+    return await refreshStoredToken(tokenPath, tokenData, client)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { authWarning: `YouTube OAuth token unusable (${msg}). ${YOUTUBE_REAUTH_HINT}` }
+  }
+}
+
+export async function getYouTubeApiAuth(repoRoot: string): Promise<YouTubeApiAuth> {
+  loadWorkspaceEnv(repoRoot)
+  const { bearer, authWarning } = await bearerFromStoredToken(repoRoot)
+  if (bearer) return { bearer }
   const apiKey = process.env.YOUTUBE_API_KEY
   if (apiKey) return { apiKey, authWarning }
   return { authWarning }

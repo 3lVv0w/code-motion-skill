@@ -77,7 +77,7 @@ export function normalizeYouTubeHandle(raw: string | undefined): {
 
 /** Parses an ISO-8601 duration such as `PT1M31S`; returns undefined when it cannot be read. */
 export function parseIsoDurationSec(iso: string | undefined): number | undefined {
-  const m = (iso ?? "").match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/)
+  const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso ?? "")
   if (!m || iso === "P" || iso === "PT") return undefined
   return Number(m[1] || 0) * 86400 + Number(m[2] || 0) * 3600 + Number(m[3] || 0) * 60 + Number(m[4] || 0)
 }
@@ -120,7 +120,8 @@ export class YouTubeAnalyticsError extends Error {
     readonly status: number,
     googleMessage?: string
   ) {
-    super(`YouTube Analytics request failed (HTTP ${status}${googleMessage ? `: ${googleMessage}` : ""}).`)
+    const detail = googleMessage ? `: ${googleMessage}` : ""
+    super(`YouTube Analytics request failed (HTTP ${status}${detail}).`)
     this.name = "YouTubeAnalyticsError"
   }
 }
@@ -169,8 +170,7 @@ export function buildSubscriberHistory(
   const sameChannel = prevChannelId === channelId
   const history = prev.filter((p) => (p.channelId ? p.channelId === channelId : sameChannel))
   if (typeof count === "number") {
-    const last = history[history.length - 1]
-    if (last?.count !== count) history.push({ at, count, channelId })
+    if (history.at(-1)?.count !== count) history.push({ at, count, channelId })
   }
   return history.slice(-limit)
 }

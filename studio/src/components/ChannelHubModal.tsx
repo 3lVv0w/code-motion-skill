@@ -528,8 +528,7 @@ export function ChannelHubModal({
           )}
 
           {current.warning && (
-            <div
-              role="status"
+            <output
               style={{
                 padding: "10px 12px",
                 background: "var(--bg-inset)",
@@ -544,7 +543,7 @@ export function ChannelHubModal({
             >
               <strong style={{ color: "var(--accent-amber)" }}>Limited {meta.name} sync</strong>
               <div>{current.warning}</div>
-            </div>
+            </output>
           )}
 
           {/* Quick-Add Post / Reel URL (especially handy for TikTok oEmbed, IG Reels, FB Reels) */}
