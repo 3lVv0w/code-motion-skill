@@ -12,6 +12,7 @@ import type {
   SocialChannelSyncState,
   StudioDataFile,
   StudioSettings,
+  YouTubeChannelSummary,
 } from "../../lib/types"
 import { api } from "../api"
 import { formatBytes } from "../utils/format"
@@ -38,6 +39,7 @@ interface Props {
   styles: StyleMeta[]
   projects: ProjectRecord[]
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
+  youtubeChannels: YouTubeChannelSummary[]
   syncingChannels: boolean
   cloudSync: CloudSyncStatusPayload
   integrations: IntegrationCheckItem[]
@@ -77,6 +79,7 @@ interface Props {
   onOpenCostRates: () => void
   onSyncChannel: (platform: SocialChannelPlatform, handleOrUrl?: string) => Promise<void>
   onSyncAllChannels: () => Promise<void>
+  onSyncYouTubeProfile: (profileId: string) => Promise<void>
   onUpdateChannelProfile: (
     platform: SocialChannelPlatform,
     patch: { handleOrUrl?: string; followerCount?: number }
@@ -113,6 +116,7 @@ export function SettingsModal({
   styles,
   projects,
   channels,
+  youtubeChannels,
   syncingChannels,
   cloudSync,
   integrations,
@@ -131,6 +135,7 @@ export function SettingsModal({
   onOpenCostRates,
   onSyncChannel,
   onSyncAllChannels,
+  onSyncYouTubeProfile,
   onUpdateChannelProfile,
   onAddChannelPost,
   onLinkChannelPost,
@@ -503,6 +508,8 @@ export function SettingsModal({
             <ChannelHubModal
               embedded
               channels={channels}
+              youtubeChannels={youtubeChannels}
+              onSyncYouTubeProfile={onSyncYouTubeProfile}
               initialPlatform={initialChannelPlatform}
               projects={projects}
               syncing={syncingChannels}

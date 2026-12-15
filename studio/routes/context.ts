@@ -14,6 +14,7 @@ import { getAllChannelSyncStates, mergeChannelSyncResult } from "../lib/social-s
 import { loadStudioData } from "../lib/store"
 import type { EngineActionId, WorkflowStatus } from "../lib/types"
 import { normalizeYouTubeHandle } from "../lib/youtube"
+import { summarizeYouTubeChannels } from "../lib/youtube-channels"
 
 export interface StudioContext {
   studioDir: string
@@ -220,6 +221,7 @@ export function buildStatePayload(ctx: StudioContext) {
     costRates: studioData.costRates,
     serviceBudget,
     channels,
+    youtubeChannels: summarizeYouTubeChannels(ctx.repoRoot, studioData),
     youtubeSync: studioData.youtubeSync ?? {
       handle: defaultYt.handle,
       channelUrl: defaultYt.channelUrl,

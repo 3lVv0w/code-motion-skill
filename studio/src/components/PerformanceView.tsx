@@ -8,6 +8,7 @@ import type {
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
+  YouTubeChannelSummary,
 } from "../../lib/types"
 import { PLATFORM_META } from "../../lib/types"
 import { formatCost, formatNumber, formatTokens } from "../api"
@@ -20,6 +21,7 @@ interface Props {
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
   channels?: Record<SocialChannelPlatform, SocialChannelSyncState>
+  youtubeChannels?: YouTubeChannelSummary[]
   goals?: StudioDataFile["channelGoals"]
   onSelectProject: (id: string) => void
   onOpenMetricModal: (project: ProjectRecord, platform?: PlatformCode) => void
@@ -51,6 +53,7 @@ export function PerformanceView({
   costRates,
   serviceBudget,
   channels,
+  youtubeChannels,
   goals,
   onSelectProject,
   onOpenMetricModal,
@@ -198,6 +201,7 @@ export function PerformanceView({
         costRates={costRates}
         serviceBudget={serviceBudget}
         channels={channels}
+        youtubeChannels={youtubeChannels}
         goals={goals}
         onSelectProject={onSelectProject}
       />

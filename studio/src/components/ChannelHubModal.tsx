@@ -3,13 +3,19 @@ import type {
   ProjectRecord,
   SocialChannelPlatform,
   SocialChannelSyncState,
+  YouTubeChannelSummary,
 } from "../../lib/types"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../../lib/types"
 import { api, formatNumber } from "../api"
 import { safeHref as parseSafeHref } from "../utils/format"
+import { totalFollowersAcrossPlatforms } from "../../lib/youtube-channel-totals"
+import { YouTubeChannelsPanel } from "./YouTubeChannelsPanel"
 
 interface Props {
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
+  /** Every YouTube channel profile; the YouTube tab shows them side by side. */
+  youtubeChannels: YouTubeChannelSummary[]
+  onSyncYouTubeProfile: (profileId: string) => Promise<void>
   initialPlatform: SocialChannelPlatform
   projects: ProjectRecord[]
   syncing: boolean
@@ -51,6 +57,8 @@ function safeHref(url: string | undefined): string {
 
 export function ChannelHubModal({
   channels,
+  youtubeChannels,
+  onSyncYouTubeProfile,
   initialPlatform,
   projects,
   syncing,
@@ -235,9 +243,9 @@ export function ChannelHubModal({
     }
   }
 
-  const totalAudience = SOCIAL_CHANNEL_PLATFORMS.reduce(
-    (sum, p) => sum + (channels[p].followerCount ?? 0),
-    0
+  const audienceTotal = totalFollowersAcrossPlatforms(
+    SOCIAL_CHANNEL_PLATFORMS.map((p) => channels[p]),
+    youtubeChannels
   )
 
   const hubInner = (
@@ -263,7 +271,7 @@ export function ChannelHubModal({
             <span style={{ fontFamily: "var(--font-display)", fontSize: 15, letterSpacing: "0.04em" }}>
               YOUTUBE · TIKTOK · INSTAGRAM · FACEBOOK
             </span>
-            <span className="pill lime">{formatNumber(totalAudience)} TOTAL AUDIENCE</span>
+            <span className="pill lime">{formatNumber(audienceTotal)} TOTAL AUDIENCE</span>
           </div>
           <button
             type="button"
@@ -283,7 +291,7 @@ export function ChannelHubModal({
             <div style={{ fontFamily: "var(--font-display)", fontSize: 20, letterSpacing: "0.05em" }}>
               YOUTUBE · TIKTOK · INSTAGRAM · FACEBOOK{" "}
               <span style={{ color: "var(--accent-lime)", marginLeft: 8, fontSize: 15 }}>
-                · {formatNumber(totalAudience)} TOTAL AUDIENCE
+                · {formatNumber(audienceTotal)} TOTAL AUDIENCE
               </span>
             </div>
           </div>
@@ -364,6 +372,14 @@ export function ChannelHubModal({
             <div className="pill signal" style={{ padding: "8px 10px", whiteSpace: "normal" }}>
               {error}
             </div>
+          )}
+
+          {platform === "yt" && (
+            <YouTubeChannelsPanel
+              channels={youtubeChannels}
+              syncing={syncing}
+              onSyncProfile={onSyncYouTubeProfile}
+            />
           )}
 
           {/* Profile Handle + Follower Count + API Sync Controls */}

@@ -1,5 +1,6 @@
 import type {
   AutoSyncStatus,
+  ChannelSyncResultItem,
   CloudSyncConfig,
   CloudSyncHistoryEntry,
   CloudSyncStatusPayload,
@@ -26,7 +27,9 @@ import type {
   StudioSettings,
   TokenUsageEvent,
   WorkflowStatus,
+  YouTubeChannelSummary,
   YouTubeChannelSyncState,
+  YouTubeProfileSyncResult,
 } from "../lib/types"
 import type { StyleMeta } from "../lib/scanner"
 
@@ -44,6 +47,7 @@ export interface StudioStateResponse {
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
+  youtubeChannels: YouTubeChannelSummary[]
   youtubeSync: YouTubeChannelSyncState
   aiAdviceHistory: StudioDataFile["aiAdviceHistory"]
   autoSync?: AutoSyncStatus
@@ -450,9 +454,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ videoId }),
     }),
+  syncYouTubeProfile: (profileId: string) =>
+    requestJson<{ result: YouTubeProfileSyncResult; state: StudioStateResponse }>(`/api/channels/yt/profiles/${encodeURIComponent(profileId)}/sync`, { method: "POST" }),
   syncAllChannels: () =>
     requestJson<{
-      results: Array<{ platform: SocialChannelPlatform; ok: boolean; detail: string }>
+      results: ChannelSyncResultItem[]
       state: StudioStateResponse
     }>("/api/channels/sync-all", { method: "POST" }),
   syncChannel: (platform: SocialChannelPlatform, handleOrUrl?: string) =>

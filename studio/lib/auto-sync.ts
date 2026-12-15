@@ -5,6 +5,8 @@ import { backfillProjectCostArtifacts } from "./cost"
 import { scanAllProjects } from "./scanner"
 import { syncLiveServiceCredits } from "./services-budget"
 import { getAllChannelSyncStates, mergeChannelSyncResult, syncSocialChannel } from "./social-sync"
+import { syncInactiveYouTubeChannels } from "./youtube-channels"
+import { canSyncActiveYouTubeChannel } from "./youtube-profiles"
 import {
   loadStudioData,
   recordCloudSyncRun,
@@ -389,12 +391,13 @@ export class StudioAutoSyncController {
 
       const synced: Array<{
         platform: SocialChannelPlatform
+        youtubeProfileId?: string
         updatedProjects: string[]
         summary: string
       }> = []
 
       for (const p of SOCIAL_CHANNEL_PLATFORMS) {
-        if (p === "yt" && !channels.yt.handle) continue
+        if (p === "yt" && !canSyncActiveYouTubeChannel(this.repoRoot, scratchData)) continue
         if (p !== "yt" && !channels[p].apiConfigured) continue
         const last = channels[p].lastSyncedAt ? Date.parse(channels[p].lastSyncedAt!) : 0
         if (Date.now() - last <= minStaleMs) continue
@@ -412,12 +415,29 @@ export class StudioAutoSyncController {
         }
       }
 
+      const inactiveYouTube = await syncInactiveYouTubeChannels(this.repoRoot, projects, scratchData, {
+        skipIfSyncedWithinMs: minStaleMs,
+      })
+      for (const r of inactiveYouTube) {
+        if (!r.ok) {
+          console.warn(`[YT Auto-Sync] ${r.profileId} skipped: ${r.detail}`)
+          continue
+        }
+        synced.push({
+          platform: "yt",
+          youtubeProfileId: r.profileId,
+          updatedProjects: r.updatedProjects,
+          summary: `YT:${r.profileId}`,
+        })
+        console.log(`[YT Auto-Sync] ${r.profileId} · ${r.detail}`)
+      }
+
       if (synced.length > 0) {
         this.suppressSelfWatch(1400)
         await withStudioDataLock(this.dataPath, () => {
           const latest = loadStudioData(this.dataPath)
-          for (const { platform: p, updatedProjects } of synced) {
-            mergeChannelSyncResult(latest, scratchData, p, updatedProjects)
+          for (const { platform: p, updatedProjects, youtubeProfileId } of synced) {
+            mergeChannelSyncResult(latest, scratchData, p, updatedProjects, youtubeProfileId)
           }
           saveStudioData(this.dataPath, latest)
         })

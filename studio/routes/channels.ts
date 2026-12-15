@@ -1,4 +1,4 @@
-import { MetricsImportError, parseMetricsImport } from "../lib/metrics"
+import { activeYouTubeProfileId, MetricsImportError, parseMetricsImport } from "../lib/metrics"
 import { isSafeProjectId, scanAllProjects, slugifyProjectId } from "../lib/scanner"
 import { isSafeHttpUrl, resolveUniqueProjectId } from "../lib/server-helpers"
 import {
@@ -14,17 +14,54 @@ import {
   upsertProjectOverride,
   withStudioDataLock,
 } from "../lib/store"
-import type { SocialChannelPlatform } from "../lib/types"
+import type {
+  ChannelSyncResultItem,
+  DetectedYouTubeVideo,
+  SocialChannelPlatform,
+  StudioDataFile,
+  YouTubeProfileSyncResult,
+} from "../lib/types"
 import { SOCIAL_CHANNEL_PLATFORMS } from "../lib/types"
 import { syncYouTubeChannel } from "../lib/youtube"
+import {
+  syncInactiveYouTubeChannels,
+  syncYouTubeProfile,
+  UnknownYouTubeProfileError,
+} from "../lib/youtube-channels"
+import {
+  canSyncActiveYouTubeChannel,
+  getYouTubeChannelState,
+  setYouTubeChannelState,
+} from "../lib/youtube-profiles"
 import {
   buildStatePayload,
   jsonResponse,
   mergeChannelSyncResult,
   parseJsonBody,
   type RouteHandler,
+  safeDecodeParam,
   type StudioContext,
 } from "./context"
+
+/** Names the YouTube channel a platform-level sync line is about (the active one). */
+function youtubeProfileOf(platform: SocialChannelPlatform): { profileId?: string } {
+  return platform === "yt" ? { profileId: activeYouTubeProfileId() } : {}
+}
+
+/** Applies a manual link to the active YouTube channel's stored copy of a video. */
+function updateActiveYouTubeVideo(
+  studioData: StudioDataFile,
+  videoId: string,
+  link: Pick<DetectedYouTubeVideo, "matchedProjectId" | "matchConfidence" | "matchReason" | "linkedManually">
+): void {
+  const profileId = activeYouTubeProfileId()
+  const state = getYouTubeChannelState(studioData, profileId)
+  if (!state?.videos.some((v) => v.videoId === videoId)) return
+  setYouTubeChannelState(studioData, profileId, {
+    ...state,
+    videos: state.videos.map((v) => (v.videoId === videoId ? { ...v, ...link } : v)),
+  })
+}
 
 async function linkChannelPost(
   ctx: StudioContext,
@@ -80,14 +117,13 @@ async function linkChannelPost(
       upsertProjectOverride(studioData, projectId, { status: "published" })
     }
 
-    if (platform === "yt" && studioData.youtubeSync) {
-      const legacy = studioData.youtubeSync.videos.find((v) => v.videoId === externalId)
-      if (legacy) {
-        legacy.matchedProjectId = post.matchedProjectId
-        legacy.matchConfidence = post.matchConfidence
-        legacy.matchReason = post.matchReason
-        legacy.linkedManually = post.linkedManually
-      }
+    if (platform === "yt") {
+      updateActiveYouTubeVideo(studioData, externalId, {
+        matchedProjectId: post.matchedProjectId,
+        matchConfidence: post.matchConfidence,
+        matchReason: post.matchReason,
+        linkedManually: post.linkedManually,
+      })
     }
 
     studioData.channelSyncs[platform] = channel
@@ -144,14 +180,13 @@ async function importChannelPost(
     post.matchReason = `Imported from ${platform.toUpperCase()}`
     post.linkedManually = true
 
-    if (platform === "yt" && studioData.youtubeSync) {
-      const legacy = studioData.youtubeSync.videos.find((v) => v.videoId === externalId)
-      if (legacy) {
-        legacy.matchedProjectId = uniqueId
-        legacy.matchConfidence = 1
-        legacy.matchReason = "Imported from YouTube"
-        legacy.linkedManually = true
-      }
+    if (platform === "yt") {
+      updateActiveYouTubeVideo(studioData, externalId, {
+        matchedProjectId: uniqueId,
+        matchConfidence: 1,
+        matchReason: "Imported from YouTube",
+        linkedManually: true,
+      })
     }
 
     studioData.channelSyncs[platform] = channel
@@ -204,11 +239,15 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
     const scratchData = loadStudioData(ctx.dataPath)
     const projects = scanAllProjects(ctx.repoRoot, scratchData)
     const channels = getAllChannelSyncStates(ctx.repoRoot, scratchData)
-    const results: Array<{ platform: SocialChannelPlatform; ok: boolean; detail: string }> = []
-    const syncedPlatforms: Array<{ platform: SocialChannelPlatform; updatedProjects: string[] }> = []
+    const results: ChannelSyncResultItem[] = []
+    const syncedPlatforms: Array<{
+      platform: SocialChannelPlatform
+      updatedProjects: string[]
+      youtubeProfileId?: string
+    }> = []
 
     for (const p of SOCIAL_CHANNEL_PLATFORMS) {
-      if (p === "yt" && !channels.yt.handle) {
+      if (p === "yt" && !canSyncActiveYouTubeChannel(ctx.repoRoot, scratchData)) {
         results.push({
           platform: p,
           ok: false,
@@ -229,27 +268,59 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
         syncedPlatforms.push({ platform: p, updatedProjects: res.updatedProjects })
         results.push({
           platform: p,
+          ...youtubeProfileOf(p),
           ok: true,
           detail: `${res.channel.posts.length} posts (${res.matchedCount} matched)`,
         })
       } catch (err) {
         results.push({
           platform: p,
+          ...youtubeProfileOf(p),
           ok: false,
           detail: err instanceof Error ? err.message : String(err),
         })
       }
     }
+    for (const r of await syncInactiveYouTubeChannels(ctx.repoRoot, projects, scratchData)) {
+      results.push({ platform: "yt", profileId: r.profileId, ok: r.ok, detail: r.detail })
+      if (r.ok) {
+        syncedPlatforms.push({ platform: "yt", updatedProjects: r.updatedProjects, youtubeProfileId: r.profileId })
+      }
+    }
     if (syncedPlatforms.length > 0) {
       await withStudioDataLock(ctx.dataPath, () => {
         const latest = loadStudioData(ctx.dataPath)
-        for (const { platform: p, updatedProjects } of syncedPlatforms) {
-          mergeChannelSyncResult(latest, scratchData, p, updatedProjects)
+        for (const { platform: p, updatedProjects, youtubeProfileId } of syncedPlatforms) {
+          mergeChannelSyncResult(latest, scratchData, p, updatedProjects, youtubeProfileId)
         }
         saveStudioData(ctx.dataPath, latest)
       })
     }
     return jsonResponse({ results, state: buildStatePayload(ctx) })
+  }
+
+  const ytProfileMatch = /^\/api\/channels\/yt\/profiles\/([^/]+)\/sync$/.exec(pathname)
+  if (ytProfileMatch && req.method === "POST") {
+    const profileId = safeDecodeParam(ytProfileMatch[1], "profile")
+    const scratchData = loadStudioData(ctx.dataPath)
+    const projects = scanAllProjects(ctx.repoRoot, scratchData)
+    let result: YouTubeProfileSyncResult
+    try {
+      result = await syncYouTubeProfile(ctx.repoRoot, projects, scratchData, profileId)
+    } catch (err) {
+      if (err instanceof UnknownYouTubeProfileError) return jsonResponse({ error: err.message }, 404)
+      throw err
+    }
+    if (!result.ok) {
+      const status = result.failure === "not-configured" ? 422 : 502
+      return jsonResponse({ error: result.detail }, status)
+    }
+    await withStudioDataLock(ctx.dataPath, () => {
+      const latest = loadStudioData(ctx.dataPath)
+      mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects, profileId)
+      saveStudioData(ctx.dataPath, latest)
+    })
+    return jsonResponse({ result, state: buildStatePayload(ctx) })
   }
 
   const chanMatch = pathname.match(
@@ -355,10 +426,12 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
     const body = await parseJsonBody<{ handleOrUrl?: string }>(req, { allowEmpty: true })
     const scratchData = loadStudioData(ctx.dataPath)
     const projects = scanAllProjects(ctx.repoRoot, scratchData)
-    const result = await syncYouTubeChannel(ctx.repoRoot, projects, scratchData, body.handleOrUrl)
+    const result = await syncYouTubeChannel(ctx.repoRoot, projects, scratchData, {
+      handleOrUrl: body.handleOrUrl,
+    })
     await withStudioDataLock(ctx.dataPath, () => {
       const latest = loadStudioData(ctx.dataPath)
-      mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects)
+      mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects, result.profileId)
       saveStudioData(ctx.dataPath, latest)
     })
     return jsonResponse({ ...result, state: buildStatePayload(ctx) })

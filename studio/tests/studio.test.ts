@@ -353,6 +353,8 @@ describe("code-motion Studio scanner & analytics", () => {
 
     // Verify clean empty defaults when no workspace .env overrides are set (no personal account leakage)
     const savedEnv = {
+      // Unset the active channel profile too, so no REMOTION_YOUTUBE_<PROFILE>_* handle applies.
+      REMOTION_YOUTUBE_CHANNEL: process.env.REMOTION_YOUTUBE_CHANNEL,
       REMOTION_YOUTUBE_URL: process.env.REMOTION_YOUTUBE_URL,
       REMOTION_YOUTUBE_HANDLE: process.env.REMOTION_YOUTUBE_HANDLE,
       REMOTION_TIKTOK_HANDLE: process.env.REMOTION_TIKTOK_HANDLE,

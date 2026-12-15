@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { PlatformCode, PlatformPerformance } from "./types"
 import { ALL_PLATFORMS } from "./types"
@@ -76,16 +76,69 @@ function trimDashes(s: string): string {
   return s.slice(start, end)
 }
 
-export function resolveYouTubeTokenPath(repoRoot: string): string {
+const LEGACY_PROFILE_ALIASES = new Set(["default", "legacy", "main", "primary"])
+
+/**
+ * Normalizes a channel profile name the same way examples/tutorial/scripts/youtube-meta.ts does.
+ * Returns "default" for the legacy profile and undefined for names that cannot be a file slug.
+ */
+export function normalizeYouTubeProfileId(raw: string | undefined): string | undefined {
+  const lowered = (raw ?? "").trim().toLowerCase().replace(/^@+/, "")
+  if (!lowered || LEGACY_PROFILE_ALIASES.has(lowered)) return "default"
+  if (lowered.includes("..") || lowered.includes("/") || lowered.includes("\\")) return undefined
+  const slug = trimDashes(lowered.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-"))
+  return slug || undefined
+}
+
+/** Profile slug of the channel uploads go to (REMOTION_YOUTUBE_CHANNEL), or "default". */
+export function activeYouTubeProfileId(env: NodeJS.ProcessEnv = process.env): string {
+  return normalizeYouTubeProfileId(env.REMOTION_YOUTUBE_CHANNEL) ?? "default"
+}
+
+const PROFILE_TOKEN_FILE = /^\.youtube-token\.([^/\\]+)\.json$/
+
+/** Token file a profile owns; "default" maps to the legacy `.youtube-token.json`. */
+export function youTubeTokenPathForProfile(repoRoot: string, profileId: string): string {
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  const legacy = join(tutorialRoot, ".youtube-token.json")
-  const raw = (process.env.REMOTION_YOUTUBE_CHANNEL ?? "").trim().toLowerCase().replace(/^@+/, "")
-  if (!raw || ["default", "legacy", "main", "primary"].includes(raw)) return legacy
-  if (raw.includes("..") || raw.includes("/") || raw.includes("\\")) return legacy
-  const slug = trimDashes(raw.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-"))
-  if (!slug) return legacy
-  const profilePath = join(tutorialRoot, `.youtube-token.${slug}.json`)
+  return profileId === "default"
+    ? join(tutorialRoot, ".youtube-token.json")
+    : join(tutorialRoot, `.youtube-token.${profileId}.json`)
+}
+
+/** Named profiles that have a token file (`.youtube-token.<profile>.json`). Excludes "default". */
+export function listYouTubeProfileTokenIds(repoRoot: string): string[] {
+  const tutorialRoot = join(repoRoot, "examples", "tutorial")
+  if (!existsSync(tutorialRoot)) return []
+  return readdirSync(tutorialRoot)
+    .map((name) => PROFILE_TOKEN_FILE.exec(name)?.[1])
+    .map((raw) => (raw ? normalizeYouTubeProfileId(raw) : undefined))
+    .filter((id): id is string => !!id && id !== "default")
+}
+
+/**
+ * Token file for the active channel. Falls back to the legacy token while the active profile
+ * has none of its own (how Studio worked before channel profiles).
+ */
+export function resolveYouTubeTokenPath(repoRoot: string, env: NodeJS.ProcessEnv = process.env): string {
+  const legacy = youTubeTokenPathForProfile(repoRoot, "default")
+  const active = activeYouTubeProfileId(env)
+  if (active === "default") return legacy
+  const profilePath = youTubeTokenPathForProfile(repoRoot, active)
   return existsSync(profilePath) ? profilePath : legacy
+}
+
+/**
+ * Token file a sync of this profile should use: the active channel keeps the legacy fallback,
+ * any other channel only its own token, because the legacy token may belong to another channel.
+ */
+export function youTubeTokenPathForSync(
+  repoRoot: string,
+  profileId: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  return profileId === activeYouTubeProfileId(env)
+    ? resolveYouTubeTokenPath(repoRoot, env)
+    : youTubeTokenPathForProfile(repoRoot, profileId)
 }
 
 export interface YouTubeApiAuth {
@@ -153,8 +206,10 @@ async function refreshStoredToken(
   return { bearer: fresh.access_token }
 }
 
-async function bearerFromStoredToken(repoRoot: string): Promise<{ bearer?: string; authWarning?: string }> {
-  const tokenPath = resolveYouTubeTokenPath(repoRoot)
+async function bearerFromStoredToken(
+  repoRoot: string,
+  tokenPath: string
+): Promise<{ bearer?: string; authWarning?: string }> {
   if (!existsSync(tokenPath)) return {}
   try {
     const tokenData = JSON.parse(readFileSync(tokenPath, "utf8")) as StoredYouTubeToken
@@ -169,9 +224,16 @@ async function bearerFromStoredToken(repoRoot: string): Promise<{ bearer?: strin
   }
 }
 
-export async function getYouTubeApiAuth(repoRoot: string): Promise<YouTubeApiAuth> {
+/**
+ * API credentials for YouTube: the bearer from a token file, else YOUTUBE_API_KEY.
+ * `tokenPath` defaults to the active channel's token (see youTubeTokenPathForSync for others).
+ */
+export async function getYouTubeApiAuth(repoRoot: string, tokenPath?: string): Promise<YouTubeApiAuth> {
   loadWorkspaceEnv(repoRoot)
-  const { bearer, authWarning } = await bearerFromStoredToken(repoRoot)
+  const { bearer, authWarning } = await bearerFromStoredToken(
+    repoRoot,
+    tokenPath ?? resolveYouTubeTokenPath(repoRoot)
+  )
   if (bearer) return { bearer }
   const apiKey = process.env.YOUTUBE_API_KEY
   if (apiKey) return { apiKey, authWarning }

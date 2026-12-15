@@ -11,6 +11,7 @@ import type {
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
+  YouTubeChannelSummary,
 } from "../../lib/types"
 import { formatCost, formatNumber } from "../api"
 
@@ -20,6 +21,7 @@ interface OverallSummaryPanelProps {
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
   channels?: Record<SocialChannelPlatform, SocialChannelSyncState>
+  youtubeChannels?: YouTubeChannelSummary[]
   goals?: StudioDataFile["channelGoals"]
   onSelectProject: (id: string) => void
 }
@@ -42,6 +44,7 @@ export function OverallSummaryPanel({
   costRates,
   serviceBudget,
   channels,
+  youtubeChannels,
   goals,
   onSelectProject,
 }: OverallSummaryPanelProps) {
@@ -54,9 +57,10 @@ export function OverallSummaryPanel({
         growth,
         serviceBudget,
         channels,
+        youtubeChannels,
         goals,
       }),
-    [projects, growth, serviceBudget, channels, goals]
+    [projects, growth, serviceBudget, channels, youtubeChannels, goals]
   )
 
   const dateStamp = summary.generatedAt.slice(0, 10)

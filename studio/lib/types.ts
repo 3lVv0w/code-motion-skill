@@ -202,6 +202,8 @@ export interface DetectedYouTubeVideo {
 }
 
 export interface YouTubeChannelSyncState {
+  /** Channel profile slug (REMOTION_YOUTUBE_CHANNEL / `.youtube-token.<profile>.json`) this state belongs to. */
+  profileId?: string
   handle: string
   channelUrl: string
   channelId?: string
@@ -218,6 +220,50 @@ export interface YouTubeChannelSyncState {
   videos: DetectedYouTubeVideo[]
   subscriberHistory: SubscriberHistoryPoint[]
 }
+
+/** One YouTube channel profile as shown in the Channel Hub. */
+export interface YouTubeChannelSummary {
+  profileId: string
+  handle: string
+  channelUrl: string
+  /** True for the profile named by REMOTION_YOUTUBE_CHANNEL (uploads go here). */
+  active: boolean
+  /** True when `.youtube-token.<profile>.json` exists, so private analytics can sync. */
+  signedIn: boolean
+  channelId?: string
+  channelTitle?: string
+  subscriberCount?: number
+  videoCount: number
+  totalViews: number
+  lastSyncedAt?: string
+  syncMode?: "youtube-api" | "public-feed"
+  /** The last sync failed. */
+  error?: string
+  /** The last sync worked with limits, e.g. public stats only because the login expired. */
+  warning?: string
+  /** CLI command that signs this channel in (saves its token). */
+  signInCommand: string
+}
+
+/** One line of a "sync all channels" run. YouTube lines name the channel profile. */
+export interface ChannelSyncResultItem {
+  platform: SocialChannelPlatform
+  profileId?: string
+  ok: boolean
+  detail: string
+}
+
+/** Outcome of syncing one YouTube channel profile. */
+export type YouTubeProfileSyncResult =
+  | { profileId: string; ok: true; detail: string; updatedProjects: string[] }
+  | {
+      profileId: string
+      ok: false
+      /** The channel is not set up yet, or YouTube could not be reached or read. */
+      failure: "not-configured" | "upstream"
+      detail: string
+      updatedProjects: string[]
+    }
 
 export interface SubscriberHistoryPoint {
   at: string
@@ -1013,7 +1059,10 @@ export interface StudioDataFile {
   serviceBudget?: ServiceBudgetSettings
   overrides: Record<string, ProjectOverride>
   savedIdeas: IdeaSuggestion[]
+  /** Active YouTube channel (mirror of `youtubeChannels[active profile]`), kept for existing readers. */
   youtubeSync?: YouTubeChannelSyncState
+  /** Last sync of every YouTube channel profile, keyed by profile slug. */
+  youtubeChannels?: Record<string, YouTubeChannelSyncState>
   channelSyncs?: Partial<Record<SocialChannelPlatform, SocialChannelSyncState>>
   aiAdviceHistory: Array<{
     at: string
