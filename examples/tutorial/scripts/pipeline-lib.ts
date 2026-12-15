@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { GeneratorProvider } from "./generate-project"
 import { slugifyTopic } from "./generate-project"
-import { type AudienceRegion, parseAudienceRegion } from "./optimal-schedule"
+import { type AudienceRegion, parseAudienceRegion, parseScheduleKeyword } from "./optimal-schedule"
 import { type PlatformCode, resolveTargetPlatforms } from "./schedule-social"
 
 export type AspectMode = "9:16" | "16:9" | "both"
@@ -230,7 +230,8 @@ export function computeStaggeredSchedule(
   staggerHours: number
 ): string | undefined {
   if (!baseIso) return undefined
-  if (baseIso.trim().toLowerCase() === "auto") return "auto"
+  const keyword = parseScheduleKeyword(baseIso)
+  if (keyword) return keyword
   const baseMs = Date.parse(baseIso)
   if (Number.isNaN(baseMs)) {
     throw new Error(`Invalid base schedule ISO timestamp: "${baseIso}"`)

@@ -23,6 +23,8 @@ bun run schedule time-zones --platform yt,ig,tt,x,li --dry-run
 bun run pipeline --check-env
 bun run pipeline --topic "Why GPS Needs Einstein's Relativity" --style flat-science --platforms yt,ig,tt,x,li --schedule auto --audience global --dry-run
 bun run pipeline --queue projects/queue.json --limit 2 --schedule auto --stagger-hours 24
+# Daily series: queue item N goes live on day N at 19:30 Bangkok on every platform
+bun run pipeline --queue projects/queue.json --schedule daily --at 19:30 --tz ICT --dry-run
 bun run pipeline --status
 
 # 5. Or upload to individual platforms (Safe Mode by default; add --publish to go public immediately)
@@ -226,9 +228,11 @@ Each video project can have a `social.json` inside its folder (e.g. `projects/ti
 | :--- | :--- | :--- |
 | `--dry-run` | All | Validate credentials, files, and payload without making API calls |
 | `--publish` | All / `schedule` / `pipeline` | Publish live immediately (overrides Safe Mode private/draft defaults) |
-| `--schedule "<ISO\|auto>"` | All / `schedule` / `pipeline` | Fixed ISO 8601 release time OR `auto` to assign each platform its own optimal peak UTC slot |
+| `--schedule "<ISO\|auto\|daily>"` | All / `schedule` / `pipeline` | Fixed ISO 8601 release time, `auto` to assign each platform its own optimal peak UTC slot, OR `daily` to post on every platform at one fixed local time every day (no skipped weekdays — best for serialized episodes) |
+| `--at <HH:MM>` | `schedule`, `pipeline` | Local release time for `--schedule daily` (default `19:30`) |
+| `--tz <zone>` | `schedule`, `pipeline` | Fixed-offset zone for `--schedule daily`: `ICT`, `UTC`, or `+07:00` (default `ICT`) |
 | `--audience <region>` | `schedule`, `pipeline` | Audience timezone profile for `--schedule auto`: `auto` (EN→global, TH→th), `global`, `th`, `us`, `eu` |
-| `--day-offset <N>` | `schedule` | Shift `--schedule auto` slots forward by `N` days |
+| `--day-offset <N>` | `schedule` | Shift `--schedule auto\|daily` slots forward by `N` days (daily: `N = episode − 1`) |
 | `--platform <targets>` | `schedule` | Target platform(s): `all`, `yt`, `ig`, `fb`, `tt`, `x`, `li`, or comma-separated `yt,ig,fb,tt,x,li` |
 | `--ai-platform <id\|none>` | `social`, `generate`, `render`, `thumbnail` | Override detected AI platform logo & `#buildwith<platform>` hashtag (`auto`, `gemini`, `claude`, `codex`, `cursor`, ..., or `none`) |
 | `--export-kit` | `upload:tt`, `schedule` | Bundle MP4 + 9:16 cover + `.srt` + `caption.txt` into `out/<id>-tiktok-kit/` |
