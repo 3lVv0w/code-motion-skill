@@ -283,6 +283,48 @@ export function parseYouTubeRssXml(xml: string): DetectedYouTubeVideo[] {
   return out
 }
 
+/** The YouTube Data API accepts at most 50 ids per videos.list call. */
+const YOUTUBE_VIDEOS_PER_REQUEST = 50
+/** Safety cap on uploads pages (50 each) so a runaway pageToken loop can't hang a sync. */
+const MAX_UPLOAD_PAGES = 40
+
+type PlaylistItemsPage = {
+  items?: Array<{ contentDetails?: { videoId?: string } }>
+  nextPageToken?: string
+} | null
+
+/**
+ * Every video id in an uploads playlist, following nextPageToken. Returns null
+ * if any page fails, so a partial list never replaces a good sync.
+ */
+export async function listPlaylistVideoIds(
+  playlistId: string,
+  fetchPage: (pageToken: string | undefined) => Promise<PlaylistItemsPage>
+): Promise<string[] | null> {
+  const ids: string[] = []
+  let pageToken: string | undefined
+  for (let page = 0; page < MAX_UPLOAD_PAGES; page++) {
+    const data = await fetchPage(pageToken)
+    if (!data) return null
+    for (const item of data.items ?? []) {
+      const id = item.contentDetails?.videoId
+      if (id && !ids.includes(id)) ids.push(id)
+    }
+    pageToken = data.nextPageToken
+    if (!pageToken) break
+  }
+  return ids
+}
+
+/**
+ * Only public videos count toward channel stats. A signed-in owner also sees
+ * private and unlisted uploads; items without a status (API-key reads) are public.
+ */
+export function isPublicVideoItem(item: { status?: { privacyStatus?: string } }): boolean {
+  const privacy = item.status?.privacyStatus
+  return privacy === undefined || privacy === "public"
+}
+
 async function fetchViaYouTubeDataApi(
   auth: { bearer?: string; apiKey?: string },
   handle: string,
@@ -332,20 +374,21 @@ async function fetchViaYouTubeDataApi(
     }
   }
 
-  const plUrl = new URL("https://www.googleapis.com/youtube/v3/playlistItems")
-  plUrl.searchParams.set("part", "contentDetails")
-  plUrl.searchParams.set("playlistId", uploadsPlaylistId)
-  plUrl.searchParams.set("maxResults", "50")
-  if (auth.apiKey && !auth.bearer) plUrl.searchParams.set("key", auth.apiKey)
-
-  const plRes = await fetch(plUrl.toString(), { headers })
-  if (!plRes.ok) return null
-  const plData = (await plRes.json()) as {
-    items?: Array<{ contentDetails?: { videoId?: string } }>
+  const getJson = async (url: URL): Promise<Record<string, any> | null> => {
+    if (auth.apiKey && !auth.bearer) url.searchParams.set("key", auth.apiKey)
+    const res = await fetch(url.toString(), { headers })
+    return res.ok ? ((await res.json()) as Record<string, any>) : null
   }
-  const ids = (plData.items ?? [])
-    .map((i) => i.contentDetails?.videoId)
-    .filter((id): id is string => Boolean(id))
+
+  const ids = await listPlaylistVideoIds(uploadsPlaylistId, (pageToken) => {
+    const plUrl = new URL("https://www.googleapis.com/youtube/v3/playlistItems")
+    plUrl.searchParams.set("part", "contentDetails")
+    plUrl.searchParams.set("playlistId", uploadsPlaylistId)
+    plUrl.searchParams.set("maxResults", "50")
+    if (pageToken) plUrl.searchParams.set("pageToken", pageToken)
+    return getJson(plUrl)
+  })
+  if (ids === null) return null
 
   if (ids.length === 0) {
     return {
@@ -357,16 +400,17 @@ async function fetchViaYouTubeDataApi(
     }
   }
 
-  const vidUrl = new URL("https://www.googleapis.com/youtube/v3/videos")
-  vidUrl.searchParams.set("part", "snippet,statistics,contentDetails")
-  vidUrl.searchParams.set("id", ids.join(","))
-  if (auth.apiKey && !auth.bearer) vidUrl.searchParams.set("key", auth.apiKey)
+  const videoItems: Array<Record<string, any>> = []
+  for (let i = 0; i < ids.length; i += YOUTUBE_VIDEOS_PER_REQUEST) {
+    const vidUrl = new URL("https://www.googleapis.com/youtube/v3/videos")
+    vidUrl.searchParams.set("part", "snippet,statistics,contentDetails,status")
+    vidUrl.searchParams.set("id", ids.slice(i, i + YOUTUBE_VIDEOS_PER_REQUEST).join(","))
+    const vidData = await getJson(vidUrl)
+    if (!vidData) return null
+    videoItems.push(...((vidData.items as Array<Record<string, any>> | undefined) ?? []))
+  }
 
-  const vidRes = await fetch(vidUrl.toString(), { headers })
-  if (!vidRes.ok) return null
-  const vidData = (await vidRes.json()) as { items?: Array<Record<string, any>> }
-
-  const videos: DetectedYouTubeVideo[] = (vidData.items ?? []).map((item) => {
+  const videos: DetectedYouTubeVideo[] = videoItems.filter(isPublicVideoItem).map((item) => {
     const id = String(item.id)
     const title = String(item.snippet?.title || id)
     const description = String(item.snippet?.description || "")
