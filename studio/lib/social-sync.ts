@@ -7,7 +7,7 @@ import {
   parseTikTokScopes,
   readTikTokTokenFile,
 } from "../../examples/tutorial/scripts/tiktok-auth"
-import { loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
+import { activeYouTubeProfileId, loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
 import { isSafeHttpUrl } from "./server-helpers"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
@@ -16,6 +16,7 @@ import type {
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
+  YouTubeChannelSyncState,
 } from "./types"
 import { SOCIAL_CHANNEL_PLATFORMS } from "./types"
 import {
@@ -23,6 +24,7 @@ import {
   scoreYouTubeMatch,
   syncYouTubeChannel,
 } from "./youtube"
+import { getYouTubeChannelState, setYouTubeChannelState } from "./youtube-profiles"
 
 export function getPlatformDefaults(
   repoRoot: string,
@@ -156,6 +158,54 @@ export function normalizeChannelHandle(
   return { handle: bare, profileUrl: `https://www.facebook.com/${bare}/` }
 }
 
+/** Platform-level YouTube view (`channelSyncs.yt`) of one channel's stored state. */
+export function youTubeStateToSocialChannel(
+  yt: YouTubeChannelSyncState,
+  def: Pick<SocialChannelSyncState, "handle" | "profileUrl" | "apiConfigured" | "missingEnvKeys" | "setupHint">
+): SocialChannelSyncState {
+  return {
+    platform: "yt",
+    handle: yt.handle || def.handle,
+    profileUrl: yt.channelUrl || def.profileUrl,
+    accountId: yt.channelId,
+    displayName: yt.channelTitle,
+    followerCount: yt.subscriberCount,
+    followerLabel: yt.subscriberLabel,
+    videoCount: yt.videos.length,
+    lastSyncedAt: yt.lastSyncedAt,
+    syncMode: yt.syncMode === "youtube-api" ? "api" : yt.lastSyncedAt ? "public-feed" : undefined,
+    apiConfigured: def.apiConfigured,
+    missingEnvKeys: def.missingEnvKeys,
+    setupHint: def.setupHint,
+    error: yt.error,
+    warning: yt.authWarning,
+    posts: yt.videos.map((v) => ({
+      platform: "yt",
+      externalId: v.videoId,
+      title: v.title,
+      description: v.description,
+      url: v.url,
+      thumbnailUrl: v.thumbnailUrl,
+      publishedAt: v.publishedAt,
+      isShort: v.isShort,
+      durationSec: v.durationSec,
+      language: v.language,
+      avgWatchPercent: v.avgWatchPercent,
+      views: v.views,
+      likes: v.likes,
+      comments: v.comments,
+      shares: 0,
+      saves: 0,
+      source: v.source,
+      matchedProjectId: v.matchedProjectId,
+      matchConfidence: v.matchConfidence,
+      matchReason: v.matchReason,
+      linkedManually: v.linkedManually,
+    })),
+    followerHistory: yt.subscriberHistory ?? [],
+  }
+}
+
 export function getAllChannelSyncStates(
   repoRoot: string,
   studioData: StudioDataFile
@@ -166,50 +216,10 @@ export function getAllChannelSyncStates(
     const def = getPlatformDefaults(repoRoot, platform)
     const saved = studioData.channelSyncs?.[platform]
 
-    // Hydrate YT from legacy youtubeSync if channelSyncs.yt isn't populated yet
-    if (platform === "yt" && studioData.youtubeSync && !saved) {
-      const yt = studioData.youtubeSync
-      out.yt = {
-        platform: "yt",
-        handle: yt.handle || def.handle,
-        profileUrl: yt.channelUrl || def.profileUrl,
-        accountId: yt.channelId,
-        displayName: yt.channelTitle,
-        followerCount: yt.subscriberCount,
-        followerLabel: yt.subscriberLabel,
-        videoCount: yt.videos.length,
-        lastSyncedAt: yt.lastSyncedAt,
-        syncMode: yt.syncMode === "youtube-api" ? "api" : yt.lastSyncedAt ? "public-feed" : undefined,
-        apiConfigured: def.apiConfigured,
-        missingEnvKeys: def.missingEnvKeys,
-        setupHint: def.setupHint,
-        error: yt.error,
-        warning: yt.authWarning,
-        posts: yt.videos.map((v) => ({
-          platform: "yt",
-          externalId: v.videoId,
-          title: v.title,
-          description: v.description,
-          url: v.url,
-          thumbnailUrl: v.thumbnailUrl,
-          publishedAt: v.publishedAt,
-          isShort: v.isShort,
-          durationSec: v.durationSec,
-          language: v.language,
-          avgWatchPercent: v.avgWatchPercent,
-          views: v.views,
-          likes: v.likes,
-          comments: v.comments,
-          shares: 0,
-          saves: 0,
-          source: v.source,
-          matchedProjectId: v.matchedProjectId,
-          matchConfidence: v.matchConfidence,
-          matchReason: v.matchReason,
-          linkedManually: v.linkedManually,
-        })),
-        followerHistory: yt.subscriberHistory ?? [],
-      }
+    // Hydrate YT from the active channel's stored state if channelSyncs.yt isn't populated yet
+    const activeYt = platform === "yt" ? getYouTubeChannelState(studioData, activeYouTubeProfileId()) : undefined
+    if (activeYt && !saved) {
+      out.yt = youTubeStateToSocialChannel(activeYt, def)
       continue
     }
 
@@ -742,48 +752,8 @@ export async function syncSocialChannel(
   if (!studioData.channelSyncs) studioData.channelSyncs = {}
 
   if (platform === "yt") {
-    const ytRes = await syncYouTubeChannel(repoRoot, projects, studioData, handleOrUrl)
-    const def = getPlatformDefaults(repoRoot, "yt")
-    const channel: SocialChannelSyncState = {
-      platform: "yt",
-      handle: ytRes.sync.handle,
-      profileUrl: ytRes.sync.channelUrl,
-      accountId: ytRes.sync.channelId,
-      displayName: ytRes.sync.channelTitle,
-      followerCount: ytRes.sync.subscriberCount,
-      followerLabel: ytRes.sync.subscriberLabel,
-      videoCount: ytRes.sync.videos.length,
-      lastSyncedAt: ytRes.sync.lastSyncedAt,
-      syncMode: ytRes.sync.syncMode === "youtube-api" ? "api" : "public-feed",
-      apiConfigured: def.apiConfigured,
-      missingEnvKeys: def.missingEnvKeys,
-      setupHint: def.setupHint,
-      warning: ytRes.sync.authWarning,
-      posts: ytRes.sync.videos.map((v) => ({
-        platform: "yt",
-        externalId: v.videoId,
-        title: v.title,
-        description: v.description,
-        url: v.url,
-        thumbnailUrl: v.thumbnailUrl,
-        publishedAt: v.publishedAt,
-        isShort: v.isShort,
-        durationSec: v.durationSec,
-        language: v.language,
-        avgWatchPercent: v.avgWatchPercent,
-        views: v.views,
-        likes: v.likes,
-        comments: v.comments,
-        shares: 0,
-        saves: 0,
-        source: v.source,
-        matchedProjectId: v.matchedProjectId,
-        matchConfidence: v.matchConfidence,
-        matchReason: v.matchReason,
-        linkedManually: v.linkedManually,
-      })),
-      followerHistory: ytRes.sync.subscriberHistory,
-    }
+    const ytRes = await syncYouTubeChannel(repoRoot, projects, studioData, { handleOrUrl })
+    const channel = youTubeStateToSocialChannel(ytRes.sync, getPlatformDefaults(repoRoot, "yt"))
     studioData.channelSyncs.yt = channel
     return { channel, matchedCount: ytRes.matchedCount, updatedProjects: ytRes.updatedProjects }
   }
@@ -988,12 +958,20 @@ export function updateChannelProfileState(
     const norm = normalizeChannelHandle(platform, patch.handleOrUrl, repoRoot)
     cur.handle = norm.handle
     cur.profileUrl = norm.profileUrl
-    if (platform === "yt" && studioData.youtubeSync) {
-      studioData.youtubeSync = {
-        ...studioData.youtubeSync,
+    if (platform === "yt") {
+      const profileId = activeYouTubeProfileId()
+      // Saved even before the first sync, so the channel card and every sync use this handle.
+      const yt = getYouTubeChannelState(studioData, profileId) ?? {
+        handle: "",
+        channelUrl: "",
+        videos: [],
+        subscriberHistory: [],
+      }
+      setYouTubeChannelState(studioData, profileId, {
+        ...yt,
         handle: norm.handle,
         channelUrl: norm.profileUrl,
-      }
+      })
     }
   }
 
@@ -1016,18 +994,26 @@ export function updateChannelProfileState(
   return cur
 }
 
+/**
+ * Copies one sync's results from the scratch copy it ran on into the latest saved data.
+ * For YouTube only the synced channel is copied (`youtubeProfileId`, default the active one),
+ * so a slow sync never writes stale copies of other channels back.
+ */
 export function mergeChannelSyncResult(
   target: StudioDataFile,
   scratch: StudioDataFile,
   platform: SocialChannelPlatform,
-  updatedProjects: string[]
+  updatedProjects: string[],
+  youtubeProfileId: string = activeYouTubeProfileId()
 ): void {
   if (!target.channelSyncs) target.channelSyncs = {}
-  if (scratch.channelSyncs?.[platform]) {
+  const syncsActiveChannel = platform !== "yt" || youtubeProfileId === activeYouTubeProfileId()
+  if (syncsActiveChannel && scratch.channelSyncs?.[platform]) {
     target.channelSyncs[platform] = scratch.channelSyncs[platform]
   }
-  if (platform === "yt" && scratch.youtubeSync) {
-    target.youtubeSync = scratch.youtubeSync
+  if (platform === "yt") {
+    const synced = scratch.youtubeChannels?.[youtubeProfileId]
+    if (synced) setYouTubeChannelState(target, youtubeProfileId, synced)
   }
   for (const projId of updatedProjects) {
     const syncedPerf = scratch.overrides[projId]?.performance?.[platform]

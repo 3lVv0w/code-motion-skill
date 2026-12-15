@@ -18,6 +18,7 @@ import type {
   WorkflowStatus,
 } from "../lib/types"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../lib/types"
+import { totalFollowersAcrossPlatforms, youTubeAudience } from "../lib/youtube-channel-totals"
 import { api, formatNumber, type StudioStateResponse } from "./api"
 import { CalendarView } from "./components/CalendarView"
 import { CostRatesModal } from "./components/CostRatesModal"
@@ -324,6 +325,19 @@ export function App() {
     }
   }
 
+  const handleSyncYouTubeProfile = async (profileId: string) => {
+    setSyncingChannels(true)
+    try {
+      const { result, state: next } = await api.syncYouTubeProfile(profileId)
+      setState(next)
+      notify(`YouTube ${profileId}: ${result.detail}`)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true)
+    } finally {
+      setSyncingChannels(false)
+    }
+  }
+
   const handleSyncAllChannels = async () => {
     setSyncingChannels(true)
     try {
@@ -332,7 +346,7 @@ export function App() {
       const ok = results.filter((r) => r.ok)
       notify(
         ok.length > 0
-          ? `Synced ${ok.map((r) => `${r.platform.toUpperCase()} (${r.detail})`).join(" · ")}`
+          ? `Synced ${ok.map((r) => `${r.platform.toUpperCase()}${r.profileId ? `:${r.profileId}` : ""} (${r.detail})`).join(" · ")}`
           : "No channels synced — open a platform tab to configure API tokens or add posts."
       )
     } catch (err) {
@@ -549,12 +563,13 @@ export function App() {
 
   if (!state) return null
 
-  const totalCrossPlatformAudience = SOCIAL_CHANNEL_PLATFORMS.reduce(
-    (sum, p) => sum + (state.channels[p]?.followerCount ?? 0),
-    0
+  const totalCrossPlatformAudience = totalFollowersAcrossPlatforms(
+    SOCIAL_CHANNEL_PLATFORMS.map((p) => ({ platform: p, followerCount: state.channels[p]?.followerCount })),
+    state.youtubeChannels ?? []
   )
   const audienceBreakdown = SOCIAL_CHANNEL_PLATFORMS.map((p) => {
-    const c = state.channels[p]?.followerCount
+    const followers = state.channels[p]?.followerCount
+    const c = p === "yt" ? youTubeAudience(followers, state.youtubeChannels ?? []) : followers
     return `${p.toUpperCase()} ${c !== undefined ? formatNumber(c) : "—"}`
   }).join(" · ")
   const overdueScheduledCount = state.projects.filter((p) => {
@@ -652,6 +667,7 @@ export function App() {
           costRates={state.costRates}
           serviceBudget={state.serviceBudget}
           channels={state.channels}
+          youtubeChannels={state.youtubeChannels ?? []}
           goals={state.goals}
           onSelectProject={openProject}
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
@@ -851,6 +867,7 @@ export function App() {
           styles={state.styles}
           projects={state.projects}
           channels={state.channels}
+          youtubeChannels={state.youtubeChannels ?? []}
           syncingChannels={syncingChannels}
           cloudSync={state.cloudSync}
           integrations={state.integrations}
@@ -869,6 +886,7 @@ export function App() {
           onOpenCostRates={() => setShowCostRatesModal(true)}
           onSyncChannel={handleSyncChannel}
           onSyncAllChannels={handleSyncAllChannels}
+          onSyncYouTubeProfile={handleSyncYouTubeProfile}
           onUpdateChannelProfile={handleUpdateChannelProfile}
           onAddChannelPost={handleAddChannelPost}
           onLinkChannelPost={handleLinkChannelPost}

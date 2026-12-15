@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Multi-Channel YouTube in Studio (`studio/lib/youtube-profiles.ts`, `studio/lib/youtube-channels.ts`, `studio/lib/youtube-channel-totals.ts`, `studio/src/components/YouTubeChannelsPanel.tsx`, `studio/lib/youtube.ts`, `studio/lib/metrics.ts`, `studio/lib/social-sync.ts`, `studio/routes/channels.ts`)**:
+  - Studio now tracks every YouTube channel profile (`.youtube-token.<profile>.json` / `--channel <profile>`) side by side: each syncs with its own OAuth token into `youtubeChannels[profile]`, and Settings → Channels → YouTube shows a card per channel plus combined subscribers, videos and views.
+  - `youtubeChannels[profile]` is the single stored state per channel, read and written only through `getYouTubeChannelState` / `setYouTubeChannelState`; `youtubeSync` and `channelSyncs.yt` stay as a write-only mirror of the active channel (`REMOTION_YOUTUBE_CHANNEL`) for existing readers.
+  - Added `POST /api/channels/yt/profiles/:id/sync` (404 unknown profile, 422 not configured, 502 upstream failure); "Sync All" and auto-sync now cover every channel, merging only the channel each sync touched.
+  - A non-active channel never takes over a project's YouTube stats, and the active channel never takes stats that come from another channel's video (`applyMatchedVideosToProjects`).
+  - Total Audience (top rail, Channel Hub, Performance summary) counts every YouTube channel once, de-duplicated by channel ID.
+  - Per-profile handles via `REMOTION_YOUTUBE_<PROFILE>_HANDLE` / `_URL`; a signed-in channel with no known handle syncs as its token's own channel instead of a guessed `@<profile>`.
+
 ## [0.7.13] - 2026-12-09
 
 ### Added

@@ -7,9 +7,11 @@ import type {
   SocialChannelPlatform,
   SocialChannelSyncState,
   StudioDataFile,
+  YouTubeChannelSummary,
 } from "./types"
 import { PLATFORM_META } from "./types"
 import { viewsAtAge } from "./velocity"
+import { totalFollowersAcrossPlatforms } from "./youtube-channel-totals"
 
 export interface LanguagePerformanceRow {
   lang: string
@@ -107,9 +109,11 @@ export function buildOverallAnalyticsSummary(input: {
   growth: GrowthReport
   serviceBudget: ServiceBudgetSummary
   channels?: Record<SocialChannelPlatform, SocialChannelSyncState>
+  /** Every YouTube channel, so the audience counts all of them, not only the active one. */
+  youtubeChannels?: YouTubeChannelSummary[]
   goals?: StudioDataFile["channelGoals"]
 }): OverallAnalyticsSummary {
-  const { projects, growth, serviceBudget, channels } = input
+  const { projects, growth, serviceBudget, channels, youtubeChannels = [] } = input
   const s = growth.summary
   const cs = growth.costSummary
 
@@ -133,7 +137,7 @@ export function buildOverallAnalyticsSummary(input: {
   ).length
 
   const totalAudience = channels
-    ? Object.values(channels).reduce((sum, c) => sum + (c.followerCount ?? 0), 0)
+    ? totalFollowersAcrossPlatforms(Object.values(channels), youtubeChannels)
     : 0
 
   // Language breakdown

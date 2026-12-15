@@ -287,6 +287,8 @@ export function loadStudioData(dataPath: string): StudioDataFile {
       overrides: raw.overrides && typeof raw.overrides === "object" ? raw.overrides : {},
       savedIdeas: Array.isArray(raw.savedIdeas) ? raw.savedIdeas : [],
       youtubeSync: raw.youtubeSync,
+      youtubeChannels:
+        raw.youtubeChannels && typeof raw.youtubeChannels === "object" ? raw.youtubeChannels : {},
       channelSyncs: raw.channelSyncs && typeof raw.channelSyncs === "object" ? raw.channelSyncs : {},
       aiAdviceHistory: Array.isArray(raw.aiAdviceHistory) ? raw.aiAdviceHistory : [],
     }

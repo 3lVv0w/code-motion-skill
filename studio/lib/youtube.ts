@@ -1,4 +1,4 @@
-import { getYouTubeApiAuth, loadWorkspaceEnv, YOUTUBE_REAUTH_HINT } from "./metrics"
+import { activeYouTubeProfileId, getYouTubeApiAuth, loadWorkspaceEnv, YOUTUBE_REAUTH_HINT } from "./metrics"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
   DetectedYouTubeVideo,
@@ -7,6 +7,14 @@ import type {
   SubscriberHistoryPoint,
   YouTubeChannelSyncState,
 } from "./types"
+import {
+  getYouTubeChannelState,
+  normalizeYouTubeHandle,
+  resolveYouTubeProfile,
+  setYouTubeChannelState,
+} from "./youtube-profiles"
+
+export { normalizeYouTubeHandle }
 
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -20,59 +28,6 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&#39;/g, "'")
     .replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-}
-
-export function normalizeYouTubeHandle(raw: string | undefined): {
-  handle: string
-  channelUrl: string
-  channelIdDirect?: string
-} {
-  const input = (raw || "").trim()
-  if (!input) {
-    return {
-      handle: "",
-      channelUrl: "",
-    }
-  }
-
-  // Direct UC... channel ID
-  if (/^UC[a-zA-Z0-9_-]{22}$/.test(input)) {
-    return {
-      handle: input,
-      channelUrl: `https://www.youtube.com/channel/${input}`,
-      channelIdDirect: input,
-    }
-  }
-
-  // URL form
-  if (/^https?:\/\//i.test(input)) {
-    try {
-      const u = new URL(input)
-      const handleMatch = u.pathname.match(/\/(@[^/]+)/)
-      if (handleMatch) {
-        return {
-          handle: handleMatch[1],
-          channelUrl: `https://www.youtube.com/${handleMatch[1]}`,
-        }
-      }
-      const cidMatch = u.pathname.match(/\/channel\/(UC[a-zA-Z0-9_-]{22})/)
-      if (cidMatch) {
-        return {
-          handle: cidMatch[1],
-          channelUrl: `https://www.youtube.com/channel/${cidMatch[1]}`,
-          channelIdDirect: cidMatch[1],
-        }
-      }
-    } catch {
-      // Fall through
-    }
-  }
-
-  const handle = input.startsWith("@") ? input : `@${input.replace(/^\/+/, "")}`
-  return {
-    handle,
-    channelUrl: `https://www.youtube.com/${handle}`,
-  }
 }
 
 /** Parses an ISO-8601 duration such as `PT1M31S`; returns undefined when it cannot be read. */
@@ -788,33 +743,104 @@ export function matchYouTubeVideosToProjects(
   })
 }
 
+/** What a YouTube sync is asked to do. Both fields are optional. */
+export interface YouTubeSyncRequest {
+  /** Channel profile to sync; defaults to the active one (REMOTION_YOUTUBE_CHANNEL). */
+  profileId?: string
+  /** Handle or URL to use instead of the profile's own. */
+  handleOrUrl?: string
+  /** Environment that decides the active channel and per-profile handles (default process.env). */
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * Writes matched videos' stats into their projects and returns the projects it updated.
+ *
+ * A project's YouTube stats are taken over only by the video they already come from, unless the
+ * sync is of the active channel and that video is not on another known channel (so a re-upload
+ * on the active channel moves the stats over, but no channel steals another channel's project).
+ */
+export function applyMatchedVideosToProjects(
+  studioData: StudioDataFile,
+  videos: DetectedYouTubeVideo[],
+  opts: { active: boolean; otherChannelVideoIds: Set<string>; source: "youtube-api" | "youtube-auto" }
+): string[] {
+  const updatedProjects: string[] = []
+  for (const video of videos) {
+    const projId = video.matchedProjectId
+    if (!projId) continue
+    const existingYt = studioData.overrides[projId]?.performance?.yt
+    const currentVideo = existingYt?.externalId
+    if (currentVideo && currentVideo !== video.videoId) {
+      if (!opts.active || opts.otherChannelVideoIds.has(currentVideo)) continue
+    }
+    upsertPlatformPerformance(studioData, projId, "yt", {
+      url: video.url,
+      externalId: video.videoId,
+      publishedAt: video.publishedAt ?? existingYt?.publishedAt,
+      views: Math.max(video.views, existingYt?.views ?? 0),
+      likes: Math.max(video.likes, existingYt?.likes ?? 0),
+      comments: Math.max(video.comments, existingYt?.comments ?? 0),
+      shares: existingYt?.shares ?? 0,
+      saves: existingYt?.saves ?? 0,
+      followersGained: Math.max(video.subscribersGained ?? 0, existingYt?.followersGained ?? 0),
+      avgWatchPercent: video.avgWatchPercent ?? existingYt?.avgWatchPercent,
+      avgViewDurationSec: video.avgViewDurationSec ?? existingYt?.avgViewDurationSec,
+      ctrPercent: existingYt?.ctrPercent,
+      notes: existingYt?.notes,
+      source: opts.source,
+    })
+    // Auto-move matched projects to Scheduled (if future publishAt) or Published
+    applySyncedPostStatus(studioData, projId, "yt", video.publishedAt ?? existingYt?.publishedAt)
+    updatedProjects.push(projId)
+  }
+  return updatedProjects
+}
+
+function videoIdsOfOtherChannels(studioData: StudioDataFile, profileId: string): Set<string> {
+  const ids = new Set<string>()
+  for (const [id, state] of Object.entries(studioData.youtubeChannels ?? {})) {
+    if (id === profileId) continue
+    for (const v of state.videos ?? []) ids.add(v.videoId)
+  }
+  return ids
+}
+
+/**
+ * Syncs one YouTube channel with its own token and stores it under its profile
+ * (see youtube-profiles.ts). Defaults to the active channel.
+ */
 export async function syncYouTubeChannel(
   repoRoot: string,
   projects: ProjectRecord[],
   studioData: StudioDataFile,
-  requestedHandleOrUrl?: string
+  request: YouTubeSyncRequest = {}
 ): Promise<{
+  profileId: string
   sync: YouTubeChannelSyncState
   matchedCount: number
   updatedProjects: string[]
 }> {
   loadWorkspaceEnv(repoRoot)
-  const rawTarget =
-    requestedHandleOrUrl?.trim() ||
-    studioData.channelSyncs?.yt?.handle?.trim() ||
-    studioData.youtubeSync?.handle?.trim() ||
-    process.env.REMOTION_YOUTUBE_URL?.trim() ||
-    process.env.REMOTION_YOUTUBE_HANDLE?.trim() ||
-    ""
+  const env = request.env ?? process.env
+  const profile = resolveYouTubeProfile(
+    repoRoot,
+    studioData,
+    request.profileId ?? activeYouTubeProfileId(env),
+    env
+  )
+  const previous = getYouTubeChannelState(studioData, profile.profileId, env)
+  const handleSource = request.handleOrUrl?.trim() || profile.channelUrl || profile.handle
+  const auth = await getYouTubeApiAuth(repoRoot, profile.tokenPath)
 
-  if (!rawTarget) {
+  // With no handle, only a signed-in sync can work: it reads the token's own channel.
+  if (!handleSource && !auth.bearer) {
     throw new Error(
       "No YouTube channel configured. Enter your YouTube @handle or channel URL in Channel Hub, or set REMOTION_YOUTUBE_HANDLE in examples/tutorial/.env."
     )
   }
 
-  const { handle, channelUrl, channelIdDirect } = normalizeYouTubeHandle(rawTarget)
-  const auth = await getYouTubeApiAuth(repoRoot)
+  const { handle, channelUrl, channelIdDirect } = normalizeYouTubeHandle(handleSource)
 
   let syncMode: "youtube-api" | "public-feed" = "public-feed"
   let fetched: {
@@ -847,51 +873,26 @@ export async function syncYouTubeChannel(
     })
   }
 
-  const matchedVideos = matchYouTubeVideosToProjects(
-    fetched.videos,
-    projects,
-    studioData.youtubeSync?.videos ?? []
-  )
-
-  const updatedProjects: string[] = []
-  for (const video of matchedVideos) {
-    if (!video.matchedProjectId) continue
-    const projId = video.matchedProjectId
-    const existingYt = studioData.overrides[projId]?.performance?.yt
-    upsertPlatformPerformance(studioData, projId, "yt", {
-      url: video.url,
-      externalId: video.videoId,
-      publishedAt: video.publishedAt ?? existingYt?.publishedAt,
-      views: Math.max(video.views, existingYt?.views ?? 0),
-      likes: Math.max(video.likes, existingYt?.likes ?? 0),
-      comments: Math.max(video.comments, existingYt?.comments ?? 0),
-      shares: existingYt?.shares ?? 0,
-      saves: existingYt?.saves ?? 0,
-      followersGained: Math.max(video.subscribersGained ?? 0, existingYt?.followersGained ?? 0),
-      avgWatchPercent: video.avgWatchPercent ?? existingYt?.avgWatchPercent,
-      avgViewDurationSec: video.avgViewDurationSec ?? existingYt?.avgViewDurationSec,
-      ctrPercent: existingYt?.ctrPercent,
-      notes: existingYt?.notes,
-      source: syncMode === "youtube-api" ? "youtube-api" : "youtube-auto",
-    })
-    // Auto-move matched projects to Scheduled (if future publishAt) or Published
-    const effectivePubAt = video.publishedAt ?? existingYt?.publishedAt
-    applySyncedPostStatus(studioData, projId, "yt", effectivePubAt)
-    updatedProjects.push(projId)
-  }
+  const matchedVideos = matchYouTubeVideosToProjects(fetched.videos, projects, previous?.videos ?? [])
+  const updatedProjects = applyMatchedVideosToProjects(studioData, matchedVideos, {
+    active: profile.active,
+    otherChannelVideoIds: videoIdsOfOtherChannels(studioData, profile.profileId),
+    source: syncMode === "youtube-api" ? "youtube-api" : "youtube-auto",
+  })
 
   const now = new Date().toISOString()
   const subscriberHistory = buildSubscriberHistory(
-    studioData.youtubeSync?.subscriberHistory ?? [],
-    studioData.youtubeSync?.channelId,
+    previous?.subscriberHistory ?? [],
+    previous?.channelId,
     fetched.channelId,
     fetched.subscriberCount,
     now
   )
 
   const sync: YouTubeChannelSyncState = {
-    handle,
-    channelUrl,
+    profileId: profile.profileId,
+    handle: handle || fetched.channelId,
+    channelUrl: channelUrl || `https://www.youtube.com/channel/${fetched.channelId}`,
     channelId: fetched.channelId,
     channelTitle: fetched.channelTitle,
     subscriberCount: fetched.subscriberCount,
@@ -903,10 +904,10 @@ export async function syncYouTubeChannel(
     videos: matchedVideos,
     subscriberHistory,
   }
-
-  studioData.youtubeSync = sync
+  setYouTubeChannelState(studioData, profile.profileId, sync, env)
 
   return {
+    profileId: profile.profileId,
     sync,
     matchedCount: updatedProjects.length,
     updatedProjects,
