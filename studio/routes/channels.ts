@@ -299,7 +299,7 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
     return jsonResponse({ results, state: buildStatePayload(ctx) })
   }
 
-  const ytProfileMatch = pathname.match(/^\/api\/channels\/yt\/profiles\/([^/]+)\/sync$/)
+  const ytProfileMatch = /^\/api\/channels\/yt\/profiles\/([^/]+)\/sync$/.exec(pathname)
   if (ytProfileMatch && req.method === "POST") {
     const profileId = safeDecodeParam(ytProfileMatch[1], "profile")
     const scratchData = loadStudioData(ctx.dataPath)

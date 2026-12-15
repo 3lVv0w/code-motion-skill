@@ -76,7 +76,7 @@ function trimDashes(s: string): string {
   return s.slice(start, end)
 }
 
-const LEGACY_PROFILE_ALIASES = ["default", "legacy", "main", "primary"]
+const LEGACY_PROFILE_ALIASES = new Set(["default", "legacy", "main", "primary"])
 
 /**
  * Normalizes a channel profile name the same way examples/tutorial/scripts/youtube-meta.ts does.
@@ -84,7 +84,7 @@ const LEGACY_PROFILE_ALIASES = ["default", "legacy", "main", "primary"]
  */
 export function normalizeYouTubeProfileId(raw: string | undefined): string | undefined {
   const lowered = (raw ?? "").trim().toLowerCase().replace(/^@+/, "")
-  if (!lowered || LEGACY_PROFILE_ALIASES.includes(lowered)) return "default"
+  if (!lowered || LEGACY_PROFILE_ALIASES.has(lowered)) return "default"
   if (lowered.includes("..") || lowered.includes("/") || lowered.includes("\\")) return undefined
   const slug = trimDashes(lowered.replace(/[^a-z0-9._-]+/g, "-").replace(/\.+/g, "-"))
   return slug || undefined

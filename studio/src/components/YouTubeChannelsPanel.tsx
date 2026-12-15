@@ -16,7 +16,7 @@ function lastSyncedLabel(iso: string | undefined): string {
   return Number.isNaN(d.getTime()) ? "Never synced" : `Synced ${d.toLocaleString()}`
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value }: Readonly<{ label: string; value: string }>) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <span style={{ fontSize: 9, color: "var(--ink-muted)", letterSpacing: "0.12em" }}>{label}</span>
@@ -29,11 +29,11 @@ function ChannelCard({
   channel,
   syncing,
   onSync,
-}: {
+}: Readonly<{
   channel: YouTubeChannelSummary
   syncing: boolean
   onSync: () => void
-}) {
+}>) {
   return (
     <div
       style={{
@@ -108,7 +108,7 @@ function ChannelCard({
 }
 
 /** Every YouTube channel profile side by side, with combined totals. */
-export function YouTubeChannelsPanel({ channels, syncing, onSyncProfile }: Props) {
+export function YouTubeChannelsPanel({ channels, syncing, onSyncProfile }: Readonly<Props>) {
   const [busyProfile, setBusyProfile] = useState<string | null>(null)
   if (channels.length === 0) return null
   const totals = combineYouTubeChannelTotals(channels)

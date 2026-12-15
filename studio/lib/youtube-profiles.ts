@@ -59,14 +59,14 @@ export function normalizeYouTubeHandle(raw: string | undefined): {
   if (/^https?:\/\//i.test(input)) {
     try {
       const u = new URL(input)
-      const handleMatch = u.pathname.match(/\/(@[^/]+)/)
+      const handleMatch = /\/(@[^/]+)/.exec(u.pathname)
       if (handleMatch) {
         return {
           handle: handleMatch[1],
           channelUrl: `https://www.youtube.com/${handleMatch[1]}`,
         }
       }
-      const cidMatch = u.pathname.match(/\/channel\/(UC[a-zA-Z0-9_-]{22})/)
+      const cidMatch = /\/channel\/(UC[a-zA-Z0-9_-]{22})/.exec(u.pathname)
       if (cidMatch) {
         return {
           handle: cidMatch[1],
@@ -111,7 +111,7 @@ export function setYouTubeChannelState(
   env: NodeJS.ProcessEnv = process.env
 ): void {
   const tagged = { ...state, profileId }
-  studioData.youtubeChannels = { ...(studioData.youtubeChannels ?? {}), [profileId]: tagged }
+  studioData.youtubeChannels = { ...studioData.youtubeChannels, [profileId]: tagged }
   if (profileId === activeYouTubeProfileId(env)) studioData.youtubeSync = tagged
 }
 

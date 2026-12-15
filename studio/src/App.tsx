@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react"
 import { getProjectCalendarSlot } from "../lib/calendar"
 import { buildStudioPath, getStudioViewLabel } from "../lib/router"
 import type {
+  ChannelSyncResultItem,
   CloudSyncConfig,
   CostRates,
   EngineActionId,
@@ -37,6 +38,12 @@ import { TopControlRail } from "./components/TopControlRail"
 import { useStudioPolling } from "./hooks/useStudioPolling"
 import { useStudioRoute } from "./hooks/useStudioRoute"
 import { useToast } from "./hooks/useToast"
+
+/** One line of a "sync all channels" toast, e.g. `YT:kmvsd-motion (35 videos)`. */
+function describeChannelSyncResult(r: ChannelSyncResultItem): string {
+  const channel = r.profileId ? r.platform.toUpperCase() + ":" + r.profileId : r.platform.toUpperCase()
+  return `${channel} (${r.detail})`
+}
 
 export function App() {
   const [state, setState] = useState<StudioStateResponse | null>(null)
@@ -346,7 +353,7 @@ export function App() {
       const ok = results.filter((r) => r.ok)
       notify(
         ok.length > 0
-          ? `Synced ${ok.map((r) => `${r.platform.toUpperCase()}${r.profileId ? `:${r.profileId}` : ""} (${r.detail})`).join(" · ")}`
+          ? `Synced ${ok.map(describeChannelSyncResult).join(" · ")}`
           : "No channels synced — open a platform tab to configure API tokens or add posts."
       )
     } catch (err) {
