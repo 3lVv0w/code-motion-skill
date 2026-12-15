@@ -7,9 +7,9 @@ import { join } from "node:path"
 import { type GeneratorProvider, generateProject, slugifyTopic } from "./generate-project"
 import {
   type AudienceRegion,
-  computeOptimalSchedulePlan,
   formatSchedulePlanTable,
   parseAudienceRegion,
+  resolveSchedulePlan,
 } from "./optimal-schedule"
 import {
   type AspectMode,
@@ -75,8 +75,11 @@ Pipeline Controls:
   --lang <en|th>               Narration & social copy language
   --voice-engine <name>        TTS engine override (edge | local | creator | paxa | elevenlabs | gemini | gcp | openai | say)
   --provider <name>            auto | aipass | gemini | anthropic | openai | template (default: auto)
-  --schedule <ISO|auto>        Base ISO schedule time (e.g. "2026-12-10T15:00:00Z") OR "auto" to pick
-                               each platform's optimal global/regional peak UTC slot automatically
+  --schedule <ISO|auto|daily>  Base ISO schedule time (e.g. "2026-12-10T15:00:00Z"), "auto" to pick
+                               each platform's optimal global/regional peak UTC slot automatically,
+                               OR "daily" to release item N on day N at one fixed time on all platforms
+  --at <HH:MM>                 Local time for --schedule daily (default: 19:30)
+  --tz <zone>                  Fixed zone for --schedule daily: ICT | UTC | +07:00 (default: ICT)
   --audience <region>          Target audience for --schedule auto: auto | global | th | us | eu
                                (default: auto -> Thai slots for Thai content, Global slots for English)
   --stagger-hours <N>          Hours between queued items when --schedule is set (default: 24)
@@ -102,6 +105,7 @@ Examples:
   bun run pipeline --topic "Why GPS Needs Einstein's Relativity" --style flat-science --schedule auto --dry-run
   bun run pipeline --project knight-capital-bug-v2 --platforms yt,ig,tt,x,li --schedule auto --audience global --dry-run
   bun run pipeline --queue projects/queue.json --limit 2 --schedule auto --stagger-hours 24
+  bun run pipeline --queue projects/queue.json --schedule daily --at 19:30 --tz ICT --dry-run
 `)
 }
 
@@ -155,7 +159,7 @@ function printStatusDashboard(statePath: string) {
 async function processQueueItem(
   item: QueueItem,
   itemIndex: number,
-  staggerDays: number,
+  scheduleOpts: { staggerDays: number; at?: string; tz?: string },
   statePath: string,
   state: ReturnType<typeof loadPipelineState>,
   opts: {
@@ -177,17 +181,17 @@ async function processQueueItem(
   const id = item.id
   getOrCreateProjectState(state, id, item.topic)
 
-  const isAutoSchedule = item.scheduleAt?.trim().toLowerCase() === "auto"
   const inferredLang: "en" | "th" =
     item.lang ??
     (item.topic && /[\u0E00-\u0E7F]/.test(item.topic) ? "th" : detectProjectLanguage(tutorialRoot, id))
-  const autoPlan = isAutoSchedule
-    ? computeOptimalSchedulePlan(item.platforms, {
-        audience: item.audience,
-        contentLang: inferredLang,
-        dayOffset: itemIndex * staggerDays,
-      })
-    : null
+  const resolvedPlan = resolveSchedulePlan(item.scheduleAt, item.platforms, {
+    audience: item.audience,
+    contentLang: inferredLang,
+    at: scheduleOpts.at,
+    tz: scheduleOpts.tz,
+    dayOffset: itemIndex * scheduleOpts.staggerDays,
+  })
+  const autoPlan = resolvedPlan?.plan ?? null
 
   console.log(`\n====================================================================`)
   console.log(`🎬 PIPELINE ITEM: ${id}`)
@@ -195,15 +199,14 @@ async function processQueueItem(
   console.log(`   Aspect:    ${item.aspect}`)
   console.log(`   Platforms: ${item.platforms.map((p) => PLATFORM_META[p].label).join(", ")}`)
   console.log(`   Mode:      ${opts.dryRun ? "DRY RUN" : opts.publish ? "LIVE PUBLISH (--publish)" : "SAFE MODE (private/scheduled/draft)"}`)
-  if (autoPlan) {
-    const resolvedAud = Object.values(autoPlan)[0]?.audience ?? item.audience
-    console.log(`   Schedule:  AUTO-OPTIMAL (${resolvedAud.toUpperCase()})`)
+  if (resolvedPlan) {
+    console.log(`   Schedule:  ${resolvedPlan.title}`)
   } else if (item.scheduleAt) {
     console.log(`   Schedule:  ${item.scheduleAt}`)
   }
   console.log(`====================================================================`)
-  if (autoPlan) {
-    console.log(formatSchedulePlanTable(autoPlan, PLATFORM_META))
+  if (resolvedPlan) {
+    console.log(formatSchedulePlanTable(resolvedPlan.plan, PLATFORM_META, resolvedPlan.title))
   }
 
   // 1. Generate project code if needed
@@ -451,6 +454,11 @@ async function main() {
   const baseSchedule = typeof flags.schedule === "string" ? flags.schedule : undefined
   const staggerHours = typeof flags["stagger-hours"] === "string" ? Number(flags["stagger-hours"]) : 24
   const staggerDays = Math.max(1, Math.round(staggerHours / 24))
+  const scheduleOpts = {
+    staggerDays,
+    at: typeof flags.at === "string" ? flags.at : undefined,
+    tz: typeof flags.tz === "string" ? flags.tz : undefined,
+  }
   const limit = typeof flags.limit === "string" ? Number(flags.limit) : undefined
 
   let items: QueueItem[] = []
@@ -548,7 +556,7 @@ async function main() {
   for (let idx = 0; idx < items.length; idx++) {
     const item = items[idx]!
     try {
-      const ok = await processQueueItem(item, idx, staggerDays, statePath, state, runOpts)
+      const ok = await processQueueItem(item, idx, scheduleOpts, statePath, state, runOpts)
       summary.push({ id: item.id, ok })
       if (!ok && !runOpts.continueOnError) break
     } catch (err) {

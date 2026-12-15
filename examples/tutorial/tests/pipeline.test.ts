@@ -15,11 +15,15 @@ import {
   slugifyTopic,
 } from "../scripts/generate-project"
 import {
+  computeDailySchedulePlan,
   computeOptimalSchedulePlan,
   computeOptimalSlot,
   formatSchedulePlanTable,
   parseAudienceRegion,
+  parseDailyTime,
+  parseFixedTimeZone,
   resolveAudience,
+  resolveSchedulePlan,
 } from "../scripts/optimal-schedule"
 import {
   auditPipelineEnv,
@@ -237,6 +241,52 @@ describe("Automated Generation & Multi-Platform Social Pipeline", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  test("daily schedule posts every platform at one fixed local time with no skipped weekdays", () => {
+    expect(parseDailyTime("19:30")).toEqual({ hour: 19, minute: 30 })
+    expect(() => parseDailyTime("7:30pm")).toThrow()
+    expect(() => parseDailyTime("24:00")).toThrow()
+    expect(parseFixedTimeZone("ict").offsetMinutes).toBe(420)
+    expect(parseFixedTimeZone("+07:00")).toEqual({ offsetMinutes: 420, label: "UTC+07:00" })
+    expect(parseFixedTimeZone("UTC-5").offsetMinutes).toBe(-300)
+    expect(() => parseFixedTimeZone("Mars/Base")).toThrow()
+
+    // Fri 2026-12-11 09:00 ICT -> today 19:30 ICT on every platform (incl. LinkedIn, which auto would push to Tue)
+    const friMorning = new Date("2026-12-11T02:00:00.000Z")
+    const platforms = ["yt", "ig", "fb", "tt", "x", "li"] as const
+    const day1 = computeDailySchedulePlan([...platforms], { audience: "th", now: friMorning })
+    for (const p of platforms) expect(day1[p].iso).toBe("2026-12-11T12:30:00.000Z")
+    expect(day1.yt.bangkokLabel).toContain("19:30 ICT")
+    expect(day1.yt.reason).toBe("Fixed daily series slot 19:30 ICT")
+
+    // Episodes 2..4 land on Sat, Sun, Mon — weekends and Mondays are not skipped
+    const isos = [1, 2, 3].map(
+      (dayOffset) => computeDailySchedulePlan(["yt", "x"], { audience: "th", now: friMorning, dayOffset }).yt.iso
+    )
+    expect(isos).toEqual(["2026-12-12T12:30:00.000Z", "2026-12-13T12:30:00.000Z", "2026-12-14T12:30:00.000Z"])
+
+    // Past today's slot (or inside the 30m lead) -> starts tomorrow
+    const friEvening = new Date("2026-12-11T12:10:00.000Z") // 19:10 ICT
+    expect(computeDailySchedulePlan(["tt"], { audience: "th", now: friEvening }).tt.iso).toBe("2026-12-12T12:30:00.000Z")
+
+    // Local midnight boundary: 23:00 ICT Fri (16:00Z) -> next 08:00 ICT is Sat 01:00Z
+    const friLate = new Date("2026-12-11T16:00:00.000Z")
+    expect(computeDailySchedulePlan(["yt"], { audience: "th", at: "08:00", now: friLate }).yt.iso).toBe(
+      "2026-12-12T01:00:00.000Z"
+    )
+
+    // Keyword routing shared by `schedule` and `pipeline`
+    expect(resolveSchedulePlan("2026-12-10T15:00:00Z", ["yt"], { audience: "th" })).toBeNull()
+    expect(resolveSchedulePlan(undefined, ["yt"], { audience: "th" })).toBeNull()
+    const daily = resolveSchedulePlan("Daily", ["yt", "li"], { audience: "th", now: friMorning })
+    expect(daily?.mode).toBe("daily")
+    expect(daily?.plan.li.iso).toBe("2026-12-11T12:30:00.000Z")
+    expect(daily?.title).toContain("19:30 ICT")
+    expect(resolveSchedulePlan("auto", ["li"], { audience: "th", now: friMorning })?.plan.li.iso).not.toBe(
+      "2026-12-11T12:30:00.000Z"
+    )
+    expect(computeStaggeredSchedule("daily", 3, 24)).toBe("daily")
   })
 
   test("optimal-schedule picks per-platform global/regional UTC peaks, skips LinkedIn weekends, and enforces lead time", () => {

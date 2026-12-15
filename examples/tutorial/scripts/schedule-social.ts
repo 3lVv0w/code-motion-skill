@@ -2,9 +2,11 @@ import { join } from "node:path"
 import { spawn } from "node:child_process"
 import {
   type AudienceRegion,
-  computeOptimalSchedulePlan,
+  DEFAULT_DAILY_TIME,
+  DEFAULT_DAILY_TZ,
   formatSchedulePlanTable,
   parseAudienceRegion,
+  resolveSchedulePlan,
 } from "./optimal-schedule"
 import { detectContentLanguage, loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
@@ -199,11 +201,16 @@ Options:
   --platform <targets>     Target platform(s): all | yt | ig | fb | tt | x | li
                            or comma-separated (e.g. yt,ig,tt,x,li)
                            (default: all -> YouTube, Instagram, TikTok, X, LinkedIn + Facebook if configured)
-  --schedule <time|auto>   ISO 8601 timestamp (e.g. 2026-12-10T15:30:00Z), OR "auto" to assign each
-                           platform its own optimal global/regional peak UTC slot automatically
+  --schedule <time|auto|daily>
+                           ISO 8601 timestamp (e.g. 2026-12-10T15:30:00Z), "auto" to assign each
+                           platform its own optimal global/regional peak UTC slot, OR "daily" to
+                           post on every platform at one fixed local time (no skipped weekdays)
+  --at <HH:MM>             Local time for --schedule daily (default: ${DEFAULT_DAILY_TIME})
+  --tz <zone>              Fixed zone for --schedule daily: ICT | UTC | +07:00 (default: ${DEFAULT_DAILY_TZ})
   --audience <region>      Target audience for --schedule auto: auto | global | th | us | eu
                            (default: auto -> Thai slots for Thai content, Global slots for English)
-  --day-offset <N>         Shift --schedule auto forward by N days (default: 0)
+  --day-offset <N>         Shift --schedule auto|daily forward by N days (default: 0);
+                           with daily, pass N = episode - 1 to land episode N on day N
   --publish                Publish live immediately on all targets (default is safe mode: private/scheduled/draft)
   --channel <profile>      YouTube channel profile (default: default; or custom channel slug)
   --no-notify              Disable YouTube subscriber notifications (notifySubscribers=false)
@@ -216,6 +223,7 @@ Options:
 Examples:
   bun run schedule knight-capital-bug-v2 --schedule auto --audience global --dry-run
   bun run schedule isan-ghost-ep01 --schedule auto --audience auto --dry-run
+  bun run schedule isan-s3-ep03 --schedule daily --at 19:30 --tz ICT --day-offset 2 --dry-run
   bun run schedule knight-capital-bug-v2 --platform yt,ig,tt,x,li --schedule "2026-12-10T15:30:00Z"
   bun run schedule knight-capital-bug-v2 --platform yt,x,li --publish
 `)
@@ -230,14 +238,14 @@ Examples:
   const dayOffset = typeof flags["day-offset"] === "string" ? Number(flags["day-offset"]) : 0
   const targets = resolveTargetPlatforms(rawPlatform, process.env, { exportKit: Boolean(flags["export-kit"]) })
 
-  const isAutoSchedule = rawSchedule?.toLowerCase() === "auto"
-  const autoPlan = isAutoSchedule
-    ? computeOptimalSchedulePlan(targets, {
-        audience,
-        contentLang: detectProjectLanguage(root, id),
-        dayOffset: Number.isFinite(dayOffset) ? dayOffset : 0,
-      })
-    : null
+  const resolvedPlan = resolveSchedulePlan(rawSchedule, targets, {
+    audience,
+    contentLang: detectProjectLanguage(root, id),
+    at: typeof flags.at === "string" ? flags.at : undefined,
+    tz: typeof flags.tz === "string" ? flags.tz : undefined,
+    dayOffset: Number.isFinite(dayOffset) ? dayOffset : 0,
+  })
+  const autoPlan = resolvedPlan?.plan ?? null
 
   console.log(`\n======================================================`)
   console.log(`🚀 CODE-MOTION SOCIAL SYNDICATION: ${id}`)
@@ -246,10 +254,9 @@ Examples:
   console.log(
     `Mode:    ${isDryRun ? "DRY RUN (no network mutations)" : isPublish ? "LIVE PUBLISH (--publish)" : "SAFE MODE (private / scheduled / draft)"}`
   )
-  if (autoPlan) {
-    const resolvedAud = Object.values(autoPlan)[0]?.audience ?? audience
-    console.log(`Audience: ${resolvedAud.toUpperCase()} (--schedule auto)`)
-    console.log(`\n${formatSchedulePlanTable(autoPlan, PLATFORM_META)}`)
+  if (resolvedPlan) {
+    console.log(`Schedule: --schedule ${resolvedPlan.mode}`)
+    console.log(`\n${formatSchedulePlanTable(resolvedPlan.plan, PLATFORM_META, resolvedPlan.title)}`)
   } else if (rawSchedule) {
     console.log(`Schedule: ${rawSchedule}`)
   }

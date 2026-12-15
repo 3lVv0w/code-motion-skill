@@ -281,12 +281,163 @@ export function computeOptimalSchedulePlan(
   return plan
 }
 
+// ---------------------------------------------------------------------------
+// Fixed-time daily series slots (`--schedule daily --at 19:30 --tz ICT`)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_DAILY_TIME = "19:30"
+export const DEFAULT_DAILY_TZ = "ICT"
+
+export interface DailyTime {
+  hour: number
+  minute: number
+}
+
+export interface FixedTimeZone {
+  /** Minutes east of UTC (ICT = +420). */
+  offsetMinutes: number
+  label: string
+}
+
+/** Fixed-offset zones only (no DST), so a daily slot never drifts by an hour. */
+const NAMED_FIXED_ZONES: Record<string, number> = {
+  UTC: 0,
+  GMT: 0,
+  Z: 0,
+  ICT: 7 * 60,
+  BKK: 7 * 60,
+  "ASIA/BANGKOK": 7 * 60,
+}
+
+export function parseDailyTime(raw: string = DEFAULT_DAILY_TIME): DailyTime {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim())
+  const hour = match ? Number(match[1]) : Number.NaN
+  const minute = match ? Number(match[2]) : Number.NaN
+  if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) {
+    throw new Error(`Invalid --at "${raw}". Expected 24h HH:MM, e.g. 19:30.`)
+  }
+  return { hour, minute }
+}
+
+export function parseFixedTimeZone(raw: string = DEFAULT_DAILY_TZ): FixedTimeZone {
+  const norm = raw.trim().toUpperCase()
+  const named = NAMED_FIXED_ZONES[norm]
+  if (named !== undefined) return { offsetMinutes: named, label: norm === "Z" ? "UTC" : norm }
+
+  const match = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(norm)
+  if (match) {
+    const sign = match[1] === "-" ? -1 : 1
+    const hours = Number(match[2])
+    const minutes = Number(match[3] ?? "0")
+    if (hours <= 14 && minutes <= 59) {
+      const pad = (n: number) => String(n).padStart(2, "0")
+      return { offsetMinutes: sign * (hours * 60 + minutes), label: `UTC${match[1]}${pad(hours)}:${pad(minutes)}` }
+    }
+  }
+  throw new Error(`Invalid --tz "${raw}". Use ICT, UTC, or a fixed offset such as +07:00.`)
+}
+
+/**
+ * Next HH:MM (in `tz`) at least `minLeadMinutes` from `now`, then `dayOffset` days later.
+ * Unlike computeOptimalSlot it never skips weekdays, so episode N lands exactly on day N.
+ */
+export function computeDailySlotIso(opts: {
+  at: DailyTime
+  tz: FixedTimeZone
+  now?: Date
+  dayOffset?: number
+  minLeadMinutes?: number
+}): string {
+  const now = opts.now ?? new Date()
+  const earliestMs = now.getTime() + (opts.minLeadMinutes ?? 30) * 60 * 1000
+  const offsetMs = opts.tz.offsetMinutes * 60 * 1000
+  const localNow = new Date(now.getTime() + offsetMs)
+
+  const candidate = new Date(
+    Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), opts.at.hour, opts.at.minute) -
+      offsetMs
+  )
+  if (candidate.getTime() < earliestMs) candidate.setUTCDate(candidate.getUTCDate() + 1)
+  candidate.setUTCDate(candidate.getUTCDate() + Math.max(0, Math.floor(opts.dayOffset ?? 0)))
+  return candidate.toISOString()
+}
+
+export function computeDailySchedulePlan(
+  platforms: PlatformCode[],
+  opts: {
+    audience: AudienceRegion
+    contentLang?: "en" | "th"
+    at?: string
+    tz?: string
+    now?: Date
+    dayOffset?: number
+    minLeadMinutes?: number
+  }
+): Record<PlatformCode, ComputedPlatformSlot> {
+  const at = parseDailyTime(opts.at)
+  const tz = parseFixedTimeZone(opts.tz)
+  const iso = computeDailySlotIso({ at, tz, now: opts.now, dayOffset: opts.dayOffset, minLeadMinutes: opts.minLeadMinutes })
+  const { utcLabel, bangkokLabel } = formatUtcAndBangkok(new Date(iso))
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const reason = `Fixed daily series slot ${pad(at.hour)}:${pad(at.minute)} ${tz.label}`
+  const audience = resolveAudience(opts.audience, opts.contentLang)
+
+  const plan = {} as Record<PlatformCode, ComputedPlatformSlot>
+  for (const platform of platforms) {
+    plan[platform] = { platform, audience, iso, utcLabel, bangkokLabel, reason }
+  }
+  return plan
+}
+
+export type ScheduleKeyword = "auto" | "daily"
+
+export function parseScheduleKeyword(raw?: string): ScheduleKeyword | undefined {
+  const norm = raw?.trim().toLowerCase()
+  return norm === "auto" || norm === "daily" ? norm : undefined
+}
+
+export interface ResolvedSchedulePlan {
+  mode: ScheduleKeyword
+  title: string
+  plan: Record<PlatformCode, ComputedPlatformSlot>
+}
+
+/**
+ * Turns a `--schedule auto|daily` keyword into per-platform slots.
+ * Returns null for a literal ISO timestamp (or no schedule), which callers pass through as-is.
+ */
+export function resolveSchedulePlan(
+  rawSchedule: string | undefined,
+  platforms: PlatformCode[],
+  opts: {
+    audience: AudienceRegion
+    contentLang?: "en" | "th"
+    at?: string
+    tz?: string
+    now?: Date
+    dayOffset?: number
+  }
+): ResolvedSchedulePlan | null {
+  const mode = parseScheduleKeyword(rawSchedule)
+  if (mode === "daily") {
+    const plan = computeDailySchedulePlan(platforms, opts)
+    return { mode, title: `DAILY FIXED-TIME SCHEDULE (${Object.values(plan)[0]?.reason ?? ""})`, plan }
+  }
+  if (mode === "auto") {
+    const plan = computeOptimalSchedulePlan(platforms, opts)
+    const aud = Object.values(plan)[0]?.audience ?? opts.audience
+    return { mode, title: `AUTO-OPTIMAL SCHEDULE (${aud.toUpperCase()})`, plan }
+  }
+  return null
+}
+
 export function formatSchedulePlanTable(
   plan: Partial<Record<PlatformCode, ComputedPlatformSlot>>,
-  labels: Record<PlatformCode, { label: string }>
+  labels: Record<PlatformCode, { label: string }>,
+  title = "AUTO-OPTIMAL GLOBAL SCHEDULE PLAN"
 ): string {
   const lines: string[] = [
-    `📅 AUTO-OPTIMAL GLOBAL SCHEDULE PLAN`,
+    `📅 ${title}`,
     `--------------------------------------------------------------------`,
   ]
   for (const [key, slot] of Object.entries(plan) as [PlatformCode, ComputedPlatformSlot][]) {
