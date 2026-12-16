@@ -7,6 +7,13 @@ import {
   parseTikTokScopes,
   readTikTokTokenFile,
 } from "../../examples/tutorial/scripts/tiktok-auth"
+import {
+  describeGraphError,
+  META_GRAPH_BASE,
+  metaEnvKeys,
+  resolveMetaCredentials,
+  type MetaPlatform,
+} from "./meta-auth"
 import { activeYouTubeProfileId, loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
 import { isSafeHttpUrl } from "./server-helpers"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
@@ -25,6 +32,20 @@ import {
   syncYouTubeChannel,
 } from "./youtube"
 import { getYouTubeChannelState, setYouTubeChannelState } from "./youtube-profiles"
+
+function tutorialRootOf(repoRoot: string): string {
+  return join(repoRoot, "examples", "tutorial")
+}
+
+function requireMetaCredentials(platform: MetaPlatform, repoRoot: string) {
+  const creds = resolveMetaCredentials(platform, tutorialRootOf(repoRoot))
+  if (!creds) {
+    throw new Error(
+      `${platform.toUpperCase()} is not connected. Click Connect Meta in the ${platform.toUpperCase()} tab, or set ${metaEnvKeys(platform).join(" & ")} in examples/tutorial/.env.`
+    )
+  }
+  return creds
+}
 
 export function getPlatformDefaults(
   repoRoot: string,
@@ -58,7 +79,7 @@ export function getPlatformDefaults(
       const clean = rawHandle ? (rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`) : ""
       const profileUrl =
         (process.env.REMOTION_TIKTOK_URL || (clean ? `https://www.tiktok.com/${clean}` : "")).trim()
-      const tutorialRoot = join(repoRoot, "examples", "tutorial")
+      const tutorialRoot = tutorialRootOf(repoRoot)
       const ttTokenExists = existsSync(getTikTokTokenPath(tutorialRoot))
       const ttClient = loadTikTokClientConfig()
       const hasClientCreds = Boolean(ttClient.clientKey && ttClient.clientSecret)
@@ -85,32 +106,28 @@ export function getPlatformDefaults(
       const bare = clean.replace(/^@/, "")
       const profileUrl =
         (process.env.REMOTION_INSTAGRAM_URL || (bare ? `https://www.instagram.com/${bare}/` : "")).trim()
-      const missing: string[] = []
-      if (!process.env.INSTAGRAM_USER_ID) missing.push("INSTAGRAM_USER_ID")
-      if (!process.env.INSTAGRAM_ACCESS_TOKEN) missing.push("INSTAGRAM_ACCESS_TOKEN")
+      const igReady = Boolean(resolveMetaCredentials("ig", tutorialRootOf(repoRoot)))
       return {
         handle: clean,
         profileUrl,
-        apiConfigured: missing.length === 0,
-        missingEnvKeys: missing,
+        apiConfigured: igReady,
+        missingEnvKeys: igReady ? [] : metaEnvKeys("ig"),
         setupHint:
-          "Requires an Instagram Business/Creator account linked to a Facebook Page + Meta Graph API token (INSTAGRAM_USER_ID & INSTAGRAM_ACCESS_TOKEN in examples/tutorial/.env), or add Reel URLs/followers manually below.",
+          "Click Connect Meta to sign in with Facebook (needs META_APP_ID & META_APP_SECRET in examples/tutorial/.env and an Instagram Business/Creator account linked to your Facebook Page), set INSTAGRAM_USER_ID & INSTAGRAM_ACCESS_TOKEN directly, or add Reel URLs/followers manually below.",
       }
     }
     case "fb": {
       const handle = (process.env.REMOTION_FACEBOOK_HANDLE || "").trim()
       const profileUrl =
         (process.env.REMOTION_FACEBOOK_URL || (handle ? `https://www.facebook.com/${handle}/` : "")).trim()
-      const missing: string[] = []
-      if (!process.env.FACEBOOK_PAGE_ID) missing.push("FACEBOOK_PAGE_ID")
-      if (!process.env.FACEBOOK_PAGE_ACCESS_TOKEN) missing.push("FACEBOOK_PAGE_ACCESS_TOKEN")
+      const fbReady = Boolean(resolveMetaCredentials("fb", tutorialRootOf(repoRoot)))
       return {
         handle,
         profileUrl,
-        apiConfigured: missing.length === 0,
-        missingEnvKeys: missing,
+        apiConfigured: fbReady,
+        missingEnvKeys: fbReady ? [] : metaEnvKeys("fb"),
         setupHint:
-          "Requires a Facebook Page + Meta Graph API v21.0 Page Access Token (FACEBOOK_PAGE_ID & FACEBOOK_PAGE_ACCESS_TOKEN in examples/tutorial/.env), or track Reels/followers manually below.",
+          "Click Connect Meta to sign in with Facebook (needs META_APP_ID & META_APP_SECRET in examples/tutorial/.env), set FACEBOOK_PAGE_ID & FACEBOOK_PAGE_ACCESS_TOKEN directly, or track Reels/followers manually below.",
       }
     }
   }
@@ -534,14 +551,14 @@ async function syncInstagramApi(userId: string, token: string): Promise<{
   videoCount?: number
   posts: DetectedChannelPost[]
 }> {
-  const base = "https://graph.facebook.com/v21.0"
+  const base = META_GRAPH_BASE
   const headers = { Authorization: `Bearer ${token}` }
   const profRes = await fetch(
     `${base}/${encodeURIComponent(userId)}?fields=id,username,name,followers_count,media_count`,
     { headers }
   )
   if (!profRes.ok) {
-    throw new Error(`Instagram Graph API error (${profRes.status}): ${(await profRes.text()).slice(0, 180)}`)
+    throw new Error(`Instagram Graph API error (${profRes.status}): ${describeGraphError(await profRes.text())}`)
   }
   const prof = (await profRes.json()) as Record<string, any>
 
@@ -550,7 +567,7 @@ async function syncInstagramApi(userId: string, token: string): Promise<{
     { headers }
   )
   if (!mediaRes.ok) {
-    throw new Error(`Instagram media error (${mediaRes.status}): ${(await mediaRes.text()).slice(0, 180)}`)
+    throw new Error(`Instagram media error (${mediaRes.status}): ${describeGraphError(await mediaRes.text())}`)
   }
   const mediaJson = (await mediaRes.json()) as { data?: Array<Record<string, any>> }
   const videoItems = (mediaJson.data ?? []).filter(
@@ -622,14 +639,14 @@ async function syncFacebookApi(pageId: string, token: string): Promise<{
   videoCount?: number
   posts: DetectedChannelPost[]
 }> {
-  const base = "https://graph.facebook.com/v21.0"
+  const base = META_GRAPH_BASE
   const headers = { Authorization: `Bearer ${token}` }
   const profRes = await fetch(
     `${base}/${encodeURIComponent(pageId)}?fields=id,name,followers_count,fan_count,link`,
     { headers }
   )
   if (!profRes.ok) {
-    throw new Error(`Facebook Graph API error (${profRes.status}): ${(await profRes.text()).slice(0, 180)}`)
+    throw new Error(`Facebook Graph API error (${profRes.status}): ${describeGraphError(await profRes.text())}`)
   }
   const prof = (await profRes.json()) as Record<string, any>
 
@@ -638,7 +655,7 @@ async function syncFacebookApi(pageId: string, token: string): Promise<{
     { headers }
   )
   if (!vidRes.ok) {
-    throw new Error(`Facebook videos error (${vidRes.status}): ${(await vidRes.text()).slice(0, 180)}`)
+    throw new Error(`Facebook videos error (${vidRes.status}): ${describeGraphError(await vidRes.text())}`)
   }
   const vidJson = (await vidRes.json()) as { data?: Array<Record<string, any>> }
 
@@ -778,7 +795,7 @@ export async function syncSocialChannel(
   }
 
   if (platform === "tt") {
-    const tutorialRoot = join(repoRoot, "examples", "tutorial")
+    const tutorialRoot = tutorialRootOf(repoRoot)
     const token = await getValidTikTokAccessToken(tutorialRoot)
     if (!token) {
       throw new Error(
@@ -788,16 +805,12 @@ export async function syncSocialChannel(
     const tokenFile = readTikTokTokenFile(tutorialRoot)
     const grantedScopes = tokenFile?.scope ? new Set(parseTikTokScopes(tokenFile.scope)) : undefined
     fetched = await syncTikTokApi(token, grantedScopes)
-  } else if (platform === "ig") {
-    fetched = await syncInstagramApi(
-      process.env.INSTAGRAM_USER_ID!,
-      process.env.INSTAGRAM_ACCESS_TOKEN!
-    )
   } else {
-    fetched = await syncFacebookApi(
-      process.env.FACEBOOK_PAGE_ID!,
-      process.env.FACEBOOK_PAGE_ACCESS_TOKEN!
-    )
+    const creds = requireMetaCredentials(platform, repoRoot)
+    fetched =
+      platform === "ig"
+        ? await syncInstagramApi(creds.accountId, creds.accessToken)
+        : await syncFacebookApi(creds.accountId, creds.accessToken)
   }
 
   // Merge manually added posts with newly fetched API posts

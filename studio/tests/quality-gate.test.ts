@@ -45,6 +45,7 @@ function makeTempContext(repoRoot: string): StudioContext {
     getClientJs: async () => "",
     getTikTokRedirectUri: () => "http://127.0.0.1:4310/api/oauth/tiktok/callback",
     getGoogleDriveRedirectUri: () => "http://127.0.0.1:4310/api/oauth/google-drive/callback",
+    getMetaRedirectUri: () => "http://127.0.0.1:4310/api/meta/callback",
     eventBus: {} as StudioEventBus,
     autoSync: {
       getStatus: () => ({

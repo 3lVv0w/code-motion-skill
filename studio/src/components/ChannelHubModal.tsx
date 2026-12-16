@@ -7,6 +7,7 @@ import type {
 } from "../../lib/types"
 import { PLATFORM_META, SOCIAL_CHANNEL_PLATFORMS } from "../../lib/types"
 import { api, formatNumber } from "../api"
+import { MetaConnectCard } from "./MetaConnectCard"
 import { safeHref as parseSafeHref } from "../utils/format"
 import { totalFollowersAcrossPlatforms } from "../../lib/youtube-channel-totals"
 import { YouTubeChannelsPanel } from "./YouTubeChannelsPanel"
@@ -514,6 +515,18 @@ export function ChannelHubModal({
                 )}
               </div>
             </div>
+          )}
+
+          {(platform === "ig" || platform === "fb") && (
+            <MetaConnectCard
+              platform={platform}
+              onConnected={async () => {
+                await onRefreshStateRef.current?.()
+                await onSyncChannelRef.current(platform, handleInputRef.current).catch(() => {})
+              }}
+              onDisconnected={() => onRefreshStateRef.current?.()}
+              onError={setError}
+            />
           )}
 
           {/* Setup Guidance Banner when API token not configured yet */}

@@ -22,16 +22,30 @@ import {
   resolveGoogleDriveClientConfig,
   writeGoogleDriveToken,
 } from "../lib/google-drive"
+import {
+  buildMetaAuthorizeUrl,
+  connectMetaAccount,
+  deleteMetaTokenFile,
+  getMetaAuthStatus,
+  hasMetaAppCredentials,
+  loadMetaAppConfig,
+  MetaGraphClient,
+  writeMetaTokenFile,
+} from "../lib/meta-auth"
 import { loadWorkspaceEnv } from "../lib/metrics"
+import { META_OAUTH_CONNECTED_MESSAGE } from "../lib/oauth-messages"
 import { buildStatePayload, htmlResponse, jsonResponse, type RouteHandler, type StudioContext } from "./context"
 
-interface PendingOAuthEntry {
-  provider: "tiktok" | "gdrive"
-  codeVerifier: string
+interface PendingOAuthBase {
   redirectUri: string
   scopes?: string[]
   createdAt: number
 }
+
+/** TikTok and Google use PKCE; Facebook Login is a confidential-client flow (state + app secret). */
+type PendingOAuthEntry =
+  | (PendingOAuthBase & { provider: "tiktok" | "gdrive"; codeVerifier: string })
+  | (PendingOAuthBase & { provider: "meta" })
 
 const pendingOAuth = new Map<string, PendingOAuthEntry>()
 const OAUTH_TTL_MS = 10 * 60_000
@@ -66,6 +80,11 @@ function getTikTokAuthStatusPayload(ctx: StudioContext) {
     expiresAt: token?.expiry_date ? new Date(token.expiry_date).toISOString() : undefined,
     redirectUri: cfg.redirectUri,
   }
+}
+
+function getMetaAuthStatusPayload(ctx: StudioContext) {
+  loadWorkspaceEnv(ctx.repoRoot)
+  return getMetaAuthStatus(ctx.tutorialRoot, ctx.getMetaRedirectUri())
 }
 
 function getGoogleDriveAuthStatusPayload(ctx: StudioContext) {
@@ -187,6 +206,115 @@ export const handleOAuthRoutes: RouteHandler = async (req, url, ctx) => {
         `<p>Redirecting back to Code Motion Studio...</p>` +
         `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
         `<p><a href="/?tiktok=connected" style="color:#60a5fa;">Continue to Studio →</a></p>`
+    )
+  }
+
+  // --- Meta (Facebook Login) for Instagram + Facebook Page sync ---
+  if (pathname === "/api/meta/auth/status" && req.method === "GET") {
+    return jsonResponse(getMetaAuthStatusPayload(ctx))
+  }
+
+  if (pathname === "/api/meta/auth/disconnect" && req.method === "POST") {
+    deleteMetaTokenFile(ctx.tutorialRoot)
+    return jsonResponse({
+      status: getMetaAuthStatusPayload(ctx),
+      state: buildStatePayload(ctx),
+    })
+  }
+
+  if (pathname === "/api/meta/auth/start" && req.method === "GET") {
+    loadWorkspaceEnv(ctx.repoRoot)
+    prunePendingOAuth()
+    const cfg = loadMetaAppConfig(ctx.getMetaRedirectUri())
+    if (!hasMetaAppCredentials(cfg)) {
+      return renderOAuthPage(
+        "Meta App Credentials Missing",
+        `<p>Add <code>META_APP_ID</code> and <code>META_APP_SECRET</code> to <code>examples/tutorial/.env</code>, then restart Studio.</p>` +
+          `<p>In your Meta app, add this URL under <strong>Facebook Login → Settings → Valid OAuth Redirect URIs</strong> (Meta allows http://localhost redirects only while the app is in Development mode):</p>` +
+          `<pre style="background:#161d2b;padding:12px;border-radius:6px;">${escapeHtml(cfg.redirectUri)}</pre>` +
+          `<p><a href="/" style="color:#60a5fa;">← Back to Code Motion Studio</a></p>`,
+        400
+      )
+    }
+    const state = randomBytes(16).toString("hex")
+    pendingOAuth.set(state, {
+      provider: "meta",
+      redirectUri: cfg.redirectUri,
+      scopes: cfg.scopes,
+      createdAt: Date.now(),
+    })
+    return Response.redirect(
+      buildMetaAuthorizeUrl({ appId: cfg.appId, redirectUri: cfg.redirectUri, state, scopes: cfg.scopes }),
+      302
+    )
+  }
+
+  if ((pathname === "/api/meta/callback" || pathname === "/api/meta/callback/") && req.method === "GET") {
+    loadWorkspaceEnv(ctx.repoRoot)
+    prunePendingOAuth()
+    const error = url.searchParams.get("error")
+    const errorDesc = url.searchParams.get("error_description")
+    const state = url.searchParams.get("state") || ""
+    const code = url.searchParams.get("code") || ""
+
+    if (error) {
+      if (state) pendingOAuth.delete(state)
+      return renderOAuthPage(
+        "Meta Authorization Cancelled",
+        `<p>${escapeHtml(error)}: ${escapeHtml(errorDesc || "Authorization was not granted.")}</p>` +
+          `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>`,
+        400
+      )
+    }
+
+    const pending = pendingOAuth.get(state)
+    pendingOAuth.delete(state)
+    if (pending?.provider !== "meta" || !code) {
+      return renderOAuthPage(
+        "Invalid or Expired Meta OAuth State",
+        `<p>Please start the connection again from Code Motion Studio.</p>` +
+          `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>`,
+        400
+      )
+    }
+
+    const cfg = loadMetaAppConfig(pending.redirectUri)
+    if (!hasMetaAppCredentials(cfg)) {
+      return renderOAuthPage(
+        "Missing META_APP_ID / META_APP_SECRET",
+        `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>`,
+        500
+      )
+    }
+
+    let token
+    try {
+      token = await connectMetaAccount(new MetaGraphClient(cfg.appId, cfg.appSecret), {
+        code,
+        redirectUri: pending.redirectUri,
+        preferredPageId: cfg.preferredPageId,
+      })
+    } catch (err) {
+      return renderOAuthPage(
+        "Meta Connection Failed",
+        `<p>${escapeHtml(err instanceof Error ? err.message : String(err))}</p>` +
+          `<p><a href="/" style="color:#60a5fa;">← Return to Studio</a></p>`,
+        502
+      )
+    }
+    writeMetaTokenFile(ctx.tutorialRoot, token)
+
+    const igLine = token.instagramUserId
+      ? `<p>Instagram: <strong>@${escapeHtml(token.instagramUsername || token.instagramUserId)}</strong></p>`
+      : `<p>No Instagram Business/Creator account is linked to this Page, so only Facebook will sync.</p>`
+    return renderOAuthPage(
+      "✅ Meta Connected",
+      `<p>Facebook Page: <strong>${escapeHtml(token.pageName)}</strong></p>` +
+        igLine +
+        `<p>Saved local token to <code>examples/tutorial/.meta-token.json</code> (0600).</p>` +
+        `<p>Redirecting back to Code Motion Studio...</p>` +
+        `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:${JSON.stringify(META_OAUTH_CONNECTED_MESSAGE)}}, window.location.origin); window.close(); } else { window.location.replace("/?meta=connected"); } }, 600);</script>` +
+        `<p><a href="/?meta=connected" style="color:#60a5fa;">Continue to Studio →</a></p>`
     )
   }
 
