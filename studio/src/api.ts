@@ -31,6 +31,7 @@ import type {
   YouTubeChannelSyncState,
   YouTubeProfileSyncResult,
 } from "../lib/types"
+import type { MetaAuthStatus } from "../lib/meta-auth"
 import type { StyleMeta } from "../lib/scanner"
 
 export interface StudioStateResponse {
@@ -537,6 +538,11 @@ export const api = {
       }
       state: StudioStateResponse
     }>("/api/tiktok/auth/disconnect", { method: "POST" }),
+  getMetaAuthStatus: () => requestJson<MetaAuthStatus>("/api/meta/auth/status"),
+  disconnectMeta: () =>
+    requestJson<{ status: MetaAuthStatus; state: StudioStateResponse }>("/api/meta/auth/disconnect", {
+      method: "POST",
+    }),
   getGoogleDriveAuthStatus: () =>
     requestJson<GoogleDriveAuthStatus>("/api/gdrive/auth/status"),
   disconnectGoogleDrive: () =>

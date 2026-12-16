@@ -73,6 +73,10 @@ const ctx: StudioContext = {
     const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST
     return `http://${host}:${PORT}/api/gdrive/callback`
   },
+  getMetaRedirectUri() {
+    const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST
+    return `http://${host}:${PORT}/api/meta/callback`
+  },
 }
 
 const apiRouteHandlers: RouteHandler[] = [

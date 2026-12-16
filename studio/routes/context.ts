@@ -28,6 +28,7 @@ export interface StudioContext {
   getClientJs: () => Promise<string>
   getTikTokRedirectUri: () => string
   getGoogleDriveRedirectUri: () => string
+  getMetaRedirectUri: () => string
   eventBus: StudioEventBus
   autoSync: StudioAutoSyncController
 }

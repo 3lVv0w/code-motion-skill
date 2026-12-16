@@ -23,6 +23,7 @@ __pycache__/
 .linkedin-token.json
 .facebook-token.json
 .instagram-token.json
+.meta-token.json
 .pipeline-state.json
 .studio-data.json
 .studio-data.json.*.tmp
