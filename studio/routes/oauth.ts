@@ -269,7 +269,7 @@ export const handleOAuthRoutes: RouteHandler = async (req, url, ctx) => {
 
     const pending = pendingOAuth.get(state)
     pendingOAuth.delete(state)
-    if (!pending || pending.provider !== "meta" || !code) {
+    if (pending?.provider !== "meta" || !code) {
       return renderOAuthPage(
         "Invalid or Expired Meta OAuth State",
         `<p>Please start the connection again from Code Motion Studio.</p>` +

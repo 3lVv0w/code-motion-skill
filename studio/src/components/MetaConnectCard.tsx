@@ -16,7 +16,7 @@ interface Props {
  * Facebook Login ("Connect Meta") controls for the IG and FB tabs.
  * Shows only the Page name and Instagram username — never tokens.
  */
-export function MetaConnectCard({ platform, onConnected, onDisconnected, onError }: Props) {
+export function MetaConnectCard({ platform, onConnected, onDisconnected, onError }: Readonly<Props>) {
   const [status, setStatus] = useState<MetaAuthStatus | null>(null)
   const [disconnecting, setDisconnecting] = useState(false)
   const onConnectedRef = useRef(onConnected)
@@ -119,9 +119,10 @@ export function MetaConnectCard({ platform, onConnected, onDisconnected, onError
 }
 
 function describeHeadline(status: MetaAuthStatus, current: MetaPlatformStatus): string {
-  if (current.source === "oauth-file") return `Meta Connected${status.pageName ? ` · ${status.pageName}` : ""}`
+  const connectedLabel = status.pageName ? "Meta Connected · " + status.pageName : "Meta Connected"
+  if (current.source === "oauth-file") return connectedLabel
   if (current.source === "env") return "Meta credentials set in .env"
-  if (status.hasTokenFile) return `Meta Connected${status.pageName ? ` · ${status.pageName}` : ""}`
+  if (status.hasTokenFile) return connectedLabel
   return "Connect Meta (Facebook Login)"
 }
 
