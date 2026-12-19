@@ -10,7 +10,10 @@ interface Props {
 export function YouTubeChannelPicker({ channels, selectedProfileId, onSelect }: Readonly<Props>) {
   if (channels.length < 2) return null
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }} role="group" aria-label="YouTube channel videos">
+    <fieldset
+      style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", border: 0, margin: 0, padding: 0, minWidth: 0 }}
+      aria-label="YouTube channel videos"
+    >
       <span style={{ fontSize: 10, color: "var(--ink-muted)", letterSpacing: "0.06em" }}>VIDEOS OF</span>
       {channels.map((c) => (
         <button
@@ -24,6 +27,6 @@ export function YouTubeChannelPicker({ channels, selectedProfileId, onSelect }: 
           {c.active ? " · active" : ""}
         </button>
       ))}
-    </div>
+    </fieldset>
   )
 }

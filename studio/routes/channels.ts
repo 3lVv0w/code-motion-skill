@@ -60,6 +60,25 @@ function performanceSourceOf(post: DetectedChannelPost): NonNullable<PlatformPer
   return post.source === "youtube-rss" || post.source === "youtube-public" ? "youtube-auto" : post.source
 }
 
+/** Links a video on the active YouTube channel; false when that channel has no such video. */
+function linkActiveYouTubeVideo(
+  studioData: StudioDataFile,
+  videoId: string,
+  projectId: string | null | undefined
+): boolean {
+  try {
+    linkYouTubeChannelVideo(studioData, {
+      profileId: activeYouTubeProfileId(),
+      videoId,
+      projectId: projectId || null,
+    })
+    return true
+  } catch (err) {
+    if (err instanceof UnknownYouTubeVideoError) return false
+    throw err
+  }
+}
+
 /**
  * Links (or with a null projectId, unlinks) a detected post. YouTube goes through the one link
  * path (linkYouTubeChannelVideo) on the active channel; the others edit their platform posts.
@@ -74,18 +93,9 @@ async function linkChannelPost(
   return await withStudioDataLock(ctx.dataPath, () => {
     const studioData = loadStudioData(ctx.dataPath)
     if (platform === "yt") {
-      try {
-        linkYouTubeChannelVideo(studioData, {
-          profileId: activeYouTubeProfileId(),
-          videoId: externalId,
-          projectId: projectId || null,
-        })
-      } catch (err) {
-        if (err instanceof UnknownYouTubeVideoError) return false
-        throw err
-      }
-      saveStudioData(ctx.dataPath, studioData)
-      return true
+      const linked = linkActiveYouTubeVideo(studioData, externalId, projectId)
+      if (linked) saveStudioData(ctx.dataPath, studioData)
+      return linked
     }
 
     if (!studioData.channelSyncs) studioData.channelSyncs = {}

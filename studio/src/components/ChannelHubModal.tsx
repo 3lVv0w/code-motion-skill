@@ -195,7 +195,8 @@ export function ChannelHubModal({
 
   const matched = useMemo(() => posts.filter((p) => Boolean(p.matchedProjectId)), [posts])
   const unmatched = useMemo(() => posts.filter((p) => !p.matchedProjectId), [posts])
-  const visible = tab === "matched" ? matched : tab === "unmatched" ? unmatched : posts
+  const visibleByTab = { matched, unmatched, all: posts }
+  const visible = visibleByTab[tab]
 
   const sortedProjects = useMemo(
     () => [...projects].sort((a, b) => a.id.localeCompare(b.id)),
