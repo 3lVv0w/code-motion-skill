@@ -190,6 +190,21 @@ export function listYouTubeChannelProfiles(
 }
 
 /**
+ * A known channel profile by id (raw ids are normalized), or undefined when Studio knows no such
+ * channel: not active, not signed in and never synced.
+ */
+export function findYouTubeChannelProfile(
+  repoRoot: string,
+  studioData: StudioDataFile,
+  rawProfileId: string,
+  env: NodeJS.ProcessEnv = process.env
+): YouTubeChannelProfile | undefined {
+  const profileId = normalizeYouTubeProfileId(rawProfileId)
+  if (!profileId) return undefined
+  return listYouTubeChannelProfiles(repoRoot, studioData, env).find((p) => p.profileId === profileId)
+}
+
+/**
  * The one "can this channel sync" rule: Studio knows its handle, or holds a token a sync would
  * use (that token names its own channel). Unlike `signedIn`, the active channel's legacy
  * fallback counts here, because the sync really can use it.

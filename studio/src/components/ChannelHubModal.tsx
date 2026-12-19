@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react"
 import type {
+  DetectedChannelPost,
   ProjectRecord,
   SocialChannelPlatform,
   SocialChannelSyncState,
@@ -10,6 +11,8 @@ import { api, formatNumber } from "../api"
 import { MetaConnectCard } from "./MetaConnectCard"
 import { safeHref as parseSafeHref } from "../utils/format"
 import { totalFollowersAcrossPlatforms } from "../../lib/youtube-channel-totals"
+import { useYouTubeChannelPosts, type YouTubeChannelPostsView } from "../hooks/useYouTubeChannelPosts"
+import { YouTubeChannelPicker } from "./YouTubeChannelPicker"
 import { YouTubeChannelsPanel } from "./YouTubeChannelsPanel"
 
 interface Props {
@@ -52,6 +55,12 @@ interface Props {
   onRefreshState?: () => Promise<void>
 }
 
+/** Posts the list shows: the YouTube channel view's videos once loaded, else the platform posts. */
+function postsOf(ytView: YouTubeChannelPostsView | undefined, platformPosts: DetectedChannelPost[]): DetectedChannelPost[] {
+  if (!ytView) return platformPosts
+  return ytView.kind === "loaded" ? ytView.posts : []
+}
+
 function safeHref(url: string | undefined): string {
   return parseSafeHref(url) ?? "#"
 }
@@ -80,6 +89,19 @@ export function ChannelHubModal({
   }, [initialPlatform])
   const current = channels[platform]
   const meta = PLATFORM_META[platform]
+  // The YouTube tab lists any channel's videos through its profile routes; other tabs use the
+  // platform posts.
+  const ytChannel = useYouTubeChannelPosts(youtubeChannels, {
+    enabled: platform === "yt",
+    refreshKey: channels.yt,
+    onLinked: onRefreshState,
+  })
+  const ytView = platform === "yt" ? ytChannel.view : undefined
+  const posts = postsOf(ytView, current.posts)
+  const linkPost = (externalId: string, projectId: string | null) =>
+    ytView ? ytChannel.linkPost(externalId, projectId) : onLinkPost(platform, externalId, projectId)
+  // Importing creates a project from the active channel's posts only.
+  const canImport = platform !== "yt" || ytChannel.isActiveChannel
 
   const [handleInput, setHandleInput] = useState(current.handle)
   const handleInputRef = useRef(handleInput)
@@ -168,18 +190,12 @@ export function ChannelHubModal({
     setPostLikes("")
     setPostFollowers("")
     setPostProjectId("")
-    setTab(current.posts.some((p) => p.matchedProjectId) ? "matched" : "all")
+    setTab(posts.some((p) => p.matchedProjectId) ? "matched" : "all")
   }, [platform, current.handle, current.followerCount])
 
-  const matched = useMemo(
-    () => current.posts.filter((p) => Boolean(p.matchedProjectId)),
-    [current.posts]
-  )
-  const unmatched = useMemo(
-    () => current.posts.filter((p) => !p.matchedProjectId),
-    [current.posts]
-  )
-  const visible = tab === "matched" ? matched : tab === "unmatched" ? unmatched : current.posts
+  const matched = useMemo(() => posts.filter((p) => Boolean(p.matchedProjectId)), [posts])
+  const unmatched = useMemo(() => posts.filter((p) => !p.matchedProjectId), [posts])
+  const visible = tab === "matched" ? matched : tab === "unmatched" ? unmatched : posts
 
   const sortedProjects = useMemo(
     () => [...projects].sort((a, b) => a.id.localeCompare(b.id)),
@@ -675,7 +691,7 @@ export function ChannelHubModal({
           >
             <div className="proof-metric-item">
               <span>Detected Posts</span>
-              <span style={{ fontSize: 16 }}>{current.posts.length}</span>
+              <span style={{ fontSize: 16 }}>{posts.length}</span>
             </div>
             <div className="proof-metric-item lime">
               <span>Matched to Projects</span>
@@ -696,6 +712,22 @@ export function ChannelHubModal({
               </span>
             </div>
           </div>
+
+          {ytView && (
+            <YouTubeChannelPicker
+              channels={youtubeChannels}
+              selectedProfileId={ytView.profileId}
+              onSelect={ytChannel.selectProfile}
+            />
+          )}
+          {ytView?.kind === "loading" && (
+            <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>Loading {ytView.profileId} videos…</div>
+          )}
+          {ytView?.kind === "error" && (
+            <div className="pill signal" style={{ padding: "8px 10px", whiteSpace: "normal" }}>
+              {ytView.message}
+            </div>
+          )}
 
           {/* Filter Tabs */}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -719,7 +751,7 @@ export function ChannelHubModal({
                 className={`btn btn-sm ${tab === "all" ? "btn-primary" : "btn-ghost"}`}
                 onClick={() => setTab("all")}
               >
-                All ({current.posts.length})
+                All ({posts.length})
               </button>
             </div>
             {current.lastSyncedAt && (
@@ -733,7 +765,7 @@ export function ChannelHubModal({
           <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 340, overflowY: "auto" }}>
             {visible.length === 0 ? (
               <div className="col-empty">
-                {current.posts.length === 0
+                {posts.length === 0
                   ? platform === "yt"
                     ? 'Click "Sync YT API" to scan your YouTube channel.'
                     : `No ${meta.name} posts tracked yet. Add a token in examples/tutorial/.env for automatic sync, or paste a ${meta.name} URL above.`
@@ -862,7 +894,9 @@ export function ChannelHubModal({
                       onChange={async (e) => {
                         setBusyId(post.externalId)
                         try {
-                          await onLinkPost(platform, post.externalId, e.target.value || null)
+                          await linkPost(post.externalId, e.target.value || null)
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : String(err))
                         } finally {
                           setBusyId(null)
                         }
@@ -877,7 +911,7 @@ export function ChannelHubModal({
                     </select>
 
                     <div style={{ display: "flex", gap: 5, justifyContent: "flex-end" }}>
-                      {post.matchedProjectId ? (
+                      {post.matchedProjectId && (
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
@@ -888,7 +922,8 @@ export function ChannelHubModal({
                         >
                           Inspect Project →
                         </button>
-                      ) : (
+                      )}
+                      {!post.matchedProjectId && canImport && (
                         <button
                           type="button"
                           className="btn btn-lime btn-sm"
