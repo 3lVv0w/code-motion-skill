@@ -16,7 +16,8 @@ import {
 } from "../lib/store"
 import type {
   ChannelSyncResultItem,
-  DetectedYouTubeVideo,
+  DetectedChannelPost,
+  PlatformPerformance,
   SocialChannelPlatform,
   StudioDataFile,
   YouTubeProfileSyncResult,
@@ -30,9 +31,15 @@ import {
 } from "../lib/youtube-channels"
 import {
   canSyncActiveYouTubeChannel,
-  getYouTubeChannelState,
-  setYouTubeChannelState,
+  findYouTubeChannelProfile,
 } from "../lib/youtube-profiles"
+import { manualLinkTo, UNLINKED } from "../lib/link-fields"
+import {
+  linkYouTubeChannelVideo,
+  listYouTubeChannelPosts,
+  markYouTubeVideoImported,
+  UnknownYouTubeVideoError,
+} from "../lib/youtube-video-links"
 import {
   buildStatePayload,
   jsonResponse,
@@ -48,21 +55,35 @@ function youtubeProfileOf(platform: SocialChannelPlatform): { profileId?: string
   return platform === "yt" ? { profileId: activeYouTubeProfileId() } : {}
 }
 
-/** Applies a manual link to the active YouTube channel's stored copy of a video. */
-function updateActiveYouTubeVideo(
-  studioData: StudioDataFile,
-  videoId: string,
-  link: Pick<DetectedYouTubeVideo, "matchedProjectId" | "matchConfidence" | "matchReason" | "linkedManually">
-): void {
-  const profileId = activeYouTubeProfileId()
-  const state = getYouTubeChannelState(studioData, profileId)
-  if (!state?.videos.some((v) => v.videoId === videoId)) return
-  setYouTubeChannelState(studioData, profileId, {
-    ...state,
-    videos: state.videos.map((v) => (v.videoId === videoId ? { ...v, ...link } : v)),
-  })
+/** Performance source for a detected post (public YouTube feeds are stored as "youtube-auto"). */
+function performanceSourceOf(post: DetectedChannelPost): NonNullable<PlatformPerformance["source"]> {
+  return post.source === "youtube-rss" || post.source === "youtube-public" ? "youtube-auto" : post.source
 }
 
+/** Links a video on the active YouTube channel; false when that channel has no such video. */
+function linkActiveYouTubeVideo(
+  studioData: StudioDataFile,
+  videoId: string,
+  projectId: string | null | undefined
+): boolean {
+  try {
+    linkYouTubeChannelVideo(studioData, {
+      profileId: activeYouTubeProfileId(),
+      videoId,
+      projectId: projectId || null,
+    })
+    return true
+  } catch (err) {
+    if (err instanceof UnknownYouTubeVideoError) return false
+    throw err
+  }
+}
+
+/**
+ * Links (or with a null projectId, unlinks) a detected post. YouTube goes through the one link
+ * path (linkYouTubeChannelVideo) on the active channel; the others edit their platform posts.
+ * Returns false when the post is unknown.
+ */
 async function linkChannelPost(
   ctx: StudioContext,
   platform: SocialChannelPlatform,
@@ -71,29 +92,24 @@ async function linkChannelPost(
 ): Promise<boolean> {
   return await withStudioDataLock(ctx.dataPath, () => {
     const studioData = loadStudioData(ctx.dataPath)
+    if (platform === "yt") {
+      const linked = linkActiveYouTubeVideo(studioData, externalId, projectId)
+      if (linked) saveStudioData(ctx.dataPath, studioData)
+      return linked
+    }
+
     if (!studioData.channelSyncs) studioData.channelSyncs = {}
-    const all = getAllChannelSyncStates(ctx.repoRoot, studioData)
-    const channel = all[platform]
+    const channel = getAllChannelSyncStates(ctx.repoRoot, studioData)[platform]
     const post = channel.posts.find((p) => p.externalId === externalId)
     if (!post) return false
 
-    if (!projectId) {
-      post.matchedProjectId = undefined
-      post.matchConfidence = 0
-      post.matchReason = undefined
-      post.linkedManually = false
-    } else {
+    if (projectId) {
       for (const other of channel.posts) {
         if (other.externalId !== post.externalId && other.matchedProjectId === projectId) {
-          other.matchedProjectId = undefined
-          other.matchConfidence = 0
-          other.linkedManually = false
+          Object.assign(other, UNLINKED)
         }
       }
-      post.matchedProjectId = projectId
-      post.matchConfidence = 1
-      post.matchReason = "Manual link"
-      post.linkedManually = true
+      Object.assign(post, manualLinkTo(projectId))
 
       const prev = studioData.overrides[projectId]?.performance?.[platform]
       upsertPlatformPerformance(studioData, projectId, platform, {
@@ -109,21 +125,11 @@ async function linkChannelPost(
         avgWatchPercent: prev?.avgWatchPercent,
         ctrPercent: prev?.ctrPercent,
         notes: prev?.notes,
-        source:
-          post.source === "youtube-rss" || post.source === "youtube-public"
-            ? "youtube-auto"
-            : post.source,
+        source: performanceSourceOf(post),
       })
       upsertProjectOverride(studioData, projectId, { status: "published" })
-    }
-
-    if (platform === "yt") {
-      updateActiveYouTubeVideo(studioData, externalId, {
-        matchedProjectId: post.matchedProjectId,
-        matchConfidence: post.matchConfidence,
-        matchReason: post.matchReason,
-        linkedManually: post.linkedManually,
-      })
+    } else {
+      Object.assign(post, UNLINKED)
     }
 
     studioData.channelSyncs[platform] = channel
@@ -132,6 +138,10 @@ async function linkChannelPost(
   })
 }
 
+/**
+ * Creates a published project from a detected post and links the post to it. A YouTube post is
+ * one of the active channel's videos and is linked through the YouTube link path.
+ */
 async function importChannelPost(
   ctx: StudioContext,
   platform: SocialChannelPlatform,
@@ -140,9 +150,10 @@ async function importChannelPost(
   return await withStudioDataLock(ctx.dataPath, () => {
     const studioData = loadStudioData(ctx.dataPath)
     if (!studioData.channelSyncs) studioData.channelSyncs = {}
-    const all = getAllChannelSyncStates(ctx.repoRoot, studioData)
-    const channel = all[platform]
-    const post = channel.posts.find((p) => p.externalId === externalId)
+    const channel = getAllChannelSyncStates(ctx.repoRoot, studioData)[platform]
+    const activeYouTubeId = activeYouTubeProfileId()
+    const posts = platform === "yt" ? listYouTubeChannelPosts(studioData, activeYouTubeId) : channel.posts
+    const post = posts.find((p) => p.externalId === externalId)
     if (!post) return null
 
     const existingIds = new Set(scanAllProjects(ctx.repoRoot, studioData).map((p) => p.id))
@@ -160,39 +171,76 @@ async function importChannelPost(
       targetPlatforms: [platform],
       isDraftOnly: true,
     })
-    upsertPlatformPerformance(studioData, uniqueId, platform, {
-      url: post.url,
-      externalId: post.externalId,
-      publishedAt: post.publishedAt,
-      views: post.views,
-      likes: post.likes,
-      comments: post.comments,
-      shares: post.shares,
-      saves: post.saves,
-      followersGained: 0,
-      source:
-        post.source === "youtube-rss" || post.source === "youtube-public"
-          ? "youtube-auto"
-          : post.source,
-    })
-    post.matchedProjectId = uniqueId
-    post.matchConfidence = 1
-    post.matchReason = `Imported from ${platform.toUpperCase()}`
-    post.linkedManually = true
 
     if (platform === "yt") {
-      updateActiveYouTubeVideo(studioData, externalId, {
-        matchedProjectId: uniqueId,
-        matchConfidence: 1,
-        matchReason: "Imported from YouTube",
-        linkedManually: true,
+      markYouTubeVideoImported(studioData, { profileId: activeYouTubeId, videoId: externalId, projectId: uniqueId })
+    } else {
+      upsertPlatformPerformance(studioData, uniqueId, platform, {
+        url: post.url,
+        externalId: post.externalId,
+        publishedAt: post.publishedAt,
+        views: post.views,
+        likes: post.likes,
+        comments: post.comments,
+        shares: post.shares,
+        saves: post.saves,
+        followersGained: 0,
+        source: performanceSourceOf(post),
       })
+      Object.assign(post, manualLinkTo(uniqueId, `Imported from ${platform.toUpperCase()}`))
+      studioData.channelSyncs[platform] = channel
     }
 
-    studioData.channelSyncs[platform] = channel
     saveStudioData(ctx.dataPath, studioData)
     return uniqueId
   })
+}
+
+/** Normalizes a profile URL segment; undefined when Studio knows no such channel. */
+function knownProfileId(ctx: StudioContext, studioData: StudioDataFile, rawProfileId: string): string | undefined {
+  return findYouTubeChannelProfile(ctx.repoRoot, studioData, safeDecodeParam(rawProfileId, "profile"))?.profileId
+}
+
+function unknownProfileResponse(rawProfileId: string): Response {
+  return jsonResponse({ error: `Unknown YouTube channel profile "${rawProfileId}".` }, 404)
+}
+
+/** GET /api/channels/yt/profiles/:id/videos: one channel's synced videos as Channel Hub posts. */
+function listYouTubeProfileVideos(ctx: StudioContext, rawProfileId: string): Response {
+  const studioData = loadStudioData(ctx.dataPath)
+  const profileId = knownProfileId(ctx, studioData, rawProfileId)
+  if (!profileId) return unknownProfileResponse(rawProfileId)
+  return jsonResponse({ profileId, posts: listYouTubeChannelPosts(studioData, profileId) })
+}
+
+/**
+ * POST /api/channels/yt/profiles/:id/link { externalId, projectId }: link a video on any channel.
+ * Responds { profileId, posts, state }. The profile is resolved and the posts listed from the data
+ * read inside the lock, so the response matches what was saved.
+ */
+async function linkYouTubeProfileVideo(req: Request, ctx: StudioContext, rawProfileId: string): Promise<Response> {
+  const body = await parseJsonBody<{ externalId?: string; projectId?: string | null }>(req)
+  if (!body.externalId) return jsonResponse({ error: "externalId is required." }, 400)
+  if (body.projectId && !isSafeProjectId(body.projectId)) {
+    return jsonResponse({ error: "Invalid projectId." }, 400)
+  }
+  const videoId = body.externalId
+  const outcome = await withStudioDataLock(ctx.dataPath, () => {
+    const latest = loadStudioData(ctx.dataPath)
+    const profileId = knownProfileId(ctx, latest, rawProfileId)
+    if (!profileId) return { kind: "unknown-profile" } as const
+    try {
+      linkYouTubeChannelVideo(latest, { profileId, videoId, projectId: body.projectId || null })
+    } catch (err) {
+      if (err instanceof UnknownYouTubeVideoError) return { kind: "unknown-video", message: err.message } as const
+      throw err
+    }
+    saveStudioData(ctx.dataPath, latest)
+    return { kind: "linked", profileId, posts: listYouTubeChannelPosts(latest, profileId) } as const
+  })
+  if (outcome.kind === "unknown-profile") return unknownProfileResponse(rawProfileId)
+  if (outcome.kind === "unknown-video") return jsonResponse({ error: outcome.message }, 404)
+  return jsonResponse({ profileId: outcome.profileId, posts: outcome.posts, state: buildStatePayload(ctx) })
 }
 
 export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
@@ -317,10 +365,17 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
     }
     await withStudioDataLock(ctx.dataPath, () => {
       const latest = loadStudioData(ctx.dataPath)
-      mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects, profileId)
+      mergeChannelSyncResult(latest, scratchData, "yt", result.updatedProjects, result.profileId)
       saveStudioData(ctx.dataPath, latest)
     })
     return jsonResponse({ result, state: buildStatePayload(ctx) })
+  }
+
+  const ytProfileVideosMatch = /^\/api\/channels\/yt\/profiles\/([^/]+)\/(videos|link)$/.exec(pathname)
+  if (ytProfileVideosMatch) {
+    const [, rawProfileId, op] = ytProfileVideosMatch
+    if (op === "videos" && req.method === "GET") return listYouTubeProfileVideos(ctx, rawProfileId)
+    if (op === "link" && req.method === "POST") return await linkYouTubeProfileVideo(req, ctx, rawProfileId)
   }
 
   const chanMatch = pathname.match(
@@ -361,6 +416,12 @@ export const handleChannelRoutes: RouteHandler = async (req, url, ctx) => {
     }
 
     if (op === "add-post" && req.method === "POST") {
+      if (platform === "yt") {
+        return jsonResponse(
+          { error: "YouTube videos come from channel sync; link them in the YouTube tab." },
+          400
+        )
+      }
       const body = await parseJsonBody<{
         url?: string
         title?: string

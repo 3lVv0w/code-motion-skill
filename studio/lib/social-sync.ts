@@ -15,10 +15,12 @@ import {
   type MetaPlatform,
 } from "./meta-auth"
 import { activeYouTubeProfileId, loadWorkspaceEnv, resolveYouTubeTokenPath } from "./metrics"
+import { manualLinkTo, MANUAL_LINK_REASON, UNLINKED, type LinkFields } from "./link-fields"
 import { isSafeHttpUrl } from "./server-helpers"
 import { applySyncedPostStatus, upsertPlatformPerformance } from "./store"
 import type {
   DetectedChannelPost,
+  DetectedYouTubeVideo,
   ProjectRecord,
   SocialChannelPlatform,
   SocialChannelSyncState,
@@ -175,6 +177,33 @@ export function normalizeChannelHandle(
   return { handle: bare, profileUrl: `https://www.facebook.com/${bare}/` }
 }
 
+/** One YouTube video as a Channel Hub post. */
+export function youTubeVideoToChannelPost(v: DetectedYouTubeVideo): DetectedChannelPost {
+  return {
+    platform: "yt",
+    externalId: v.videoId,
+    title: v.title,
+    description: v.description,
+    url: v.url,
+    thumbnailUrl: v.thumbnailUrl,
+    publishedAt: v.publishedAt,
+    isShort: v.isShort,
+    durationSec: v.durationSec,
+    language: v.language,
+    avgWatchPercent: v.avgWatchPercent,
+    views: v.views,
+    likes: v.likes,
+    comments: v.comments,
+    shares: 0,
+    saves: 0,
+    source: v.source,
+    matchedProjectId: v.matchedProjectId,
+    matchConfidence: v.matchConfidence,
+    matchReason: v.matchReason,
+    linkedManually: v.linkedManually,
+  }
+}
+
 /** Platform-level YouTube view (`channelSyncs.yt`) of one channel's stored state. */
 export function youTubeStateToSocialChannel(
   yt: YouTubeChannelSyncState,
@@ -196,29 +225,7 @@ export function youTubeStateToSocialChannel(
     setupHint: def.setupHint,
     error: yt.error,
     warning: yt.authWarning,
-    posts: yt.videos.map((v) => ({
-      platform: "yt",
-      externalId: v.videoId,
-      title: v.title,
-      description: v.description,
-      url: v.url,
-      thumbnailUrl: v.thumbnailUrl,
-      publishedAt: v.publishedAt,
-      isShort: v.isShort,
-      durationSec: v.durationSec,
-      language: v.language,
-      avgWatchPercent: v.avgWatchPercent,
-      views: v.views,
-      likes: v.likes,
-      comments: v.comments,
-      shares: 0,
-      saves: 0,
-      source: v.source,
-      matchedProjectId: v.matchedProjectId,
-      matchConfidence: v.matchConfidence,
-      matchReason: v.matchReason,
-      linkedManually: v.linkedManually,
-    })),
+    posts: yt.videos.map(youTubeVideoToChannelPost),
     followerHistory: yt.subscriberHistory ?? [],
   }
 }
@@ -294,7 +301,7 @@ export function matchChannelPostsToProjects(
       assigned.set(post.externalId, {
         projectId: manualId,
         confidence: 1,
-        reason: "Manual link",
+        reason: MANUAL_LINK_REASON,
         manual: true,
       })
       usedProjects.add(manualId)
@@ -365,16 +372,14 @@ export function matchChannelPostsToProjects(
 
   return posts.map((post) => {
     const match = assigned.get(post.externalId)
-    if (!match) {
-      return { ...post, matchedProjectId: undefined, matchConfidence: 0, matchReason: undefined }
-    }
-    return {
-      ...post,
+    if (!match) return { ...post, ...UNLINKED }
+    const link: LinkFields = {
       matchedProjectId: match.projectId,
       matchConfidence: match.confidence,
       matchReason: match.reason,
       linkedManually: match.manual,
     }
+    return { ...post, ...link }
   })
 }
 
@@ -923,10 +928,7 @@ export async function addManualOrOembedChannelPost(
     shares: Math.max(0, Math.round(Number(input.shares) || 0)),
     saves: Math.max(0, Math.round(Number(input.saves) || 0)),
     source,
-    matchedProjectId: input.projectId || undefined,
-    matchConfidence: input.projectId ? 1 : 0,
-    matchReason: input.projectId ? "Manual link" : undefined,
-    linkedManually: Boolean(input.projectId),
+    ...(input.projectId ? manualLinkTo(input.projectId) : UNLINKED),
   }
 
   const idx = channel.posts.findIndex((p) => p.externalId === externalId)

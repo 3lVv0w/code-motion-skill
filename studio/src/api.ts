@@ -5,6 +5,7 @@ import type {
   CloudSyncHistoryEntry,
   CloudSyncStatusPayload,
   CostRates,
+  DetectedChannelPost,
   EngineActionId,
   EngineJob,
   GoogleDriveAuthStatus,
@@ -457,6 +458,15 @@ export const api = {
     }),
   syncYouTubeProfile: (profileId: string) =>
     requestJson<{ result: YouTubeProfileSyncResult; state: StudioStateResponse }>(`/api/channels/yt/profiles/${encodeURIComponent(profileId)}/sync`, { method: "POST" }),
+  listYouTubeProfileVideos: (profileId: string) =>
+    requestJson<{ profileId: string; posts: DetectedChannelPost[] }>(
+      `/api/channels/yt/profiles/${encodeURIComponent(profileId)}/videos`
+    ),
+  linkYouTubeProfileVideo: (profileId: string, externalId: string, projectId: string | null) =>
+    requestJson<{ profileId: string; posts: DetectedChannelPost[]; state: StudioStateResponse }>(
+      `/api/channels/yt/profiles/${encodeURIComponent(profileId)}/link`,
+      { method: "POST", body: JSON.stringify({ externalId, projectId }) }
+    ),
   syncAllChannels: () =>
     requestJson<{
       results: ChannelSyncResultItem[]

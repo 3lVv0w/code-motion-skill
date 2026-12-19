@@ -10,6 +10,7 @@ import { syncYouTubeChannel } from "./youtube"
 import {
   getYouTubeChannelState,
   canSyncYouTubeProfile,
+  findYouTubeChannelProfile,
   listYouTubeChannelProfiles,
   youTubeSignInCommand,
 } from "./youtube-profiles"
@@ -54,11 +55,12 @@ export async function syncYouTubeProfile(
   repoRoot: string,
   projects: ProjectRecord[],
   studioData: StudioDataFile,
-  profileId: string,
+  rawProfileId: string,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<YouTubeProfileSyncResult> {
-  const profile = listYouTubeChannelProfiles(repoRoot, studioData, env).find((p) => p.profileId === profileId)
-  if (!profile) throw new UnknownYouTubeProfileError(`Unknown YouTube channel profile "${profileId}".`)
+  const profile = findYouTubeChannelProfile(repoRoot, studioData, rawProfileId, env)
+  if (!profile) throw new UnknownYouTubeProfileError(`Unknown YouTube channel profile "${rawProfileId}".`)
+  const { profileId } = profile
   if (!canSyncYouTubeProfile(profile)) {
     return {
       profileId,

@@ -7,6 +7,7 @@ import type {
   SubscriberHistoryPoint,
   YouTubeChannelSyncState,
 } from "./types"
+import { MANUAL_LINK_REASON, UNLINKED, type LinkFields } from "./link-fields"
 import {
   getYouTubeChannelState,
   normalizeYouTubeHandle,
@@ -720,7 +721,7 @@ export function matchYouTubeVideosToProjects(
       assignedVideos.set(video.videoId, {
         projectId: manualProj,
         confidence: 1,
-        reason: "Manual link",
+        reason: MANUAL_LINK_REASON,
         manual: true,
       })
       usedProjects.add(manualProj)
@@ -774,16 +775,14 @@ export function matchYouTubeVideosToProjects(
 
   return videos.map((v) => {
     const match = assignedVideos.get(v.videoId)
-    if (!match) {
-      return { ...v, matchedProjectId: undefined, matchConfidence: 0, matchReason: undefined }
-    }
-    return {
-      ...v,
+    if (!match) return { ...v, ...UNLINKED }
+    const link: LinkFields = {
       matchedProjectId: match.projectId,
       matchConfidence: match.confidence,
       matchReason: match.reason,
       linkedManually: match.manual,
     }
+    return { ...v, ...link }
   })
 }
 
@@ -797,45 +796,70 @@ export interface YouTubeSyncRequest {
   env?: NodeJS.ProcessEnv
 }
 
+/** Where a project's YouTube stats came from: the Data API, or public pages and feeds. */
+export type YouTubeStatsSource = "youtube-api" | "youtube-auto"
+
+export function statsSourceOf(video: Pick<DetectedYouTubeVideo, "source">): YouTubeStatsSource {
+  return video.source === "youtube-api" ? "youtube-api" : "youtube-auto"
+}
+
+/**
+ * Writes one video's stats into a project's YouTube performance, then moves the project to
+ * Scheduled or Published from the video's publish date. Counts already stored for the same video
+ * are never lowered; counts stored for a different video belong to that video and are dropped.
+ * Notes are the project's own and are always kept.
+ */
+export function writeYouTubeVideoToProject(
+  studioData: StudioDataFile,
+  projectId: string,
+  video: DetectedYouTubeVideo,
+  source: YouTubeStatsSource
+): void {
+  const existingYt = studioData.overrides[projectId]?.performance?.yt
+  const sameVideo = existingYt?.externalId === video.videoId
+  // Counts from a different video belong to that video, so they are not carried over.
+  const prev = sameVideo ? existingYt : undefined
+  upsertPlatformPerformance(studioData, projectId, "yt", {
+    url: video.url,
+    externalId: video.videoId,
+    publishedAt: video.publishedAt ?? prev?.publishedAt,
+    views: Math.max(video.views, prev?.views ?? 0),
+    likes: Math.max(video.likes, prev?.likes ?? 0),
+    comments: Math.max(video.comments, prev?.comments ?? 0),
+    shares: prev?.shares ?? 0,
+    saves: prev?.saves ?? 0,
+    followersGained: Math.max(video.subscribersGained ?? 0, prev?.followersGained ?? 0),
+    avgWatchPercent: video.avgWatchPercent ?? prev?.avgWatchPercent,
+    avgViewDurationSec: video.avgViewDurationSec ?? prev?.avgViewDurationSec,
+    ctrPercent: prev?.ctrPercent,
+    notes: existingYt?.notes,
+    source,
+  })
+  applySyncedPostStatus(studioData, projectId, "yt", video.publishedAt ?? prev?.publishedAt)
+}
+
 /**
  * Writes matched videos' stats into their projects and returns the projects it updated.
  *
  * A project's YouTube stats are taken over only by the video they already come from, unless the
- * sync is of the active channel and that video is not on another known channel (so a re-upload
- * on the active channel moves the stats over, but no channel steals another channel's project).
+ * video was linked to the project by hand (the user's choice wins, on any channel), or the sync is
+ * of the active channel and the old video is not on another known channel (so a re-upload on the
+ * active channel moves the stats over, but no automatic match steals another channel's project).
  */
 export function applyMatchedVideosToProjects(
   studioData: StudioDataFile,
   videos: DetectedYouTubeVideo[],
-  opts: { active: boolean; otherChannelVideoIds: Set<string>; source: "youtube-api" | "youtube-auto" }
+  opts: { active: boolean; otherChannelVideoIds: Set<string>; source: YouTubeStatsSource }
 ): string[] {
   const updatedProjects: string[] = []
   for (const video of videos) {
     const projId = video.matchedProjectId
     if (!projId) continue
-    const existingYt = studioData.overrides[projId]?.performance?.yt
-    const currentVideo = existingYt?.externalId
-    if (currentVideo && currentVideo !== video.videoId) {
+    const currentVideo = studioData.overrides[projId]?.performance?.yt?.externalId
+    if (currentVideo && currentVideo !== video.videoId && !video.linkedManually) {
       if (!opts.active || opts.otherChannelVideoIds.has(currentVideo)) continue
     }
-    upsertPlatformPerformance(studioData, projId, "yt", {
-      url: video.url,
-      externalId: video.videoId,
-      publishedAt: video.publishedAt ?? existingYt?.publishedAt,
-      views: Math.max(video.views, existingYt?.views ?? 0),
-      likes: Math.max(video.likes, existingYt?.likes ?? 0),
-      comments: Math.max(video.comments, existingYt?.comments ?? 0),
-      shares: existingYt?.shares ?? 0,
-      saves: existingYt?.saves ?? 0,
-      followersGained: Math.max(video.subscribersGained ?? 0, existingYt?.followersGained ?? 0),
-      avgWatchPercent: video.avgWatchPercent ?? existingYt?.avgWatchPercent,
-      avgViewDurationSec: video.avgViewDurationSec ?? existingYt?.avgViewDurationSec,
-      ctrPercent: existingYt?.ctrPercent,
-      notes: existingYt?.notes,
-      source: opts.source,
-    })
-    // Auto-move matched projects to Scheduled (if future publishAt) or Published
-    applySyncedPostStatus(studioData, projId, "yt", video.publishedAt ?? existingYt?.publishedAt)
+    writeYouTubeVideoToProject(studioData, projId, video, opts.source)
     updatedProjects.push(projId)
   }
   return updatedProjects
