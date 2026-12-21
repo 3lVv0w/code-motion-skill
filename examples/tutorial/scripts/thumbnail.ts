@@ -14,6 +14,7 @@ import {
   THUMBNAIL_THEMES,
   type ThumbnailThemeName,
 } from "../src/lib/thumbnailOverlay"
+import { brandEnvVariables } from "./brand-env"
 import { resolveProjectDir, stripAspectSuffix, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
@@ -232,6 +233,7 @@ Examples:
     console.log(`[brand] Thumbnail AI platform badge hidden automatically for entertainment project "${baseId}"`)
   }
   const timeoutInMilliseconds = 10 * 60 * 1000
+  const envVariables = brandEnvVariables()
   const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
 
   await ensureBrowser()
@@ -262,6 +264,7 @@ Examples:
           id: "thumbnail",
           inputProps,
           puppeteerInstance,
+          envVariables,
           timeoutInMilliseconds,
         })
         const outPath = join(outDir, `${baseId}-${aspectLabel}${variantItem.suffix}.png`)
@@ -272,6 +275,7 @@ Examples:
           output: outPath,
           inputProps,
           puppeteerInstance,
+          envVariables,
           timeoutInMilliseconds,
         })
         console.log(`Rendered (${aspect}, ${variantItem.theme}): ${outPath}`)

@@ -10,6 +10,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@remotion/renderer"
+import { brandEnvVariables } from "./brand-env"
 import { evaluateFrames, type LintFrame } from "./lint-stills-lib"
 import { hasNarration, loadSpec, root, validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
@@ -51,6 +52,7 @@ rmSync(dir, { recursive: true, force: true })
 mkdirSync(dir, { recursive: true })
 
 const timeoutInMilliseconds = 10 * 60 * 1000
+const envVariables = brandEnvVariables()
 const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
 const { captionsFile } = variantMedia(id, key, mediaSuffix, false) as { captionsFile?: string }
 const inputProps = {
@@ -69,7 +71,7 @@ const puppeteerInstance = await openBrowser("chrome")
 
 let errors = 0
 try {
-  const composition = await selectComposition({ serveUrl, id, inputProps, puppeteerInstance, timeoutInMilliseconds })
+  const composition = await selectComposition({ serveUrl, id, inputProps, puppeteerInstance, envVariables, timeoutInMilliseconds })
   const { width: W, height: H, fps, durationInFrames } = composition
   const last = (durationInFrames - 1) / fps
 
@@ -95,6 +97,7 @@ try {
       output: png,
       inputProps,
       puppeteerInstance,
+      envVariables,
       timeoutInMilliseconds,
       onBrowserLog: (log) => {
         if (log.text.startsWith("LINT ")) logged = JSON.parse(log.text.slice(5)) as LintFrame

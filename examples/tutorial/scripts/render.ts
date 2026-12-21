@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderMedia, selectComposition } from "@remotion/renderer"
 import { polishRenderedMp4 } from "./audio-polish"
+import { brandEnvVariables } from "./brand-env"
 import { validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialEnv } from "./social-utils"
@@ -38,6 +39,7 @@ if (aiPlatform) {
 const entryPoint = join(root, "src/index.ts")
 // A pen-heavy score or complex canvas scene can take longer than Remotion's 28 s default.
 const timeoutInMilliseconds = 10 * 60 * 1000
+const envVariables = brandEnvVariables()
 
 const projectDir = resolveProjectDir(root, id)
 if (projectDir) {
@@ -99,6 +101,7 @@ try {
       id: `${id}-audio`,
       inputProps: { variant },
       puppeteerInstance,
+      envVariables,
       timeoutInMilliseconds,
     })
     const { pcm, sampleRate } = audio.props as { pcm: string; sampleRate: number }
@@ -147,6 +150,7 @@ try {
     serveUrl,
     id,
     puppeteerInstance,
+    envVariables,
     timeoutInMilliseconds,
   })
   const inputProps = {
@@ -162,6 +166,7 @@ try {
     id,
     inputProps,
     puppeteerInstance,
+    envVariables,
     timeoutInMilliseconds,
   })
   const outDir = projectDir ? join(projectDir, "out") : join(root, "out")
@@ -192,6 +197,7 @@ try {
     outputLocation,
     inputProps,
     puppeteerInstance,
+    envVariables,
     timeoutInMilliseconds,
     ...(crf !== undefined ? { crf } : {}),
     ...(concurrency !== undefined ? { concurrency } : {}),
