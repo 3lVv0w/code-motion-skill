@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { bundle } from "@remotion/bundler"
 import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@remotion/renderer"
+import { brandEnvVariables } from "./brand-env"
 import { variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
 import { loadSocialEnv } from "./social-utils"
@@ -38,6 +39,7 @@ mkdirSync(outDir, { recursive: true })
 
 const name = suffix ? `${id}-${suffix}` : id
 const timeoutInMilliseconds = 10 * 60 * 1000
+const envVariables = brandEnvVariables()
 const { captionsFile } = variantMedia(id, key, mediaSuffix, false) as { captionsFile?: string }
 const inputProps = {
   id,
@@ -57,6 +59,7 @@ try {
     id,
     inputProps,
     puppeteerInstance,
+    envVariables,
     timeoutInMilliseconds,
   })
   for (const t of times) {
@@ -69,6 +72,7 @@ try {
       output,
       inputProps,
       puppeteerInstance,
+      envVariables,
       timeoutInMilliseconds,
     })
     console.log(output)

@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Total Audience (top rail, Channel Hub, Performance summary) counts every YouTube channel once, de-duplicated by channel ID.
   - Per-profile handles via `REMOTION_YOUTUBE_<PROFILE>_HANDLE` / `_URL`; a signed-in channel with no known handle syncs as its token's own channel instead of a guessed `@<profile>`.
 
+### Fixed
+
+- **`.env` branding in renders (`examples/tutorial/scripts/brand-env.ts`)**: `render`, `stills`, `lint-stills` and `thumbnail` now pass an allowlist of branding settings to the rendered page, so the copyright watermark and social handles set in `.env` appear on videos. Secrets in `.env` are never passed.
+
 ## [0.7.13] - 2026-12-09
 
 ### Added
