@@ -1,4 +1,6 @@
 {
+  "buildPath": "comp",
+  "fingerprintScope": "apps/web",
   "detector": {
     "ignoreRules": [],
     "ignoreFiles": [],

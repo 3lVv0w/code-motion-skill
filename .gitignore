@@ -80,3 +80,14 @@ projects/*
 
 # Technical implementation docs (keep local, do not commit)
 tech-docs/
+
+.claude/*
+apps/web/node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/public/gallery/
+apps/web/.firebase/
+apps/web/tsconfig.tsbuildinfo
+.impeccable/build/
+.impeccable/comp-approval-payload.json
+.impeccable/decision-payload.json

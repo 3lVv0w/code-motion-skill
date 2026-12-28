@@ -1,0 +1,36 @@
+:root {
+  --bg-canvas: #0b0d10;
+  --bg-deck: #11151b;
+  --bg-panel: #161b23;
+  --bg-panel-hover: #1c232d;
+  --bg-inset: #0d1015;
+  --border-hairline: #252d3a;
+  --border-strong: #364152;
+
+  --ink-primary: #f2efe9;
+  --ink-secondary: #a8b3c2;
+  --ink-muted: #8592a4;
+  --ink-dim: #6e7b8c;
+
+  --accent-signal: #ff4d2e;
+  --accent-signal-hover: #ff6448;
+  --accent-signal-ink: #ff7158;
+  --accent-signal-dim: rgba(255, 77, 46, 0.14);
+  --accent-lime: #b8ff3b;
+  --accent-lime-dim: rgba(184, 255, 59, 0.12);
+  --accent-amber: #ffb020;
+  --accent-amber-dim: rgba(255, 176, 32, 0.14);
+  --accent-cyan: #38bdf8;
+  --accent-cyan-dim: rgba(56, 189, 248, 0.14);
+  --accent-violet: #a78bfa;
+  --accent-violet-dim: rgba(167, 139, 250, 0.15);
+
+  --font-display: 'Oswald', 'Kanit', 'IBM Plex Sans Thai', sans-serif;
+  --font-sans: 'IBM Plex Sans Thai', 'Kanit', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --shadow-deck: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
