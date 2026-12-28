@@ -6,6 +6,7 @@ export const REVIEW_CHECKLIST_ITEMS: ReadonlyArray<{
   label: string
 }> = [
   { key: "hook3s", label: "0–3s Visual & Spoken Hook" },
+  { key: "staticCodeClean", label: "Static Code Lints Clean (Determinism, Thai Reveal, ID & Lang)" },
   { key: "lintClean", label: "Still Lint / Safe Zones Clean" },
   { key: "audioNormalized", label: "Audio & Voice Mix (-14 LUFS)" },
   { key: "captionsSynced", label: "Kinetic Captions / SRT Verified" },

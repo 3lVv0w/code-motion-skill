@@ -251,6 +251,14 @@ export function WorkflowTab({
           <button
             type="button"
             className="btn btn-sm"
+            title="Run static code lints, still lints, and 4-platform policy guardrails"
+            onClick={() => void onRunAction(project.id, "preflight")}
+          >
+            Run Preflight
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
             onClick={() => void onRunAction(project.id, "thumbnail")}
           >
             Thumbnails (--variants)

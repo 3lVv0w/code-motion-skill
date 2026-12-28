@@ -114,6 +114,11 @@ export function buildCommandArgs(opts: StartJobOptions): { args: string[]; label
         args: ["bun", "run", "lint-stills", `${id}-vertical`],
         label: `bun run lint-stills ${id}-vertical`,
       }
+    case "preflight":
+      return {
+        args: ["bun", "run", "preflight", id, "--skip-verify"],
+        label: `bun run preflight ${id} --skip-verify`,
+      }
     case "thumbnail":
       return {
         args: ["bun", "run", "thumbnail", id, "--variants"],

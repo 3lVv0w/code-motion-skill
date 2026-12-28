@@ -16,6 +16,7 @@ import { handleProjectRoutes } from "../routes/projects"
 
 const ALL_PASS_CHECKLIST: ReviewChecklist = {
   hook3s: true,
+  staticCodeClean: true,
   lintClean: true,
   audioNormalized: true,
   captionsSynced: true,
@@ -76,13 +77,13 @@ async function patchProject(ctx: StudioContext, projectId: string, body: Record<
 }
 
 describe("Pre-Publish Quality Gate (ready-to-review -> scheduled)", () => {
-  test("getQualityGateStatus and validateStatusTransition enforce 9/9 checks for ready-to-review -> scheduled", () => {
-    expect(REVIEW_CHECKLIST_ITEMS).toHaveLength(9)
+  test("getQualityGateStatus and validateStatusTransition enforce 10/10 checks for ready-to-review -> scheduled", () => {
+    expect(REVIEW_CHECKLIST_ITEMS).toHaveLength(10)
 
     const fullGate = getQualityGateStatus(ALL_PASS_CHECKLIST)
     expect(fullGate).toEqual({
-      passed: 9,
-      total: 9,
+      passed: 10,
+      total: 10,
       isComplete: true,
       missingKeys: [],
       missingLabels: [],
@@ -92,39 +93,39 @@ describe("Pre-Publish Quality Gate (ready-to-review -> scheduled)", () => {
       ok: true,
     })
 
-    const eightOfNine: ReviewChecklist = {
+    const nineOfTen: ReviewChecklist = {
       ...ALL_PASS_CHECKLIST,
       channelUnique: false,
     }
-    const partialGate = getQualityGateStatus(eightOfNine)
-    expect(partialGate.passed).toBe(8)
-    expect(partialGate.total).toBe(9)
+    const partialGate = getQualityGateStatus(nineOfTen)
+    expect(partialGate.passed).toBe(9)
+    expect(partialGate.total).toBe(10)
     expect(partialGate.isComplete).toBe(false)
     expect(partialGate.missingKeys).toEqual(["channelUnique"])
-    expect(isScheduledBlockedByQualityGate("ready-to-review", eightOfNine)).toBe(true)
+    expect(isScheduledBlockedByQualityGate("ready-to-review", nineOfTen)).toBe(true)
 
-    const blocked = validateStatusTransition("ready-to-review", "scheduled", eightOfNine)
+    const blocked = validateStatusTransition("ready-to-review", "scheduled", nineOfTen)
     expect(blocked.ok).toBe(false)
     if (!blocked.ok) {
-      expect(blocked.error).toContain("9/9")
-      expect(blocked.error).toContain("8/9")
+      expect(blocked.error).toContain("10/10")
+      expect(blocked.error).toContain("9/10")
       expect(blocked.gate.missingKeys).toEqual(["channelUnique"])
     }
 
     // Non-gated transitions remain allowed
-    expect(validateStatusTransition("ready-to-review", "in-progress", eightOfNine).ok).toBe(true)
-    expect(validateStatusTransition("scheduled", "scheduled", eightOfNine).ok).toBe(true)
-    expect(validateStatusTransition("draft", "scheduled", eightOfNine).ok).toBe(true)
+    expect(validateStatusTransition("ready-to-review", "in-progress", nineOfTen).ok).toBe(true)
+    expect(validateStatusTransition("scheduled", "scheduled", nineOfTen).ok).toBe(true)
+    expect(validateStatusTransition("draft", "scheduled", nineOfTen).ok).toBe(true)
   })
 
-  test("PATCH /api/projects/:id blocks ready-to-review -> scheduled unless 9/9 QA passed, and unlocks at 9/9", async () => {
+  test("PATCH /api/projects/:id blocks ready-to-review -> scheduled unless 10/10 QA passed, and unlocks at 10/10", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "cm-quality-gate-"))
     try {
       const ctx = makeTempContext(tmp)
 
-      // 1. Explicit ready-to-review project with 8/9 checks
+      // 1. Explicit ready-to-review project with 9/10 checks
       const data = structuredClone(DEFAULT_STUDIO_DATA)
-      upsertProjectOverride(data, "review-8-of-9", {
+      upsertProjectOverride(data, "review-9-of-10", {
         title: "Almost Ready Video",
         status: "ready-to-review",
         isDraftOnly: true,
@@ -135,35 +136,35 @@ describe("Pre-Publish Quality Gate (ready-to-review -> scheduled)", () => {
       })
       saveStudioData(ctx.dataPath, data)
 
-      // Blocked at 8/9
-      const blocked = await patchProject(ctx, "review-8-of-9", {
+      // Blocked at 9/10
+      const blocked = await patchProject(ctx, "review-9-of-10", {
         status: "scheduled",
         scheduledAt: "2026-12-20T19:00:00+07:00",
         targetDate: "2026-12-20",
       })
       expect(blocked.status).toBe(400)
-      expect(blocked.data.error).toContain("9/9")
-      expect(blocked.data.qualityGate.passed).toBe(8)
+      expect(blocked.data.error).toContain("10/10")
+      expect(blocked.data.qualityGate.passed).toBe(9)
       expect(blocked.data.qualityGate.missingKeys).toEqual(["syntheticDisclosureReviewed"])
-      expect(loadStudioData(ctx.dataPath).overrides["review-8-of-9"]?.status).toBe("ready-to-review")
+      expect(loadStudioData(ctx.dataPath).overrides["review-9-of-10"]?.status).toBe("ready-to-review")
 
       // Saving a targetDate WITHOUT moving to scheduled still succeeds
-      const targetOnly = await patchProject(ctx, "review-8-of-9", {
+      const targetOnly = await patchProject(ctx, "review-9-of-10", {
         targetDate: "2026-12-20",
         scheduledAt: "2026-12-20T19:00:00+07:00",
       })
       expect(targetOnly.status).toBe(200)
-      expect(loadStudioData(ctx.dataPath).overrides["review-8-of-9"]?.status).toBe("ready-to-review")
-      expect(loadStudioData(ctx.dataPath).overrides["review-8-of-9"]?.targetDate).toBe("2026-12-20")
+      expect(loadStudioData(ctx.dataPath).overrides["review-9-of-10"]?.status).toBe("ready-to-review")
+      expect(loadStudioData(ctx.dataPath).overrides["review-9-of-10"]?.targetDate).toBe("2026-12-20")
 
-      // Completing the 9th item in the same PATCH unlocks transition to scheduled
-      const allowedSamePatch = await patchProject(ctx, "review-8-of-9", {
+      // Completing the 10th item in the same PATCH unlocks transition to scheduled
+      const allowedSamePatch = await patchProject(ctx, "review-9-of-10", {
         status: "scheduled",
         checklist: { syntheticDisclosureReviewed: true },
         scheduledAt: "2026-12-20T19:00:00+07:00",
       })
       expect(allowedSamePatch.status).toBe(200)
-      expect(loadStudioData(ctx.dataPath).overrides["review-8-of-9"]?.status).toBe("scheduled")
+      expect(loadStudioData(ctx.dataPath).overrides["review-9-of-10"]?.status).toBe("scheduled")
 
       // 2. Disk-inferred ready-to-review project (has rendered MP4, no manual status override yet)
       const diskProjDir = join(tmp, "projects", "disk-rendered")
@@ -176,10 +177,10 @@ describe("Pre-Publish Quality Gate (ready-to-review -> scheduled)", () => {
       })
       expect(blockedInferred.status).toBe(400)
       expect(blockedInferred.data.error).toContain("Pre-Publish Quality Gate")
-      expect(blockedInferred.data.qualityGate.passed).toBeLessThan(9)
+      expect(blockedInferred.data.qualityGate.passed).toBeLessThan(10)
       expect(loadStudioData(ctx.dataPath).overrides["disk-rendered"]?.status).toBeUndefined()
 
-      // Pass all 9 checklist items, then move to scheduled -> succeeds
+      // Pass all 10 checklist items, then move to scheduled -> succeeds
       const passAll = await patchProject(ctx, "disk-rendered", {
         checklist: ALL_PASS_CHECKLIST,
       })

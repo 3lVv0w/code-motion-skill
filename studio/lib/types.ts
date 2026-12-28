@@ -70,6 +70,7 @@ export const WORKFLOW_COLUMNS: Array<{
 
 export interface ReviewChecklist {
   hook3s: boolean
+  staticCodeClean: boolean
   lintClean: boolean
   audioNormalized: boolean
   captionsSynced: boolean
@@ -82,6 +83,7 @@ export interface ReviewChecklist {
 
 export const REVIEW_CHECKLIST_KEYS: ReadonlyArray<keyof ReviewChecklist> = [
   "hook3s",
+  "staticCodeClean",
   "lintClean",
   "audioNormalized",
   "captionsSynced",
@@ -1080,6 +1082,7 @@ export type EngineActionId =
   | "render-audio"
   | "stills"
   | "lint-stills"
+  | "preflight"
   | "thumbnail"
   | "voiceover"
   | "captions"

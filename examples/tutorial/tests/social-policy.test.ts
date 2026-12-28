@@ -16,7 +16,7 @@ import { auditYouTubePolicy, resolveSyntheticMediaDisclosure } from "../scripts/
 import { resolveBrandOverlay } from "../src/lib/brandOverlay"
 
 describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
-  test("brandOverlay defaults 9:16 portrait to watermark-safe clean CTA (no competitor logos)", () => {
+  test("brandOverlay defaults 9:16 portrait and 1:1 square to watermark-safe clean CTA (no competitor logos)", () => {
     const demoAccounts = [
       { short: "YT", platform: "YouTube", handle: "@DemoChannel", url: "https://www.youtube.com/@DemoChannel" },
       { short: "TT", platform: "TikTok", handle: "@demo.motion", url: "https://www.tiktok.com/@demo.motion" },
@@ -38,6 +38,19 @@ describe("4-Platform Policy Guardrails (YT · TT · IG · FB)", () => {
     expect(portrait.ctaSubtext).not.toContain("YT")
     expect(portrait.ctaSubtext).not.toContain("IG")
     expect(portrait.ctaSubtext).not.toContain("FB")
+
+    const square = resolveBrandOverlay({
+      id: "knight-capital-bug-v2-square",
+      duration: 62,
+      t: 60,
+      width: 1080,
+      height: 1080,
+      config: { socialHandle: "", socialAccounts: demoAccounts },
+    })
+    expect(square.ctaMode).toBe("clean")
+    expect(square.socialAccounts).toHaveLength(0)
+    expect(square.ctaHeadline).toBe("Follow for More")
+    expect(square.ctaSubtext).toBe("@demo.motion")
 
     // Explicit opt-in still allows multi-platform grid when wanted
     const multiOverride = resolveBrandOverlay({

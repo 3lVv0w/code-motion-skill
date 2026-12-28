@@ -135,7 +135,7 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
   const isSquare = !isPortrait && input.width <= input.height * 1.1
   const requestedCtaMode: CtaMode = override.ctaMode ?? base.ctaMode ?? "auto"
   const ctaMode: Exclude<CtaMode, "auto"> =
-    requestedCtaMode === "auto" ? (isPortrait ? "clean" : "multi-platform") : requestedCtaMode
+    requestedCtaMode === "auto" ? (isPortrait || isSquare ? "clean" : "multi-platform") : requestedCtaMode
 
   const ctaStyle: CtaStyle = override.ctaStyle ?? "subscribe"
   const isCommercial = ctaStyle === "commercial"
@@ -166,7 +166,7 @@ export function resolveBrandOverlay(input: BrandOverlayInput): ResolvedBrandOver
           ? "กดติดตาม (Subscribe) เพื่อไม่พลาดตอนใหม่"
           : "Subscribe & Follow for More")
 
-  // In watermark-safe clean mode (default for 9:16 portrait), never render competitor platform grids or names
+  // In watermark-safe clean mode (default for 9:16 portrait and 1:1 square), never render competitor platform grids or names
   const envSocialHandle =
     typeof process !== "undefined" && process.env?.REMOTION_SOCIAL_HANDLE?.trim()
       ? process.env.REMOTION_SOCIAL_HANDLE.trim()

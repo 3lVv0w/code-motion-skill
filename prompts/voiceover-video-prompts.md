@@ -17,7 +17,7 @@ code is written. Changing a sentence is free at that stage and slow afterwards.
 | FPS          | 60 (default, smooth motion) · 30 (optional, smaller files)     | Set per video |
 | Language     | English, Thai, bilingual (EN + TH via `narration-<lang>.json`) | Picks the voice, captions locale, and fonts |
 | Voice style  | gender, accent, tone (documentary, news, warm, casual, multi-speaker cast) | Picks the voice; see table below |
-| Visual style | Any of the 19 built-in engines (`tech-glow`, `flat-science`, `wireframe`, `editorial-map`, `film-noir`, `voxel`, …) or AI Style Atlas prompt | The look |
+| Visual style | Any of the 32 built-in engines (`tech-glow`, `flat-science`, `wireframe`, `editorial-map`, `film-noir`, `voxel`, …) or AI Style Atlas prompt | The look |
 | Captions & Overlays | `KineticCaptions` (`captionTheme`), `series` badge/cliffhanger, `presenter` avatar, `engagementPrompts`, `ADKIT` for commercial ads | Boosts retention & CTR |
 | Sensitivity  | anything to handle with restraint                              | Keeps tone right |
 
@@ -35,15 +35,19 @@ Narration must end before its scene does. At normal speed:
 
 `bun run voiceover-beats <id>` (with word-timed `KineticCaptions` + `.srt`) and `bun run voiceover <id>` (also supports `--engine paxa` with `PAXALABS_API_KEY`, multi-speaker `cast`, and `effect`: `ghost`/`whisper`/`phone`/`echo`) refuse to finish if a beat runs long, so the agent will tell you.
 
-### Voice styles
+### Voice styles (Local-First + Cloud)
 
-| Style                        | Edge TTS voice (free)                               | ElevenLabs model (with `ELEVENLABS_API_KEY`) |
-| ---------------------------- | --------------------------------------------------- | -------------------------------------------- |
-| Documentary, authoritative   | `en-US-ChristopherNeural`, `en-GB-RyanNeural` (M) · `en-GB-SoniaNeural` (F) | `eleven_multilingual_v2` |
-| News, confident              | `en-US-GuyNeural` (M) · `en-US-AriaNeural` (F)      | `eleven_multilingual_v2` |
-| Warm product explainer       | `en-US-AndrewNeural` (M) · `en-US-AvaNeural`, `en-US-EmmaNeural` (F) | `eleven_multilingual_v2` |
-| Casual social clip           | `en-US-BrianNeural`, `en-US-RogerNeural` (M) · `en-US-JennyNeural` (F) | `eleven_v3` (more expressive) |
-| Thai                         | `th-TH-NiwatNeural` (M) · `th-TH-PremwadeeNeural` (F) | `eleven_v3` (`multilingual_v2` has no Thai) |
+`bun run tts:local` (free self-hosted F5-TTS-TH-V2 + `mlx-audio`) and `--preset creator` are recommended first so voices stay unique to your channel. When using paid cloud APIs (confirm spend first):
+
+| Style                        | Local / GCP Chirp 3: HD / OpenAI                   | ElevenLabs (`ELEVENLABS_API_KEY`) / Paxa (`PAXALABS_API_KEY`) |
+| ---------------------------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| Documentary, authoritative   | Local creator clone · GCP `en-US-Chirp3-HD-Charon` | ElevenLabs `eleven_multilingual_v2` |
+| News, confident              | Local `mlx-audio` · GCP `en-US-Chirp3-HD-Kore`     | ElevenLabs `eleven_multilingual_v2` |
+| Warm product explainer       | Local `mlx-audio` · OpenAI `gpt-4o-mini-tts` (`coral`) | ElevenLabs `eleven_multilingual_v2` |
+| Casual social clip           | Local `mlx-audio` · Gemini `gemini-3.8-flash-tts`  | ElevenLabs `eleven_v3` (more expressive) |
+| Thai                         | Local `F5-TTS-TH-V2` · GCP `th-TH-Chirp3-HD-Kore`  | Paxa Labs (`--engine paxa`, `khanomkrok`) · ElevenLabs `eleven_v3` |
+
+> **Note:** Legacy Edge TTS (`*Neural`) is deprecated and triggers `GENERIC_EDGE_TTS` policy errors on YouTube.
 
 ---
 
@@ -58,14 +62,14 @@ Narration must end before its scene does. At normal speed:
 - Format: [9:16 1080x1920 | 16:9 1920x1080 | both]
 - FPS: [60 | 30]
 - Language: [English | Thai | ...]
-- Voice: [style, gender, accent], e.g. [en-GB-RyanNeural]. Use ElevenLabs [model] if my key is set.
+- Voice: [style, gender, accent], e.g. [local voice clone / GCP `en-US-Chirp3-HD-Kore` / ElevenLabs]. Confirm with me before using paid APIs.
 - Visual style: [AI Style Atlas style name, or palette and mood]
 - Handle with care: [sensitive topics, or "none"]
 
 First, show me the storyboard: one panel per beat (6–10 beats) with the time range, on-screen
 text, visuals, sound cues, and the exact narration for that beat. Keep each beat's narration
 short enough to finish inside the beat. Wait for my approval before writing code.
-After approval: build it, generate the voiceover per beat, check stills, and render the MP4.
+After approval: build it, generate the voiceover per beat, run `bun run preflight <id>`, and render the MP4.
 ```
 
 ---
@@ -81,7 +85,7 @@ After approval: build it, generate the voiceover per beat, check stills, and ren
   and why Apollo 11 mattered
 - Format: 9:16, 1080x1920, 60 fps
 - Language: English
-- Voice: calm, authoritative British male documentary narrator (en-GB-RyanNeural)
+- Voice: calm, authoritative British male documentary narrator (local voice clone or GCP `en-GB-Chirp3-HD-Charon` / ElevenLabs `eleven_multilingual_v2`)
 - Visual style: archival film look, sepia and off-white, abstract maps and diagrams, no photos
 - 10 beats of about 12 seconds each, narration at most ~25 words per beat
 
@@ -96,8 +100,7 @@ Show me the storyboard and full transcript first and wait for my approval.
 
 - Take the features and wording from this repo's README and docs, not from memory
 - Use our real logo from public/logo.svg
-- Voice: warm, friendly American female (en-US-AvaNeural); ElevenLabs eleven_multilingual_v2
-  if my key is set
+- Voice: warm, friendly American female (local `mlx-audio` or OpenAI `gpt-4o-mini-tts` / ElevenLabs `eleven_multilingual_v2`)
 - Visual style: [AI Style Atlas style name]
 - 6 beats; the last beat is a call to action with the URL on screen
 
@@ -111,8 +114,7 @@ Storyboard with narration per beat first, then wait for my approval.
 
 - ผู้ชม: คนทั่วไปบน Reels / TikTok ดูจบแล้วจำเหตุการณ์สำคัญได้
 - ภาษา: ไทย พร้อมข้อความบนจอภาษาไทย
-- เสียงบรรยาย: ผู้ชาย น้ำเสียงสารคดี สุขุม (th-TH-NiwatNeural)
-  ถ้ามี ELEVENLABS_API_KEY ให้ใช้ ElevenLabs model eleven_v3
+- เสียงบรรยาย: ผู้ชาย น้ำเสียงสารคดี สุขุม (ใช้ local F5-TTS-TH-V2 ผ่าน `bun run tts:local` หรือ Paxa Labs / ElevenLabs model `eleven_v3` ถ้ามีคีย์และยืนยันแล้ว)
 - สไตล์ภาพ: ทองและแดงชาด ลายไทย แผนที่แบบเรียบ ไม่ใช้ภาพถ่าย
 - 9 จังหวะ จังหวะละประมาณ 10 วินาที บทบรรยายไม่เกินราว 45 พยางค์ต่อจังหวะ
 
@@ -125,7 +127,7 @@ Storyboard with narration per beat first, then wait for my approval.
 /code-motion Make a 15-second vertical teaser (1080x1920, 60 fps) announcing [launch / event] on
 [date].
 
-- Voice: energetic, casual American male (en-US-RogerNeural); ElevenLabs eleven_v3 if my key is set
+- Voice: energetic, casual American male (local `mlx-audio` or OpenAI `gpt-4o-mini-tts` / ElevenLabs `eleven_v3`)
 - 4 beats: hook (0–3 s), what it is, why it matters, date + call to action
 - Narration under 30 words total; big, bold on-screen text that works with the sound off
 
@@ -147,11 +149,12 @@ have a choice, use the top model for the storyboard and build, and a cheaper one
 
 | Need                                  | Use                                                       |
 | ------------------------------------- | --------------------------------------------------------- |
-| Free, consistent, good enough for most | Edge TTS neural voices (default, no key)                 |
+| Free, unlimited, channel-unique       | Self-hosted Local TTS (`bun run tts:local` / `--preset creator`) |
+| High-quota cloud EN/TH                | Google Cloud Chirp 3: HD (`--engine gcp`) or OpenAI `gpt-4o-mini-tts` (`--engine openai`) |
 | Most natural English and European languages | ElevenLabs `eleven_multilingual_v2`                 |
 | Most expressive delivery, or Thai      | ElevenLabs `eleven_v3` (listen to each clip; it varies more) |
 | Native Thai / Isan & multilingual casts | Paxa Labs (`--engine paxa`, `PAXALABS_API_KEY`)          |
+| Legacy Edge TTS                       | **Deprecated** — excluded by default; triggers `GENERIC_EDGE_TTS` on YouTube |
 | Real-time / low latency               | Not needed: narration is generated once, before rendering |
 
-Edge TTS gives the same voice every run, which suits re-rendering. With ElevenLabs, set the voice
-ID in `narration.json` (`"elevenlabs": { "voice": "...", "model": "..." }`) so re-runs match.
+Set a consistent voice ID or `refAudio` in `narration.json` (or `.env`) so re-runs stay reproducible. With ElevenLabs, set `"elevenlabs": { "voice": "...", "model": "..." }`.

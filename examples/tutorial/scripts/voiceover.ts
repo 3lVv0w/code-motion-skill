@@ -47,6 +47,7 @@ import {
   DEFAULT_LOCAL_TTS_VOICE,
   DEFAULT_OPENAI_TTS_MODEL,
   DEFAULT_OPENAI_TTS_VOICE,
+  EDGE_TTS_DEPRECATION_WARNING,
   fetchElevenLabsWithRetry,
   type GcpTtsConfig,
   inferGcpLanguageCode,
@@ -56,6 +57,7 @@ import {
   type OpenAiTtsConfig,
   resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
+  resolveDefaultTtsEngine,
   resolveEnvDefaultTtsEngine,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
@@ -386,11 +388,11 @@ async function main() {
   if (envEngine && !VALID_VOICE_ENGINES.includes(envEngine as VoiceEngine)) {
     throw new Error(`DEFAULT_TTS_ENGINE "${envEngine}" is not supported by voiceover. Expected ${VALID_VOICE_ENGINES.join(", ")}.`)
   }
-  let defaultEngine: VoiceEngine = forced ?? specEngine ?? (envEngine as VoiceEngine | undefined) ?? "edge"
+  let defaultEngine: VoiceEngine = forced ?? specEngine ?? (resolveDefaultTtsEngine() as VoiceEngine)
   const voiceFlag = explicitVoiceFlag ?? creatorPreset?.voice
   const modelFlag = explicitModelFlag ?? creatorPreset?.model
   if (defaultEngine === "edge") {
-    console.log(`[voiceover] ℹ️ Tip: Using stock Edge TTS. For monetized YouTube uploads, consider \`--preset creator\` (your own voice clone).`)
+    console.warn(EDGE_TTS_DEPRECATION_WARNING)
   }
   const force = Boolean(flags.force)
   const emitCaptions = Boolean(flags.captions)

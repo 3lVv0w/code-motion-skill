@@ -1255,43 +1255,40 @@ describe("voiceover multi-character cast", () => {
     expect(fc).toContain("amix=inputs=2:normalize=0,apad,atrim=0:60[out]")
   })
 
-  test("voiceover-beats defaults to edge (free) and respects spec.engine and --engine overrides", () => {
-    const prevDefaultEngine = process.env.DEFAULT_TTS_ENGINE
-    delete process.env.DEFAULT_TTS_ENGINE
-    try {
-      expect(resolveVoiceoverBeatsEngine({})).toBe("edge")
-      expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" })).toBe("elevenlabs")
-      expect(resolveVoiceoverBeatsEngine({ engine: "gemini" })).toBe("gemini")
-      expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
-      expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini")).toBe("gemini")
-      expect(resolveVoiceoverBeatsEngine({}, "gcp")).toBe("gcp")
-      expect(resolveVoiceoverBeatsEngine({}, "google-cloud")).toBe("gcp")
-      expect(resolveVoiceoverBeatsEngine({}, "chirp3")).toBe("gcp")
-      expect(resolveVoiceoverBeatsEngine({}, "openai")).toBe("openai")
-      expect(resolveVoiceoverBeatsEngine({}, "paxa")).toBe("paxa")
-      expect(resolveVoiceoverBeatsEngine({}, "local")).toBe("local")
-      expect(resolveVoiceoverBeatsEngine({}, "self-hosted")).toBe("local")
-      expect(resolveVoiceoverBeatsEngine({}, "f5-tts")).toBe("local")
-      expect(resolveVoiceoverBeatsEngine({}, "mlx")).toBe("local")
-      expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
+  test("voiceover-beats defaults to local-first (or configured cloud) and respects spec.engine and --engine overrides", () => {
+    expect(resolveVoiceoverBeatsEngine({}, undefined, {})).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, undefined, { OPENAI_API_KEY: "oa-key" })).toBe("openai")
+    expect(resolveVoiceoverBeatsEngine({}, undefined, { LOCAL_TTS_URL: "http://127.0.0.1:8880/v1", OPENAI_API_KEY: "oa-key" })).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, undefined, { DEFAULT_TTS_ENGINE: "gemini", OPENAI_API_KEY: "oa-key" })).toBe("gemini")
+    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, undefined, {})).toBe("elevenlabs")
+    expect(resolveVoiceoverBeatsEngine({ engine: "gemini" }, undefined, {})).toBe("gemini")
+    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge", {})).toBe("edge")
+    expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini", {})).toBe("gemini")
+    expect(resolveVoiceoverBeatsEngine({}, "gcp", {})).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "google-cloud", {})).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "chirp3", {})).toBe("gcp")
+    expect(resolveVoiceoverBeatsEngine({}, "openai", {})).toBe("openai")
+    expect(resolveVoiceoverBeatsEngine({}, "paxa", {})).toBe("paxa")
+    expect(resolveVoiceoverBeatsEngine({}, "local", {})).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "self-hosted", {})).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "f5-tts", {})).toBe("local")
+    expect(resolveVoiceoverBeatsEngine({}, "mlx", {})).toBe("local")
+    expect(() => resolveVoiceoverBeatsEngine({}, "invalid", {})).toThrow(/Unsupported voiceover engine/)
 
-      expect(
-        resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
-      ).toBe("custom-voice-id")
-      expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
-      expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
-      expect(resolveVoiceoverBeatsVoice("gcp", {}, "th-TH")).toBe(DEFAULT_GCP_TTS_VOICE_TH)
-      expect(resolveVoiceoverBeatsVoice("gcp", {}, "en-US")).toBe(DEFAULT_GCP_TTS_VOICE_EN)
-      expect(resolveVoiceoverBeatsVoice("paxa", {}, "th-TH")).toBe("khanomkrok")
-      expect(resolveVoiceoverBeatsVoice("paxa", { paxa: { voice: "somchai" } }, "th-TH")).toBe("somchai")
-      expect(resolveVoiceoverBeatsVoice("openai", {}, "en-US")).toBe(DEFAULT_OPENAI_TTS_VOICE)
-      expect(resolveVoiceoverBeatsVoice("local", {}, "th-TH")).toBe(DEFAULT_LOCAL_TTS_VOICE)
-      expect(resolveVoiceoverBeatsVoice("local", { local: { voice: "narrator" } }, "th-TH")).toBe("narrator")
-      expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
-      expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
-    } finally {
-      if (prevDefaultEngine !== undefined) process.env.DEFAULT_TTS_ENGINE = prevDefaultEngine
-    }
+    expect(
+      resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
+    ).toBe("custom-voice-id")
+    expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
+    expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("gcp", {}, "th-TH")).toBe(DEFAULT_GCP_TTS_VOICE_TH)
+    expect(resolveVoiceoverBeatsVoice("gcp", {}, "en-US")).toBe(DEFAULT_GCP_TTS_VOICE_EN)
+    expect(resolveVoiceoverBeatsVoice("paxa", {}, "th-TH")).toBe("khanomkrok")
+    expect(resolveVoiceoverBeatsVoice("paxa", { paxa: { voice: "somchai" } }, "th-TH")).toBe("somchai")
+    expect(resolveVoiceoverBeatsVoice("openai", {}, "en-US")).toBe(DEFAULT_OPENAI_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("local", {}, "th-TH")).toBe(DEFAULT_LOCAL_TTS_VOICE)
+    expect(resolveVoiceoverBeatsVoice("local", { local: { voice: "narrator" } }, "th-TH")).toBe("narrator")
+    expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
+    expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
   })
 
   test("builds GCP Chirp 3 HD & OpenAI TTS requests, quota classifier, cache hash, and smart fallback chain", () => {
@@ -1400,17 +1397,16 @@ describe("voiceover multi-character cast", () => {
       GOOGLE_CLOUD_TTS_API_KEY: "gcp-key",
       LOCAL_TTS_URL: "http://127.0.0.1:8880/v1",
     })
-    expect(defaultChain).toEqual(["gcp", "paxa", "local", "edge"])
+    expect(defaultChain).toEqual(["local", "gcp", "paxa"])
 
-    // When primary is free self-hosted "local" with no explicit TTS_FALLBACK_CHAIN, free "edge" comes FIRST
-    // so an offline local server never silently bills paid cloud APIs.
+    // Deprecated Edge TTS is excluded from automatic fallback chains so local-primary only hits configured non-Edge fallbacks
     const localPrimaryChain = resolveTtsFallbackChain("local", VALID_VOICE_ENGINES, {
       OPENAI_API_KEY: "oa-key",
       GEMINI_API_KEY: "gm-key",
       GOOGLE_CLOUD_TTS_API_KEY: "gcp-key",
     })
-    expect(localPrimaryChain[0]).toBe("edge")
-    expect(localPrimaryChain).toEqual(["edge", "gcp", "openai", "gemini"])
+    expect(localPrimaryChain).not.toContain("edge")
+    expect(localPrimaryChain).toEqual(["gcp", "openai", "gemini"])
 
     // Explicit TTS_FALLBACK_CHAIN still overrides the local-primary default order
     const localExplicitChain = resolveTtsFallbackChain("local", VALID_VOICE_ENGINES, {
@@ -1743,6 +1739,7 @@ describe("brandOverlay & social footer", () => {
     })
     expect(sqLate.ctaActive).toBe(true)
     expect(sqLate.ctaPosition).toBe("top-center")
+    expect(sqLate.ctaMode).toBe("clean")
 
     const disabled = resolveBrandOverlay({
       id: "tutorial",
@@ -1807,7 +1804,8 @@ describe("brandOverlay & social footer", () => {
     })
     expect(drawnSquare.some((s) => s.includes("©"))).toBe(true)
     expect(drawnSquare.some((s) => s.includes("Imagery © Esri"))).toBe(true)
-    expect(drawnSquare.some((s) => s.includes("Subscribe"))).toBe(true)
+    expect(drawnSquare.some((s) => s.includes("Follow for More"))).toBe(true)
+    expect(drawnSquare.some((s) => s.includes("Subscribe"))).toBe(false)
   })
 
   test("appendBrandFooter adds adaptive copyright and Subscribe/Follow invite without duplication", () => {

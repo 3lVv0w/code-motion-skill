@@ -30,13 +30,14 @@ import {
   DEFAULT_LOCAL_TTS_VOICE,
   DEFAULT_OPENAI_TTS_MODEL,
   DEFAULT_OPENAI_TTS_VOICE,
+  EDGE_TTS_DEPRECATION_WARNING,
   fetchElevenLabsWithRetry,
   inferGcpLanguageCode,
   isQuotaOrRateLimitError,
   normalizeTtsEngineAlias,
   resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
-  resolveEnvDefaultTtsEngine,
+  resolveDefaultTtsEngine,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
   synthesizeLocalClip,
@@ -62,13 +63,14 @@ const SAY_VOICES: Record<string, string> = { en: "Daniel", th: "Kanya", ja: "Kyo
 
 /**
  * Resolves the TTS engine for `voiceover-beats`:
- * explicit `--engine` flag > `narration.json` `engine` > `DEFAULT_TTS_ENGINE` > `"edge"` (free default).
+ * explicit `--engine` flag > `narration.json` `engine` > `DEFAULT_TTS_ENGINE` > `"local"` (or configured paid engine).
  */
 export function resolveVoiceoverBeatsEngine(
   spec: Pick<NarrationSpec, "engine">,
-  flagEngine?: string
+  flagEngine?: string,
+  env: NodeJS.ProcessEnv = process.env
 ): VoiceoverBeatsEngine {
-  const candidate = normalizeTtsEngineAlias(flagEngine ?? spec.engine ?? resolveEnvDefaultTtsEngine() ?? "edge")
+  const candidate = normalizeTtsEngineAlias(flagEngine ?? spec.engine ?? resolveDefaultTtsEngine(env))
   if (!VALID_ENGINES.has(candidate as VoiceoverBeatsEngine)) {
     throw new Error(
       `Unsupported voiceover engine "${candidate}". Expected ${VALID_BEATS_ENGINES.join(", ")}.`
@@ -180,7 +182,7 @@ async function main() {
   } else {
     engine = resolveVoiceoverBeatsEngine(spec, flags.engine)
     if (engine === "edge") {
-      console.log(`[voiceover-beats] ℹ️ Tip: Using stock Edge TTS. For monetized YouTube uploads, consider \`--preset creator\` (your own voice clone).`)
+      console.warn(EDGE_TTS_DEPRECATION_WARNING)
     }
   }
   const workDir = files.workDir

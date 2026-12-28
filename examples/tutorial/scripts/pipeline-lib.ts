@@ -347,12 +347,21 @@ export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = 
     {
       service: "Voiceover TTS",
       category: "voice",
-      configured: true,
+      configured: Boolean(
+        env.LOCAL_TTS_URL?.trim() ||
+          env.GOOGLE_CLOUD_TTS_API_KEY?.trim() ||
+          env.GCP_TTS_API_KEY?.trim() ||
+          env.OPENAI_API_KEY?.trim() ||
+          env.PAXALABS_API_KEY?.trim() ||
+          env.PAXA_API_KEY?.trim() ||
+          env.ELEVENLABS_API_KEY?.trim() ||
+          env.GEMINI_API_KEY?.trim()
+      ),
       detail: env.LOCAL_TTS_URL?.trim()
-        ? `Local TTS (${env.LOCAL_TTS_URL.trim()}) + Edge TTS (free) fallback ready${env.ELEVENLABS_API_KEY?.trim() ? " + ELEVENLABS_API_KEY" : ""}`
-        : env.ELEVENLABS_API_KEY?.trim()
-          ? "Edge TTS (free) + ELEVENLABS_API_KEY fallback ready"
-          : "Edge TTS (free, zero API key) ready",
+        ? `Local TTS (${env.LOCAL_TTS_URL.trim()}) ready${env.ELEVENLABS_API_KEY?.trim() ? " + ELEVENLABS_API_KEY" : ""}`
+        : env.GOOGLE_CLOUD_TTS_API_KEY?.trim() || env.OPENAI_API_KEY?.trim() || env.ELEVENLABS_API_KEY?.trim() || env.PAXALABS_API_KEY?.trim() || env.GEMINI_API_KEY?.trim()
+          ? "Cloud TTS API configured (start `bun run tts:local` for $0 unlimited local cloning)"
+          : "No local or cloud TTS configured — run `bun run tts:local` (recommended) or configure a paid TTS API key (legacy Edge TTS is deprecated)",
     },
     {
       service: "Creator Voice Preset (YouTube YPP)",

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
+import { lintProjectStatic } from "../../examples/tutorial/scripts/static-lint"
 import {
   calculateProjectCost,
   extractProjectCostSignals,
@@ -610,6 +611,7 @@ function buildChecklist(
     narration: RawNarration | null
     social: RawSocial | null
     uploadedYouTubeChannels: number
+    staticCodeClean?: boolean
   }
 ): ReviewChecklist {
   const hasExplicitDisclosure =
@@ -621,6 +623,7 @@ function buildChecklist(
 
   return {
     hook3s: overrideChecklist?.hook3s ?? Boolean(hookText && hookText.length >= 12),
+    staticCodeClean: overrideChecklist?.staticCodeClean ?? Boolean(policyCtx?.staticCodeClean),
     lintClean: overrideChecklist?.lintClean ?? caps.lintStatus === "pass",
     audioNormalized: overrideChecklist?.audioNormalized ?? (caps.hasVoice && caps.hasScore),
     captionsSynced: overrideChecklist?.captionsSynced ?? (caps.hasCaptions || caps.hasSrt),
@@ -818,6 +821,7 @@ function scanSingleProjectDir(
       narration,
       social,
       uploadedYouTubeChannels: countUploadedYouTubeChannels(youtubeLedger, id),
+      staticCodeClean: capabilities.hasVisuals ? lintProjectStatic(projectDir, id).ok : false,
     }),
     capabilities,
     media,

@@ -5,225 +5,113 @@ description: Make, edit or re-render product videos and animated explainers as c
 
 # Code motion
 
-A video is two plain browser scripts plus a thin Remotion shell:
+A video is two plain browser scripts plus a shared timing table inside a thin Remotion shell:
 
+- `src/videos/<id>/timing.js` — `window.TIMING[<id>]` single source of truth for beat starts & event times.
 - `src/videos/<id>/visuals.js` — `draw(ctx, W, H, t)` paints the frame at time `t` (seconds).
-- `src/videos/<id>/score.js` — `score(k)` schedules every sound with the style's synth kit.
+- `src/videos/<id>/score.js` — `score(k)` schedules every sound with `k.sfx` and the style's synth kit.
 
-Every frame is a pure function of `t` and all sound is synthesized, so the MP4 and WAV are build
-output: never commit them, re-render instead.
+Every frame is a pure function of `t` and sound is synthesized or beat-synced, so the MP4 and WAV are build output: never commit them, re-render instead. See [REFERENCE.md](REFERENCE.md) for the modular technical docs under `references/`.
 
 ## Pick the workflow
 
-| Request                              | Workflow                         |
-| ------------------------------------ | -------------------------------- |
-| First video in this repo             | [Set up](#set-up), then New video |
-| New video (hand-crafted or ad)       | [New video](#new-video)          |
-| Batch / autonomous pipeline          | `bun run generate` / `bun run pipeline` (see REFERENCE.md) |
-| Export / import VIDEO.md blueprint   | `bun run videomd export <id>` / `import <dir>` / `check <dir>` |
-| Visual project board & analytics     | `bun run ui` (Code Motion Studio UI at `http://127.0.0.1:4310`) |
-| Change text, numbers or scenes       | [Edit](#edit-a-video)            |
-| "I lost the MP4", "render it again"  | [Re-render](#re-render)          |
-| Revive / re-boost old YouTube videos | [Re-boost old videos](#re-boost-old-videos) (`bun run reboost:yt`) |
+| Request | Workflow | Details |
+| --- | --- | --- |
+| First video in a standalone repo | [Set up](#set-up), then New video | [references/shell-setup.md](references/shell-setup.md) |
+| New hand-crafted video or ad | [New video](#new-video) | Storyboard HTML approval required first |
+| Batch / autonomous pipeline | `bun run generate` / `bun run pipeline` | [references/overlays-and-kits.md](references/overlays-and-kits.md) |
+| Export / import `VIDEO.md` blueprint | `bun run videomd export <id>` / `import <dir>` / `check <dir>` | `scripts/videomd.ts` |
+| Visual project board & 10/10 QA | `bun run ui` (`http://127.0.0.1:4310`) | [references/policy-guardrails.md](references/policy-guardrails.md) |
+| Change text, numbers or scenes | [Edit](#edit-a-video) | Edit `timing.js` + `visuals.js` |
+| "I lost the MP4", "render it again" | [Re-render](#re-render) | Re-run TTS/music/preflight/render |
+| Revive old YouTube videos | [Re-boost old videos](#re-boost-old-videos) (`bun run reboost:yt`) | [../../docs/youtube-reboost-guide.md](../../docs/youtube-reboost-guide.md) |
 
 ## Set up
 
-Only if there is no video app yet. Ask where it should live (default `apps/video` in a monorepo,
-`video/` or `examples/tutorial` otherwise), then ask before installing packages. Create the shell from
-[REFERENCE.md](REFERENCE.md).
+Only if there is no video app yet. Ask where it should live (default `apps/video` in a monorepo, `video/` or `examples/tutorial` otherwise), then ask before installing packages. Create the shell from [references/shell-setup.md](references/shell-setup.md).
 
 ## New video
 
-1. **Brief.** Get topic and audience, format (`explainer` or commercial `ad`), language, length (default 20–30 s; up to 120 s for documentaries or loops), aspect ratio (16:9,
-   9:16, 1:1 square, or multiple; see REFERENCE.md), frame rate (60 by default for smooth motion), brand
-   assets (logo file if any, fonts, colours, copyright owner/year, and social handle/platforms for the
-   Subscribe & Follow or commercial CTA — defaulting to `BRAND` in `src/config.ts` / `.env`), and whether they want voiceover narration (free
-   Edge TTS first; ElevenLabs when `ELEVENLABS_API_KEY` is set; or Paxa Labs via `--engine paxa` with `PAXALABS_API_KEY` for native Thai/Isan/multi-speaker casts) on top of the synthesized
-   sound, and if so the voice style (gender, accent, tone). Pick the voice and ElevenLabs model
-   from the tables in REFERENCE.md. Ask once, in a single question, for whatever is missing.
-2. **Style prompt.** Either pick one of the 32 built-in style engines in `examples/tutorial/src/style/`
-   (indexed in `src/style/registry.js` / `window.STYLE_CATALOG` and previewable live in
-   `examples/tutorial/style-gallery.html`) with its matching template in `prompts/<style>.md`
-   (`flat-science`, `tech-glow`, `chalkboard-math`, `risograph`, `retro-crt`, `synthwave`,
-   `film-noir`, `whiteboard`, `watercolor`, `clay-iso`, `editorial-map`, `swiss-bauhaus`,
-   `news-journal`, `brutalist`, `circuit-pcb`, `xray-scan`, `pixel-rpg`, `ukiyoe`, `art-deco`,
-   `origami`, `product-launch-keynote`, `vintage-lithograph`, `wireframe`, `low-poly`,
-   `voxel-diorama`, `manga`, `blueprint`, `music-video`, `visual-parable`, `data-chart`, `timeline`, `emoji-sticker`), OR scaffold a custom internal engine with
-   `bun run new-style <slug>`, OR ask the user to pick another style on
-   https://www.futurepedia.io/resources/ai-style-atlas/view, save its prompt as `prompts/<style>.md`,
-   and extract it with `bun run setup-style prompts/<style>.md --register`. Read all of the chosen
-   template: its reference code, helper library and sound kit are the style guide.
-3. **Facts.** Take features and wording from the codebase, docs, or research, not from memory. Any number
-   you invent is listed as illustrative in the storyboard and the README.
-4. **Storyboard first.** Write an HTML page with one canvas panel per beat (6–10),
-   drawn with the style's own functions. Under each: time range, exact on-screen text, transition,
-   key sounds, and the narration for that beat if there is a voiceover. Keep each beat's narration
-   inside its time range (about 2.2 English words per second) and name the exact voice. Show it
-   (artifact if your tools allow, else the file path) and wait for approval.
-5. **Build** `src/videos/<id>/timing.js`, `visuals.js` and `score.js` as storyboarded, and register
-   the id in `src/videos/index.ts` (or `projects/<id>/` + `projects/index.ts` for local projects;
-   `bun run generate --topic "..."` can scaffold explainers or `--format ad` commercials). Set
-   `lang: 'th'` or `'en'` (and optional `brand`, `safeMode`, `logo`, `captionTheme`, `highlightWords`,
-   `presenter`, `series`, `engagementPrompts`, `progressBar`; see REFERENCE.md) on `window.VIDEOS[<id>]`
-   so the automatic `VideoCanvas` overlays (copyright watermark, `#buildwith<platform>` badge,
-   final-4-second Subscribe/Follow or commercial CTA pill, Creator Growth overlays, and word-timed
-   `KineticCaptions`) render cleanly without colliding with scene artwork. Put every event time in the
-   shared timing table (REFERENCE.md) and read it from both scripts, using `k.sfx` (`pop`, `click`,
-   `whoosh`, `subDrop`, `riser`) in `score.js` so sound and picture times match exactly. Use
-   `LAYOUT.viewport(W, H)` (`vp.safe`, `vp.captionBottom`; pass `{ mode: 'ad' }` for paid-ad safe
-   zones and `window.ADKIT` for commercial product ads, and `window.MOTION_KIT` for deterministic UI
-   micro-interactions—animated buttons, rolling digits, kinetic text, icons, AI loaders, and cursor
-   trails indexed in `docs/interaction-library-zer0th.md`). For 9:16, decide between stacked panels and a
-   native tall page with a scrolling camera (REFERENCE.md); for 1:1 (1080×1080), register `<id>-square`
-   via `square.js` or pass `--aspect 1:1` / `--square`. For satellite/globe/flag/state/choropleth map
-   clips via [mapcast](https://github.com/21prnv/mapcast), write `maps.json`, run `bun run mapcast <id>`,
-   attach the generated clips via `clips` (or still PNGs via `images`) on `window.VIDEOS[<id>]`, and
-   pass the printed satellite credit line to `brand.attribution` (see REFERENCE.md). For a voiceover,
-   write `narration.json` with one entry per beat (optional `hooks` for A/B testing, `chapter` for
-   YouTube chapters, `cast`/`effect` for multi-speaker scripts) and run `bun run voiceover-beats <id>`
-   (writes audio + word-timed `captions.json` + `.srt`) or `bun run voiceover <id>` (supports `cast`,
-   `effect`, and `--engine paxa`); fix any beat it reports as overrunning before you go on. For
-   background music, either schedule a procedural bed inside `score.js`
-   (`k.music('lofi'|'tech'|'noir'|'doc'|'cinematic'|'upbeat', 0, D, { underVoice: true })`) or write
-   `music.json` and run `bun run music <id>` (supports free offline `procedural`, free local `acestep`
-   / `acestep-hf`, plus `lyria` and `elevenlabs`, auto-ducked by `VideoCanvas.tsx`).
-6. **Preview & Lint.** Run `bun run render <id> --audio`, then `bun run studio` (timeline scrubber at
-   http://localhost:3000) or `bun run ui` (Code Motion Studio dashboard at http://127.0.0.1:4310).
-   Run `bun run lint-stills <id>` to catch text clipping, safe-zone issues, and caption overlaps, then
-   work through the checklist below.
-7. **Render & Package.** Render with `bun run render <id>` (applies `-14 LUFS` loudness normalization
-   automatically via `audio-polish.ts`; add `--loop` for seamless looping shorts, or use
-   `bun run variants <id>` for hook × language × aspect batches). Generate dedicated high-CTR covers with
-   `bun run thumbnail <id> --title "<2-4 punchy words>" --variants` (never ship raw frame 0 `-0.png` as a
-   YouTube thumbnail) and export social metadata with `bun run social <id>`. Output is in `out/<id>.mp4`
-   (or `projects/<id>/out/`).
-8. **Ship.** Commit on a branch. Push, open a PR, or run `bun run schedule` / `bun run pipeline`
-   (Safe Mode by default; `--publish` only when asked). Route animated stories to a dedicated
-   secondary YouTube channel with `--channel <profile>` (authorize once via `bun run upload:yt --auth-only --channel <profile>`),
-   and pass `--no-notify` when testing an off-niche topic on an existing channel.
+1. **Brief.** Ask once, in a single question, for any missing details: topic and audience, format (`explainer` or commercial `ad`), language, length (default 20–30 s; up to 120 s for documentaries/loops), aspect ratio (`16:9`, `9:16`, `1:1`, or multiple), frame rate (`60` default), brand assets (logo file, fonts, colors, copyright owner/year, social handles), and voiceover preference (local zero-cost `bun run tts:local` first, or confirm before calling paid APIs like GCP Chirp 3, OpenAI, ElevenLabs, Paxa, or Gemini; see [references/tts-and-music.md](references/tts-and-music.md)).
+2. **Style prompt.** Pick one of the **32 built-in style engines** in `examples/tutorial/src/style/` (indexed in `src/style/registry.js` / `window.STYLE_CATALOG` and previewable in `examples/tutorial/style-gallery.html`) with its prompt template in `prompts/`, OR scaffold a custom engine (`bun run new-style <slug>`), OR extract a Futurepedia AI Style Atlas prompt (`bun run setup-style prompts/<style>.md --register`). Read the chosen template's reference code, helpers, and sound kit completely.
+3. **Facts.** Pull features and wording from the codebase, docs, or research — never from memory. Any invented/demo number must be explicitly labeled illustrative in both the storyboard and README.
+4. **Storyboard approval gate.**
+   - **Hand-crafted new videos (mandatory):** Write an HTML page with one canvas panel per beat (6–10) drawn with the style's own functions. Under each panel list time range, exact on-screen text, transition, key sounds, and narration (~2.2 EN words/s or ~4.5 TH syllables/s) naming the exact voice. Show the storyboard and **wait for user approval** before writing video code.
+   - **Explicit exemptions:** Autonomous `bun run generate` / `bun run pipeline` runs and minor text/timing edits do not require stopping for an HTML storyboard.
+5. **Build.** Write `timing.js`, `visuals.js`, and `score.js` in `src/videos/<id>/` (or `projects/<id>/`) and register in `src/videos/index.ts` (or `projects/index.ts`).
+   - Set `lang: 'th'` or `'en'` (required) plus optional `brand`, `safeMode`, `logo`, `captionTheme`, `highlightWords`, `presenter`, `series`, `engagementPrompts`, `progressBar` on `window.VIDEOS[<id>]`.
+   - Use `LAYOUT.viewport(W, H)` (`vp.safe`, `vp.captionBottom`; `{ mode: 'ad' }` + `window.ADKIT` for ads; `window.MOTION_KIT` for UI micro-interactions).
+   - Register `<id>-vertical` / `<id>-square` (or pass `--aspect 9:16` / `1:1` / `--square`). `brandOverlay.ts` automatically uses watermark-safe `"clean"` CTA mode on both `9:16` and `1:1` (no competitor platform logos).
+   - For satellite/globe/choropleth maps via `mapcast`, write `maps.json`, run `bun run mapcast <id>`, attach `clips` / `images`, and pass the printed `credit:` line into `brand.attribution`.
+   - For voiceover, write `narration.json` (one clip per beat, optional `hooks`, `chapter`, `cast`, `effect`) and run `bun run voiceover-beats <id>` (writes audio + word-timed `captions.json` + `.srt`) or `bun run voiceover <id>`; fix any beat overruns before continuing.
+   - For music, either schedule `k.music(preset, 0, D, { underVoice: true })` in `score.js` or run `bun run music <id>` (free `procedural` / `acestep` first; confirm before paid `lyria` / `elevenlabs`).
+6. **Preview & Preflight.** Run `bun run render <id> --audio`, preview in `bun run studio` (`http://localhost:3000`) or `bun run ui` (`http://127.0.0.1:4310`), and run **`bun run preflight <id>`** (static code checks, verify, `lint-stills`, and 4-platform `lint:policy`). Fix every error before rendering final MP4s.
+7. **Render & Package.** Render with `bun run render <id>` (auto-applies `-14 LUFS` polish via `audio-polish.ts`; `--loop` for seamless shorts). Confirm with the user before batch-rendering `bun run variants <id>`. Generate dedicated covers via `bun run thumbnail <id> --title "<2-4 punchy words>" --variants` and export social copy via `bun run social <id>`.
+8. **Ship.** Commit code on a branch (never build media or `.env`). Run `bun run schedule` or `bun run pipeline` in **Safe Mode by default** (`--publish` only when explicitly requested). Route entertainment/stories to a dedicated channel via `--channel <profile>` and use `--no-notify` for off-niche tests.
 
 ## Edit a video
 
-Change text and drawing in `visuals.js`. Change times only in `timing.js`: to insert or lengthen
-a beat, add it to the table and `shift("<next beat>", seconds)` everything after it, so `visuals.js`,
-`score.js` and any scroll stops move together. Never add fixed offsets in one script only. Copy the
-new beat starts into `narration.json` if there is one, then run `bun run voiceover <id>` again.
-Older videos without a table: move each changed sound in `score.js` by the same amount by hand.
-Run the checklist on the changed beats, then re-render.
+Change text and drawing in `visuals.js`. Change times **only** in `timing.js` using `shift("<next beat>", seconds)` so `visuals.js`, `score.js`, and camera stops move together — never add fixed offsets in one script alone. Sync updated beat starts to `narration.json`, re-run `bun run voiceover-beats <id>`, run `bun run preflight <id>`, and re-render.
 
 ## Re-render
 
 ```bash
 bun install
 # if src/lib/ or src/style/ are gitignored, copy them from prompts/<style>.md first
-bun run mapcast <id>          # only if the video has maps.json
-bun run voiceover-beats <id>  # or `bun run voiceover <id>` if the video has narration.json
-bun run music <id>            # only if the video has music.json
-bun run lint-stills <id>      # verify text bounds, safe zones & caption clearance
-bun run render <id>           # writes public/<id>.wav, out/<id>.mp4 (-14 LUFS polished)
-bun run thumbnail <id> --variants  # optional 16:9 YouTube thumb + 9:16 profile-grid cover
+bun run mapcast <id>               # only if maps.json exists
+bun run voiceover-beats <id>       # or `bun run voiceover <id>` if narration.json exists
+bun run music <id>                 # only if music.json exists
+bun run preflight <id>             # static lints + verify + lint-stills + 4-platform policy audit
+bun run render <id>                # writes public/<id>.wav, out/<id>.mp4 (-14 LUFS polished)
+bun run thumbnail <id> --variants  # 16:9 YouTube thumb + 9:16 profile-grid cover
 ```
 
-For an older version, check out its commit in a worktree first. The result matches in picture and
-sound but is not byte-identical (float rounding moves a few audio samples by 1 LSB).
+For an older commit, check it out in a worktree first. Output matches in picture and sound (float rounding may shift audio samples by 1 LSB).
 
 ## Re-boost old videos
 
-Revive older evergreen YouTube tutorials and talks without re-uploading MP4s (see
-[docs/youtube-reboost-guide.md](../../docs/youtube-reboost-guide.md) for the full playbook):
+Revive evergreen YouTube tutorials without re-uploading MP4s (full playbook in [../../docs/youtube-reboost-guide.md](../../docs/youtube-reboost-guide.md)):
 
-1. **Audit & triage.** Run `bun run reboost:yt --audit --playlist <playlistId> --channel default` (or
-   `--videos <id1,id2,...>`) and pair with Studio CTR vs. retention:
-   - **High retention (>35–40%) + low CTR (<4%)** or **steady Search impressions:** top re-boost targets.
-   - **Obsolete / version-locked tutorials** (e.g., legacy migration guides or outdated SDK setups) or
-     **off-niche legacy uploads:** skip re-boosting; remake fresh and redirect via a pinned comment.
-2. **Repackage titles, descriptions & tags.** Put the primary search outcome first in the target
-   audience's language (e.g., Thai intent + English tool keyword) and move episode labels (`| Flutter EP3`)
-   to the end. Remove expired live-event promo dates, fix tag typos, and add clickable YouTube Chapters
-   (`00:00 ...`) on long videos.
-3. **Ship cohesive 1280×720 branded thumbnails.** Never leave auto-captured desktop/IDE/StreamYard frames.
-   Use a consistent dark high-contrast series layout with the real community/series logo in the
-   **top-right** and a compact **`© <owner>`** branding pill in the **bottom-left** (always clear of
-   YouTube's bottom-right duration overlay). Keep files `<= 2 MB` JPEG/PNG.
-4. **Apply via YouTube Data API v3 (`bun run reboost:yt`).** Dry-run first, then `--apply` to push
-   `videos.update` (preserving `categoryId`), `thumbnails.set`, `commentThreads.insert`, and playlist
-   reorganization (splitting off-topic talks out of tutorial playlists and renaming playlists for search):
+1. **Audit & triage:** Run `bun run reboost:yt --audit --playlist <playlistId> --channel default` (or `--videos <ids>`). Target high-retention (>35–40%) + low-CTR (<4%) or steady Search videos; skip obsolete version-locked migrations or off-niche legacy uploads.
+2. **Repackage metadata:** Front-load the search outcome in the audience's language, move episode tags (`| EP3`) to the end, remove expired dates, fix tag typos, and add clickable YouTube Chapters (`00:00 ...`).
+3. **Branded 1280×720 thumbnails (`<= 2 MB`):** Replace auto-captured frames with dark high-contrast covers featuring the real logo top-right and `© <owner>` bottom-left (clear of the bottom-right duration overlay).
+4. **Dry-run first, then `--apply`:** Preserve `categoryId` via `videos.update`, `thumbnails.set`, `commentThreads.insert`, and playlist reorganization (`bun run reboost:yt --manifest ./reboost.json --channel default [--apply | --thumbnails-only --apply]`).
+5. **Follow up:** Pin the cross-link comment, trim slow intros in Studio Editor, link 1–2 Shorts via Related Video, and wait **7–14 days** before evaluating CTR/impressions.
 
-```bash
-bun run reboost:yt --audit --playlist <playlistId> --channel default
-bun run reboost:yt --manifest ./reboost.json --channel default            # dry-run
-bun run reboost:yt --manifest ./reboost.json --channel default --apply    # live update + thumbnails.set
-bun run reboost:yt --manifest ./reboost.json --thumbnails-only --apply  # upload custom thumbnails only
-```
+## Pre-Ship Checklist (Aligned 1:1 with `bun run preflight <id>` & 10/10 Studio Quality Gate)
 
-5. **Follow up.** Pin the posted cross-link engagement comment in YouTube Studio, trim slow live-stream
-   intros in Studio Editor, clip 1–2 Shorts pointing back via **Related Video**, and wait **7–14 days**
-   before judging CTR and Impressions changes.
+Run `bun run preflight <id>` and inspect stills (`bun run stills <id> 0 <beat times...> <last>`) to confirm all 10 Studio Quality Gate criteria pass:
 
-## Checklist before every render
+- [ ] **1. `hook3s` — 0-Second Visual & Spoken Hook:** Frame 0 (`t = 0`) opens mid-action with high-contrast motion, conflict, or payoff (never a static title card, blank dark frame, or light slide deck), spoken hook starts cleanly (`<= 0.5 s` on Shorts), and `KineticCaptions` appear within `0.2 s`.
+- [ ] **2. `staticCodeClean` — Static Code Lints Clean:** `bun run lint:static <id>` exits `0` — base ID matches `[a-zA-Z0-9-]+`, zero `Math.random()` / `Date.now()`, `lang` set explicitly on `window.VIDEOS[<id>]`, and Thai/clustered text uses `ctx.clip()` or `Intl.Segmenter` grapheme clusters (never raw `.slice()` / `.substring()`).
+- [ ] **3. `lintClean` — Visual Still & Safe-Zone Lints Clean:** `bun run lint-stills <id>` reports `0` errors across rendered aspect ratios (no text clipping, safe-zone violation against `LAYOUT.ZONES`/`AD_ZONES`, or caption overlap), and `bun run verify <id>` (`inkbox` 64 px safe margin) exits `0`.
+- [ ] **4. `audioNormalized` — Audio & Voice Mix (`-14 LUFS`):** Score uses `{ voiceover: true }` when narration exists (else `{}`), all scheduled `SOUND.kit` options are supported, `bun run render` normalizes to `-14 LUFS` / `-1.5 dBTP`, and `bun run verify <id>` confirms `max_volume` between `-6` and `-1 dB` with no unplanned `>= 1 s` silences.
+- [ ] **5. `captionsSynced` — Kinetic Captions / SRT Verified:** `bun run voiceover-beats <id>` exits `0` with no beat overruns, `public/<id>-voice.mp3` fits within video duration, and word-timed `-captions.json` + `.srt` match rendered speech.
+- [ ] **6. `thumbnailReady` — Thumbnail & Vertical Cover Ready:** Dedicated cover generated via `bun run thumbnail <id> --variants` with a 2–4 word curiosity-gap `--title` (never raw `-0.png`), 50–65 char hook-first single-language YouTube title (no Markdown `**...**`), and real logo file (`public/logo.svg` or `video.logo`), never redrawn.
+- [ ] **7. `ctaAndSeries` — Overlays, Series & Attribution Clean:** Copyright watermark, final-4s Subscribe/Follow CTA (`clean` single-handle on `9:16` & `1:1`), `series`/cliffhanger/`engagementPrompts`, `mapcast` `brand.attribution`, and `#buildwith<platform>` badge (`--ai-platform none` for non-tech entertainment) render without overlaps in the target language.
+- [ ] **8. `syntheticDisclosureReviewed` — Synthetic Media Disclosure Checked:** `youtube.containsSyntheticMedia` (and TikTok `is_aigc` / Meta AI Info) explicitly verified (`true` whenever realistic AI footage/anchors/models like Veo/Sora/Kling/Wan/Runway are used; `false` for pure Canvas 2D), plus `lint:policy` clean of trademark spec-ad / YMYL / template-burst risks.
+- [ ] **9. `originalVoiceAndScript` — Human Script & Non-Generic Voice:** Uses local TTS (`bun run tts:local`), `--preset creator`, or an approved paid engine (`gcp`, `openai`, `paxa`, `elevenlabs`, `gemini`) matching the storyboard — **not** deprecated stock Edge TTS (`GENERIC_EDGE_TTS` fails `lint:policy`). All facts come from research/codebase or are marked illustrative.
+- [ ] **10. `channelUnique` — Channel-Unique & Platform-Sanitized:** `bun run lint:policy <id>` confirms no `CROSS_CHANNEL_DUPLICATE` / `SAME_CHANNEL_DUPLICATE` in `.youtube-uploads.json`, no duplicate Video + Short uploads (individual episodes as `9:16` Shorts; `16:9` for compilations/Search tutorials), and `social.json` copy for TT/IG/FB strips competitor handles/links and engagement bait.
 
-Render stills with `bun run stills <id> 0 <one time per beat> <last>` (no Chrome app? see
-"Stills without Chrome" in REFERENCE.md) and look at each one:
+---
 
-- [ ] No text overflows its box, violates platform safe zones (`LAYOUT.ZONES` / `LAYOUT.AD_ZONES`), or
-      overlaps captions/another label: run `bun run lint-stills <id>` and verify 0 errors.
-- [ ] **0-second visual hook (Shorts & long-form):** Frame 0 (`t = 0`) opens immediately on high-contrast
-      motion, conflict, or the finished payoff — never a static title card, blank dark screen, or light
-      B2B slide deck — with `KineticCaptions` visible within `0.2s`.
-- [ ] **High-CTR thumbnail & clean title:** Dedicated cover rendered via `bun run thumbnail <id>` with a
-      2–4 word curiosity-gap `--title` (not echoing the full video title, and not raw `-0.png`); YouTube
-      title is 50–65 characters, hook first, single primary language (use `--cc` for translated subtitles),
-      and free of raw Markdown (`**...**`).
-- [ ] **No duplicate Video + Short uploads:** Ship individual episodes as 9:16 Shorts; reserve 16:9
-      landscape for multi-episode compilations or Search-focused tutorials.
-- [ ] Every font the video uses is in `public/fonts/fonts.css` and `FONT_SPECS`; otherwise it
-      silently renders in a fallback font.
-- [ ] Non-Latin scripts render in the intended font: no tofu boxes, no clipped marks above or below.
-- [ ] Thai and other clustered scripts are drawn as whole strings and revealed with a clip, never
-      sliced letter by letter (floating or dotted-circle marks).
-- [ ] Ink stays inside the safe margin on every still, page furniture excluded:
-      `bun scripts/inkbox.ts 64 out/<id>-*.png --ignore x,y,w,h` exits 0 (REFERENCE.md, Checks).
-- [ ] The logo, if the brand has one, is the real file, not redrawn.
-- [ ] Copyright watermark (`© <year> <owner>`), auto-detected AI platform badge (`[logo] #buildwith<platform>`
-      e.g. `#buildwithgemini`, `#buildwithclaude` when running inside an AI platform), and final-4-second
-      Subscribe & Follow social CTA render cleanly in the right language (`lang` set on `window.VIDEOS[<id>]`),
-      with no overlap against captions or titles in 16:9, 9:16, and 1:1; any `social.json` copy also includes
-      copyright, social CTA, and the detected `#buildwith<platform>` hashtag.
-- [ ] Every number is real or marked illustrative.
-- [ ] With a voiceover: `bun run voiceover <id>` exits 0 (no beat overruns), it used the voice the
-      storyboard named, and `public/<id>-voice.mp3` is no longer than the video.
-- [ ] Mix mode: a video with `voice` renders its score with `{ voiceover: true }` (ducked under
-      the narration), one without renders with `{}`. Say which mode was used.
-- [ ] Every sound the score asks for is supported by the sound kit in `src/lib/`; unsupported
-      options are silently ignored, so listen to the WAV.
-- [ ] Mix levels: `bun run render` normalizes to `-14 LUFS` / `-1.5 dBTP` via `audio-polish.ts`
-      (pass `--no-normalize` to skip, `--loop` for seamless looping shorts); confirm
-      `ffmpeg -i out/<id>.mp4 -vn -af volumedetect -f null - 2>&1 | grep _volume` shows `max_volume`
-      between -6 and -1 dB.
-- [ ] No unplanned silence: `ffmpeg -i out/<id>.mp4 -vn -af silencedetect=noise=-50dB:d=1 -f null - 2>&1 | grep silence_`
-      lists only pauses the storyboard planned.
+## Rules (By Severity Tier)
 
-## Rules
+### Tier 1 — Hard Blockers (Never Violate)
+1. **Deterministic pure frames:** Only seeded RNG (`H.rng`) and fixed step clocks (`Math.floor(t * 24)`); never `Math.random()` or `Date.now()`.
+2. **Clustered-script safety:** Never `.slice()` / `.substring()` raw Thai, Devanagari, or Khmer strings — draw whole strings under `ctx.clip()` or split via `Intl.Segmenter`.
+3. **Single timing source of truth:** Keep all beat & SFX timestamps in `timing.js` and use `shift()`; valid video IDs must match `[a-zA-Z0-9-]+` and declare `lang` on `window.VIDEOS[<id>]`.
+4. **Storyboard approval gate:** Hand-crafted new videos require an approved HTML storyboard before coding (exempts `bun run generate` / `bun run pipeline` and minor edits).
+5. **Confirm before installs or spend:** Always ask before installing packages, invoking paid TTS/music APIs (`elevenlabs`, `paxa`, `openai`, `gcp`, `gemini`, `lyria`), or running `bun run variants` batches (`bun run cost` / `bun run tokens`).
+6. **Preflight passes with 0 errors:** `bun run preflight <id>` (`static-lint`, `verify`, `lint-stills`, `lint:policy`) must pass before shipping. Never use `--publish` without explicit user permission.
+7. **Repo, prompt & secret hygiene:** Never commit `out/`, `public/maps/`, `public/*.wav`, `public/*.mp3`, or `.env`; never print/paste API keys into `narration.json`; keep `prompts/` verbatim (and in `.prettierignore` alongside `src/lib/`). Document gitignored `src/lib/` / `src/style/` re-copy steps in README if excluded.
 
-- Every rendered video must include a visible copyright notice (subtle watermark throughout), a
-  Subscribe & Follow social media invitation (animated pill in the final ~4 seconds), and — on
-  tech/dev/product videos when an AI coding platform is detected (Gemini / Antigravity, Claude Code,
-  Codex, Cursor, Windsurf, Copilot, etc.) — its matching vector logo and `#buildwith<platform>` hashtag
-  badge (enforced automatically by `VideoCanvas.tsx` via `drawBrandOverlay` and `src/lib/aiPlatform.ts`,
-  configurable via `src/config.ts`, `.env` `REMOTION_AI_PLATFORM`, `--ai-platform <id|none>`, or
-  per-video `brand` / `social.json` `youtube.aiPlatform` overrides). For non-tech entertainment series
-  (horror, folklore, horoscopes, drama), pass `--ai-platform none` (and set `youtube.aiPlatform: "none"`
-  in `social.json`) so AI coding badges don't break viewer immersion.
-- **YouTube Shorts retention & mixed-audience hygiene:** Target >65% Stayed to Watch and >80% Average
-  Percentage Viewed by cutting slow intros, opening mid-action at `t = 0`, keeping standalone explainers
-  tight (25–45s) with `--loop`, and routing animated stories to a dedicated channel profile (`--channel <profile>`)
-  instead of mixing unrelated entertainment into a dev/tutorial channel.
-- Deterministic frames: seeded RNG only, never `Math.random()` or `Date.now()`.
-- Self-host fonts in `public/fonts/` so renders work offline and stay the same. If the style's
-  fonts lack the video's script (Thai, Japanese…), add a matching font for that script only; see
-  REFERENCE.md.
-- Keep `prompts/` verbatim. If the project uses Prettier, add `prompts/` (and `src/lib/`) to
-  `.prettierignore`.
-- If `src/lib/` or `src/style/` are gitignored, a fresh clone cannot build: say so in the README
-  and in the Re-render steps.
-- Ask before installing packages. Never commit `out/`, `public/maps/`, `public/*.wav`, `public/*.mp3`, or `.env`.
+### Tier 2 — Platform & Brand Requirements
+1. **Local-first, non-generic voiceover:** Default to `bun run tts:local` or `--preset creator` (then confirmed paid engines); Edge TTS is deprecated and blocked by `GENERIC_EDGE_TTS` on YouTube.
+2. **Mandatory on-video overlays:** Copyright watermark + final-4s CTA (`ctaMode: "clean"` on `9:16` & `1:1`; `"multi-platform"` on `16:9`) + `#buildwith<platform>` badge (pass `--ai-platform none` on non-tech entertainment) + `mapcast` `brand.attribution` when using satellite imagery.
+3. **Platform-safe social copy:** Strip competitor platform handles/links (`YT:`, `IG:`, `FB:`, `TikTok`) and A/B vote/like-bait from TT/IG/FB captions (`social.json`); disclose realistic AI media (`containsSyntheticMedia` / `is_aigc`).
+4. **Channel uniqueness & self-hosted fonts:** Never cross-post identical videos across YouTube channels; route unrelated animated stories to a dedicated `--channel <profile>` (`--no-notify` for off-niche tests). Self-host all fonts in `public/fonts/` and add script-specific faces in `FONT_SPECS` / `FONT_SAMPLE`.
+
+### Tier 3 — Creative & Growth Targets (Guidance)
+1. **Shorts retention benchmarks:** Target `>65%` Stayed to Watch and `>80%` Average Percentage Viewed by cutting slow intros, opening mid-action at `t = 0`, keeping standalone explainers 25–45 s (`--loop`), and reserving `16:9` for compilations/Search tutorials.
+2. **Packaging & pacing:** Aim for 50–65 character hook-first YouTube titles, 2–4 word curiosity-gap thumbnails, ~2.2 English words/sec (~4.5 Thai syllables/sec) narration density, and 7–14 day evaluation windows after `reboost:yt`.

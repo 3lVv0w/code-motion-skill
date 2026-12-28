@@ -94,7 +94,7 @@ export interface BrandConfig {
   ctaPosition: CtaPosition
   /**
    * Cross-platform CTA safety mode:
-   * - "auto" (default): watermark-safe single-handle CTA on 9:16 portrait (no competitor YT/TT/IG/FB logos for TikTok/Reels), multi-platform grid on 16:9/1:1
+   * - "auto" (default): watermark-safe single-handle CTA on 9:16 portrait & 1:1 square (no competitor YT/TT/IG/FB logos for TikTok/Reels/Feed), multi-platform grid on 16:9 landscape
    * - "clean": always use single-handle watermark-safe CTA with neutral follow badge
    * - "multi-platform": always show full multi-platform social grid
    */

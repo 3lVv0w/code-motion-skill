@@ -28,6 +28,7 @@ import {
   shouldUploadPlatform,
 } from "./pipeline-lib"
 import { resolveProjectDir, resolveProjectsRoot } from "./project-paths"
+import { formatStaticLintReport, lintProjectStatic } from "./static-lint"
 import {
   buildPlatformArgs,
   detectProjectLanguage,
@@ -74,7 +75,7 @@ Pipeline Controls:
   --aspect <mode>              9:16 | 16:9 | both (default: both)
   --style <name>               Visual style for --topic (tech-glow, wireframe, flat-science, etc.)
   --lang <en|th>               Narration & social copy language
-  --voice-engine <name>        TTS engine override (edge | local | creator | paxa | elevenlabs | gemini | gcp | openai | say)
+  --voice-engine <name>        TTS engine override (local | creator | paxa | elevenlabs | gemini | gcp | openai | say; legacy edge deprecated)
   --provider <name>            auto | aipass | gemini | anthropic | openai | template (default: auto)
   --schedule <ISO|auto|daily>  Base ISO schedule time (e.g. "2026-12-10T15:00:00Z"), "auto" to pick
                                each platform's optimal global/regional peak UTC slot automatically,
@@ -283,6 +284,20 @@ async function processQueueItem(
         recordStep(state, id, "captions", cap.ok ? "done" : "failed")
         savePipelineState(statePath, state)
         if (!cap.ok) return false
+      }
+    }
+  }
+
+  // 2b. Static Code Lints Gate (determinism, Thai slicing, explicit lang, ID format)
+  if (!opts.skipLint && projectDir && !opts.dryRun) {
+    const staticRes = lintProjectStatic(projectDir, id)
+    if (!staticRes.ok) {
+      console.error(formatStaticLintReport(staticRes))
+      recordStep(state, id, "lint", "failed", `static-errors=${staticRes.errors.length}`)
+      savePipelineState(statePath, state)
+      if (!opts.force) {
+        console.error(`❌ [Static Lint] Blocking "${id}". Fix errors above or re-run with --force.`)
+        return false
       }
     }
   }

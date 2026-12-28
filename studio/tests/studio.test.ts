@@ -951,6 +951,9 @@ describe("code-motion Studio scanner & analytics", () => {
       buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "render-vertical" }).args
     ).toEqual(["bun", "run", "render", "demo-vid-vertical"])
     expect(
+      buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "preflight" }).args
+    ).toEqual(["bun", "run", "preflight", "demo-vid", "--skip-verify"])
+    expect(
       buildCommandArgs({ repoRoot: REPO_ROOT, projectId: "demo-vid", action: "tiktok-inbox" }).args
     ).toEqual(["bun", "run", "upload:tt", "demo-vid", "--inbox", "--non-interactive"])
     expect(
@@ -2169,17 +2172,17 @@ process.on("SIGTERM", () => {
     }
   })
 
-  test("scanner handles malformed YouTube ledger, normalizes channels, detects Edge TTS in cast/beats, and emits all 9 checklist keys", () => {
-    expect(REVIEW_CHECKLIST_COUNT).toBe(9)
+  test("scanner handles malformed YouTube ledger, normalizes channels, detects Edge TTS in cast/beats, auto-evaluates staticCodeClean, and emits all 10 checklist keys", () => {
+    expect(REVIEW_CHECKLIST_COUNT).toBe(10)
     const tmp = mkdtempSync(join(tmpdir(), "cm-scanner-policy-"))
     try {
       const projectsRoot = join(tmp, "projects")
       mkdirSync(projectsRoot, { recursive: true })
 
-      const createProj = (id: string, narration: Record<string, unknown>, withVoice = true) => {
+      const createProj = (id: string, narration: Record<string, unknown>, withVoice = true, visualsSource = "window.VIDEOS = { [id]: { lang: 'en' } }") => {
         const dir = join(projectsRoot, id)
         mkdirSync(dir, { recursive: true })
-        writeFileSync(join(dir, "visuals.js"), "window.VIDEOS = {}")
+        writeFileSync(join(dir, "visuals.js"), visualsSource.replace("[id]", JSON.stringify(id)))
         writeFileSync(join(dir, "narration.json"), JSON.stringify(narration, null, 2))
         if (withVoice) writeFileSync(join(dir, `${id}-voice.mp3`), "FAKE_MP3")
       }
@@ -2189,15 +2192,20 @@ process.on("SIGTERM", () => {
         voice: "creator_th",
         beats: [{ start: 0, text: "A clear opening hook over twelve chars" }],
       })
-      createProj("cast-edge", {
-        engine: "local",
-        voice: "creator_th",
-        cast: {
-          host: { engine: "local", voice: "creator_th" },
-          guest: { engine: "edge", voice: "en-US-AndrewNeural" },
+      createProj(
+        "cast-edge",
+        {
+          engine: "local",
+          voice: "creator_th",
+          cast: {
+            host: { engine: "local", voice: "creator_th" },
+            guest: { engine: "edge", voice: "en-US-AndrewNeural" },
+          },
+          beats: [{ start: 0, text: "Guest beat uses edge tts" }],
         },
-        beats: [{ start: 0, text: "Guest beat uses edge tts" }],
-      })
+        true,
+        "const r = Math.random(); window.VIDEOS = { 'cast-edge': { lang: 'en' } };"
+      )
       createProj("beat-edge-engine", {
         engine: "local",
         voice: "creator_th",
@@ -2258,11 +2266,15 @@ process.on("SIGTERM", () => {
       const projects = scanAllProjects(tmp, structuredClone(DEFAULT_STUDIO_DATA))
       const byId = new Map(projects.map((p) => [p.id, p]))
 
-      // All 9 ReviewChecklist keys present on every project
+      // All 10 ReviewChecklist keys present on every project
       const expectedKeys = [...REVIEW_CHECKLIST_KEYS].sort()
       for (const proj of projects) {
         expect(Object.keys(proj.checklist).sort()).toEqual(expectedKeys)
       }
+
+      // Static code check evaluated automatically per project
+      expect(byId.get("local-clean")?.checklist.staticCodeClean).toBe(true)
+      expect(byId.get("cast-edge")?.checklist.staticCodeClean).toBe(false)
 
       // Edge TTS detection across root, cast, and per-beat overrides
       expect(byId.get("local-clean")?.checklist.originalVoiceAndScript).toBe(true)

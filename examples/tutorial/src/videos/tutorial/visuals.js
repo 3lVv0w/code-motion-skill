@@ -6,6 +6,7 @@
   // Page start times, page turns and the total length come from the shared table in timing.js.
   const { T: PG, duration: DURATION } = window.TIMING.tutorial;
   const THAI = /[฀-๿]/;
+  const GRAPHEME = new Intl.Segmenter('th', { granularity: 'grapheme' });
   // Thai has no glyphs in the style's Latin fonts: Mali stands in for Patrick Hand, Kanit for Archivo Black.
   const F = (size, s) => (THAI.test(s) ? `700 ${size}px "Mali"` : `400 ${size}px "Patrick Hand"`);
   const HEAVY = (size, s) => (THAI.test(s) ? `800 ${size}px "Kanit"` : `400 ${size}px "Archivo Black"`);
@@ -38,7 +39,8 @@
     let cur = null;
     lines.forEach((L, i) => {
       if (T < L.t0) return;
-      const n = Math.min(L.s.length, Math.floor((T - L.t0) / (L.rate || 0.04)) + 1), s = L.s.slice(0, n), ly = y + 58 + i * size * 1.1;
+      const segs = [...GRAPHEME.segment(L.s)].map((g) => g.segment);
+      const n = Math.min(segs.length, Math.floor((T - L.t0) / (L.rate || 0.04)) + 1), s = segs.slice(0, n).join(''), ly = y + 58 + i * size * 1.1;
       c.fillText(s, x + 22, ly); cur = [x + 22 + c.measureText(s).width + 4, ly];
     });
     if (cur && Math.floor(T * 2) % 2 === 0) c.fillRect(cur[0], cur[1] - size * 0.32, size * 0.42, size * 0.64);

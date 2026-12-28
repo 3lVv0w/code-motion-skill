@@ -282,10 +282,12 @@ export function isQuotaOrRateLimitError(err: unknown): boolean {
   )
 }
 
-const DEFAULT_FALLBACK_ORDER: AnyTtsEngine[] = ["gcp", "paxa", "openai", "elevenlabs", "gemini", "local", "edge"]
-// When primary is free self-hosted "local", fall back to free "edge" first so an offline local server
-// never silently bills paid cloud TTS APIs unless the user explicitly sets TTS_FALLBACK_CHAIN.
-const LOCAL_PRIMARY_FALLBACK_ORDER: AnyTtsEngine[] = ["edge", "gcp", "paxa", "openai", "elevenlabs", "gemini"]
+export const EDGE_TTS_DEPRECATION_WARNING =
+  "[tts] ⚠️ DEPRECATED: Stock Microsoft Edge TTS is deprecated and flagged as an error by YouTube policy (GENERIC_EDGE_TTS). Use local TTS (`bun run tts:local`) or `--preset creator` instead."
+
+const PAID_TTS_PRIORITY: AnyTtsEngine[] = ["gcp", "paxa", "openai", "elevenlabs", "gemini"]
+const DEFAULT_FALLBACK_ORDER: AnyTtsEngine[] = ["local", "gcp", "paxa", "openai", "elevenlabs", "gemini"]
+const LOCAL_PRIMARY_FALLBACK_ORDER: AnyTtsEngine[] = ["gcp", "paxa", "openai", "elevenlabs", "gemini"]
 
 export function normalizeTtsEngineAlias(raw: string): string {
   const s = raw.trim().toLowerCase()
@@ -311,9 +313,21 @@ export function resolveEnvDefaultTtsEngine(env: NodeJS.ProcessEnv = process.env)
   return engine
 }
 
-/** Engine for new projects: `DEFAULT_TTS_ENGINE`, else the local server when configured, else free Edge TTS. */
+/**
+ * Resolves the default TTS engine:
+ * explicit `DEFAULT_TTS_ENGINE` > `"local"` (when `LOCAL_TTS_URL` is set) > first configured paid engine > `"local"`.
+ */
+export function resolveDefaultTtsEngine(env: NodeJS.ProcessEnv = process.env): AnyTtsEngine {
+  const explicit = resolveEnvDefaultTtsEngine(env)
+  if (explicit) return explicit
+  if (hasLocalTtsCredentials(env)) return "local"
+  const configuredPaid = PAID_TTS_PRIORITY.find((e) => isEngineConfigured(e, env))
+  return configuredPaid ?? "local"
+}
+
+/** Engine for new projects: `DEFAULT_TTS_ENGINE`, else `local` (or first configured paid engine). */
 export function resolveNewProjectTtsEngine(env: NodeJS.ProcessEnv = process.env): AnyTtsEngine {
-  return resolveEnvDefaultTtsEngine(env) ?? (hasLocalTtsCredentials(env) ? "local" : "edge")
+  return resolveDefaultTtsEngine(env)
 }
 
 /**

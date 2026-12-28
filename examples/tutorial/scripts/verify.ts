@@ -5,13 +5,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { resolveProjectDir } from "./project-paths"
 import { parseArgs } from "./social-utils"
+import { formatStaticLintReport, lintProjectStatic, resolveStaticLintDir } from "./static-lint"
 
 const root = join(import.meta.dir, "..")
-const { flags, positional } = parseArgs(process.argv.slice(2), new Set(["help", "h"]))
+const { flags, positional } = parseArgs(process.argv.slice(2), new Set(["help", "h", "skip-static"]))
 const id = positional[0]
 
 if (flags.help || flags.h) {
-  console.log("Usage: bun run verify [<id>] [--margin <px>] [--ignore <x,y,w,h>]")
+  console.log("Usage: bun run verify [<id>] [--margin <px>] [--ignore <x,y,w,h>] [--skip-static]")
   process.exit(0)
 }
 
@@ -49,6 +50,17 @@ if (id) {
   const projectDir = resolveProjectDir(root, id)
   const outDir = projectDir ? join(projectDir, "out") : join(root, "out")
   const margin = typeof flags.margin === "string" ? flags.margin : "64"
+
+  if (!flags["skip-static"]) {
+    step(`Static code lint (${id})`, () => {
+      const staticDir = resolveStaticLintDir(root, id)
+      const res = lintProjectStatic(staticDir, id)
+      console.log(formatStaticLintReport(res))
+      if (!res.ok) {
+        throw new Error(`Static code lint failed for "${id}" with ${res.errors.length} error(s).`)
+      }
+    })
+  }
 
   step(`Still safe-margin check (${id})`, () => {
     if (!existsSync(outDir)) {

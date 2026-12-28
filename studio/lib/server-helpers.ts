@@ -56,6 +56,7 @@ const VALID_PRIORITIES = new Set(["high", "medium", "low"])
 const VALID_LANGS = new Set(["en", "th", "bilingual"])
 const VALID_CHECKLIST_KEYS: Array<keyof ReviewChecklist> = [
   "hook3s",
+  "staticCodeClean",
   "lintClean",
   "audioNormalized",
   "captionsSynced",

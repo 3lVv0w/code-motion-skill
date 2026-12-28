@@ -242,20 +242,38 @@ describe("Top 5 Creator Growth Features", () => {
     expect(parsed.positional).toEqual(["time-zones"])
   })
 
-  test("6. Voice engine validation, default edge fallback, and portrait clean CTA overflow/overlap safety", () => {
+  test("6. Voice engine validation, local-first TTS fallback, and portrait clean CTA overflow/overlap safety", () => {
     expect(normalizeVoiceEngineFlag("creator")).toBe("creator")
     expect(normalizeVoiceEngineFlag("f5-tts")).toBe("local")
     expect(normalizeVoiceEngineFlag("chirp3")).toBe("gcp")
     expect(() => normalizeVoiceEngineFlag("bogus-tts")).toThrow(/Unsupported --voice-engine/)
 
-    const prevLocalUrl = process.env.LOCAL_TTS_URL
-    const prevDefaultEngine = process.env.DEFAULT_TTS_ENGINE
+    const ttsEnvKeys = [
+      "LOCAL_TTS_URL",
+      "DEFAULT_TTS_ENGINE",
+      "GOOGLE_CLOUD_TTS_API_KEY",
+      "GCP_TTS_API_KEY",
+      "GOOGLE_CLOUD_ACCESS_TOKEN",
+      "PAXALABS_API_KEY",
+      "PAXA_API_KEY",
+      "OPENAI_API_KEY",
+      "ELEVENLABS_API_KEY",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+    ] as const
+    const savedEnv: Record<string, string | undefined> = {}
+    for (const k of ttsEnvKeys) {
+      savedEnv[k] = process.env[k]
+      delete process.env[k]
+    }
     try {
-      delete process.env.LOCAL_TTS_URL
-      delete process.env.DEFAULT_TTS_ENGINE
       const bp = buildTemplateBlueprint({ topic: "Test Topic" })
       const nar = JSON.parse(compileNarrationJson(bp))
-      expect(nar.engine).toBe("edge")
+      expect(nar.engine).toBe("local")
+
+      // Configured paid key becomes default when LOCAL_TTS_URL & DEFAULT_TTS_ENGINE are unset
+      process.env.OPENAI_API_KEY = "sk-test"
+      expect(JSON.parse(compileNarrationJson(bp)).engine).toBe("openai")
 
       // DEFAULT_TTS_ENGINE wins over the built-in default, but never over an explicit engine
       process.env.DEFAULT_TTS_ENGINE = "gemini"
@@ -267,9 +285,10 @@ describe("Top 5 Creator Growth Features", () => {
       expect(() => resolveVoiceoverBeatsEngine({})).toThrow(/Unsupported DEFAULT_TTS_ENGINE/)
       expect(JSON.parse(compileNarrationJson({ ...bp, voiceEngine: "edge" })).engine).toBe("edge")
     } finally {
-      if (prevDefaultEngine === undefined) delete process.env.DEFAULT_TTS_ENGINE
-      else process.env.DEFAULT_TTS_ENGINE = prevDefaultEngine
-      if (prevLocalUrl !== undefined) process.env.LOCAL_TTS_URL = prevLocalUrl
+      for (const k of ttsEnvKeys) {
+        if (savedEnv[k] === undefined) delete process.env[k]
+        else process.env[k] = savedEnv[k]
+      }
     }
 
     const auditWithLocal = auditPipelineEnv(root, { LOCAL_TTS_URL: "http://127.0.0.1:8880/v1" })

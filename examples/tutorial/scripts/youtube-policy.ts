@@ -762,17 +762,17 @@ export function auditYouTubePolicy(input: PolicyAuditInput): PolicyAuditResult {
     }
   }
 
-  // Check 2: Generic stock Edge TTS voice warning
+  // Check 2: Generic stock Edge TTS voice (blocking policy error)
   const edgeCheck = detectGenericEdgeTtsInNarration(input.narration)
   if (edgeCheck.usesGenericEdge) {
     findings.push({
       code: "GENERIC_EDGE_TTS",
-      severity: "warn",
-      message: `Narration uses stock Microsoft Edge TTS (${edgeCheck.voices.join(", ")}). Stock neural voices are a common trigger for YouTube's Inauthentic Content review on faceless channels.`,
+      severity: "error",
+      message: `Narration uses deprecated stock Microsoft Edge TTS (${edgeCheck.voices.join(", ")}). Stock neural voices trigger YouTube's Inauthentic Content rejection on faceless channels.`,
       remediation:
-        "Re-generate voiceover with your own voice or creator voice clone: `bun run voiceover-beats " +
+        "Switch to local TTS (`bun run tts:local`) or re-generate with your creator voice clone (`bun run voiceover-beats " +
         input.projectId +
-        " --preset creator` (or configure CREATOR_VOICE_REF_AUDIO / CREATOR_ELEVENLABS_VOICE_ID in .env).",
+        " --preset creator`), or set CREATOR_VOICE_REF_AUDIO / CREATOR_ELEVENLABS_VOICE_ID in .env.",
     })
   }
 

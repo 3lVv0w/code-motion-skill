@@ -377,8 +377,19 @@ describe("YouTube Policy Guardrails", () => {
       const codes = audit.findings.map((f) => f.code)
       expect(codes).toContain("CROSS_CHANNEL_DUPLICATE")
       expect(codes).toContain("GENERIC_EDGE_TTS")
+      expect(audit.errors.map((e) => e.code)).toContain("GENERIC_EDGE_TTS")
       expect(codes).toContain("YMYL_SENSITIVE_ADVICE")
       expect(codes).toContain("TEMPLATE_BURST")
+
+      const edgeOnlyAudit = auditYouTubePolicy({
+        projectId: "edge-only-demo",
+        channel: "demo-motion",
+        title: "Clean Topic",
+        narration: { engine: "edge", voice: "en-US-AndrewNeural", beats: [{ text: "Hello world." }] },
+        hasNarration: true,
+      })
+      expect(edgeOnlyAudit.ok).toBe(false)
+      expect(edgeOnlyAudit.errors.map((e) => e.code)).toEqual(["GENERIC_EDGE_TTS"])
 
       const report = formatPolicyAuditReport(audit, "horoscope-2027-ep01", "@demo.motion")
       expect(report).toContain("CROSS_CHANNEL_DUPLICATE")

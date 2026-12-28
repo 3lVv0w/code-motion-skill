@@ -49,6 +49,7 @@ export const VALID_ACTIONS: EngineActionId[] = [
   "render-audio",
   "stills",
   "lint-stills",
+  "preflight",
   "thumbnail",
   "voiceover",
   "captions",

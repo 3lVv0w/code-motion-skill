@@ -18,13 +18,14 @@
 code-motion-skill/
 ├── skills/
 │   └── code-motion/
-│       ├── SKILL.md                 # คำสั่งหลักของสกิลและเกณฑ์การทำงาน
-│       └── REFERENCE.md             # เอกสารอ้างอิงทางเทคนิค (Remotion shell, Web Audio, เสียงบรรยาย, โอเวอร์เลย์)
+│       ├── SKILL.md                 # คำสั่งหลักของสกิล, ระดับความเข้มงวด และเกณฑ์ preflight
+│       ├── REFERENCE.md             # ดัชนีเอกสารอ้างอิงทางเทคนิค
+│       └── references/              # เอกสารแยกหมวด: shell-setup, tts-and-music, policy-guardrails, overlays-and-kits
 ├── studio/                          # หน้าเว็บ Code Motion Studio UI (bun run ui -> http://127.0.0.1:4310)
 │   ├── server.ts                    # Bun HTTP API, ระบบรันงาน (Job runner), สตรีมมีเดีย และซิงก์ช่อง YouTube
 │   ├── lib/                         # ตัวสแกนโปรเจกต์, เก็บสถิติ, ซิงก์ YouTube และ AI Growth Advisor
 │   └── src/                         # บอร์ด Kanban, หน้าจัดการโปรเจกต์, หน้าวิเคราะห์ผลงาน และ Growth Lab
-├── prompts/                         # เทมเพลตพรอมต์สำหรับสไตล์ภาพทั้ง 19 สไตล์, mapcast, เสียงพากย์ และ MV
+├── prompts/                         # เทมเพลตพรอมต์สำหรับสไตล์ภาพทั้ง 32 สไตล์, mapcast, เสียงพากย์ และ MV
 ├── docs/
 │   ├── music-video-guide.md         # คู่มือการสร้างมิวสิควิดีโอด้วย code-motion
 │   ├── music-video-guide.th.md      # ฉบับภาษาไทย
@@ -36,17 +37,18 @@ code-motion-skill/
 └── examples/tutorial/               # เอนจิน Remotion และตัวอย่างทางการ
     ├── package.json
     ├── pipeline.queue.example.json  # ตัวอย่างไฟล์คิวหัวข้อสำหรับ bun run pipeline
-    ├── scripts/                     # render, stills, lint-stills, thumbnail, voiceover/voiceover-beats,
-    │                                # captions, music, variants, social, generate, pipeline, mapcast,
-    │                                # audio-polish, optimal-schedule, schedule-social, upload-{yt,ig,fb,tt,x,li}, verify
+    ├── scripts/                     # render, stills, lint-stills, lint:static, lint:policy, preflight, thumbnail,
+    │                                # voiceover/voiceover-beats, tts:local, captions, music, variants, social,
+    │                                # generate, pipeline, mapcast, audio-polish, optimal-schedule, schedule-social,
+    │                                # upload-{yt,ig,fb,tt,x,li}, reboost:yt, cost, tokens, verify
     ├── src/
-    │   ├── lib/                     # harness, sound, sfx, layout, adKit, world-atlas, map, clips,
+    │   ├── lib/                     # harness, sound, sfx, layout, adKit, motionKit, world-atlas, map, clips,
     │   │                            # aiPlatform, brandOverlay, creatorOverlay, thumbnailOverlay
-    │   ├── style/                   # เอนจินสไตล์ภาพ 19 สไตล์ + registry.js (STYLE_CATALOG)
+    │   ├── style/                   # เอนจินสไตล์ภาพ 32 สไตล์ + registry.js (STYLE_CATALOG)
     │   ├── videos/                  # ตัวอย่างทางการ (tutorial, launch, suez-story, asia-gdp-map)
     │   ├── Root.tsx / VideoCanvas.tsx / KineticCaptions.tsx / ThumbnailCanvas.tsx / config.ts
-    ├── tests/                       # ชุดทดสอบ Bun สำหรับ timing, math, audio, overlays, CLI และ pipeline
-    └── public/                      # ฟอนต์ OFL ที่โฮสต์เอง 13 ตระกูล, fonts.css และโลโก้แบรนด์
+    ├── tests/                       # ชุดทดสอบ Bun สำหรับ timing, math, audio, overlays, static-lint, CLI และ pipeline
+    └── public/                      # ฟอนต์ OFL ที่โฮสต์เอง 14 ตระกูล, fonts.css และโลโก้แบรนด์
 ```
 
 
@@ -59,7 +61,7 @@ code-motion-skill/
   - หน้าแดชบอร์ด Code Motion Studio UI (`studio/`)
   - โค้ดวาดภาพ เลย์เอาต์ โอเวอร์เลย์ แผนที่ โฆษณา และสังเคราะห์เสียง (`src/lib/`, `src/style/`, `src/videos/`, `src/*.tsx`)
   - สคริปต์อัตโนมัติทั้งหมด (`scripts/`)
-  - ฟอนต์ OFL ที่โฮสต์เอง 13 ตระกูล และไฟล์สตอรี่บอร์ด
+  - ฟอนต์ OFL ที่โฮสต์เอง 14 ตระกูล และไฟล์สตอรี่บอร์ด
 - **สิ่งที่ไม่ถูกบันทึกลง Git (กำหนดไว้ใน `.gitignore`):**
   - ไฟล์วิดีโอผลลัพธ์และคลิปแผนที่ (`out/*.mp4`, โฟลเดอร์ `out/`, `public/maps/`)
   - ภาพนิ่งทดสอบ ภาพปก และผล lint (`out/*.png`, `out/lint-*`)
@@ -72,13 +74,13 @@ code-motion-skill/
 
 ## ความสามารถหลักของแพลตฟอร์ม
 
-- **เอนจินสไตล์ภาพในตัว 19 สไตล์ (`src/style/registry.js`):** ครอบคลุมทั้ง Manga, Blueprint, Voxel, Music Video, Product Launch, Vintage Lithograph, Wireframe, Low-Poly, Flat Science, Tech Glow HUD, Chalkboard Math, Risograph, Retro CRT, Synthwave, Film Noir, Whiteboard, Watercolor, Claymation และ Editorial Map พร้อมแผนที่เวกเตอร์ Natural Earth 110m แบบออฟไลน์ (`window.MAP`) และคลิปแผนที่ดาวเทียม/ลูกโลก 3 มิติผ่าน `bun run mapcast <id>`
+- **เอนจินสไตล์ภาพในตัว 32 สไตล์ (`src/style/registry.js`):** ครอบคลุมครบ 32 สไตล์ (เช่น Manga, Blueprint, Voxel, Music Video, Product Launch, Vintage Lithograph, Wireframe, Low-Poly, Flat Science, Tech Glow HUD, Chalkboard Math, Risograph, Retro CRT, Synthwave, Film Noir, Whiteboard, Watercolor, Claymation, Editorial Map, Swiss Bauhaus, News Journal, Brutalist, Circuit PCB, X-Ray Scan, Pixel RPG, Ukiyo-e, Art Deco, Origami, Visual Parable, Data Chart, Timeline, Emoji Sticker) ดูพรีวิวสดใน `examples/tutorial/style-gallery.html` พร้อมแผนที่เวกเตอร์ Natural Earth 110m แบบออฟไลน์ (`window.MAP`) และคลิปแผนที่ดาวเทียม/ลูกโลก 3 มิติผ่าน `bun run mapcast <id>`
 - **คำบรรยาย Kinetic Captions ตรงจังหวะคำ และระบบ Multi-Variant:** ดึงเวลาคำจาก TTS (`voiceover-beats`, `captions`) แสดงผลด้วย 6 ธีมใน `KineticCaptions.tsx` และสั่งเรนเดอร์หลาย Hook × หลายภาษา × หลายสัดส่วน (`16:9`, `9:16`, `1:1`) ด้วย `bun run variants <id>`
-- **Safe Zones และระบบตรวจภาพนิ่งอัตโนมัติ (`lint-stills`):** `window.LAYOUT` (`ZONES` สำหรับฟีดปกติ และ `AD_ZONES` สำหรับโฆษณา) พร้อม `bun run lint-stills <id>` ตรวจข้อความล้นขอบ ตกนอก Safe Area หรือทับซ้อนกับแคปชันก่อนเรนเดอร์ MP4
+- **Safe Zones, Static Lint และ Unified Preflight (`bun run preflight`):** `window.LAYOUT` (`ZONES` และ `AD_ZONES`), `bun run lint:static <id>` (ตรวจ determinism, ห้าม `.slice()` ตัวอักษรไทย, บังคับ `lang` และรูปแบบ ID), `bun run lint-stills <id>` และ `bun run lint:policy <id>` รวมไว้ในคำสั่งเดียว `bun run preflight <id>`
 - **Procedural Micro-SFX, AI Music และปรับความดังมาตรฐานสากล:** ชุดเสียง `k.sfx` (`pop`, `click`, `whoosh`, `subDrop`, `riser`), ระบบสร้างเพลงประกอบ `bun run music <id>` (สังเคราะห์ออฟไลน์ฟรี 9 สไตล์, ACE-Step 1.5 ฟรีบนเครื่อง/ZeroGPU, Gemini Lyria, ElevenLabs Music) พร้อมลดเสียงอัตโนมัติเวลาพูด (Ducking) และปรับความดัง `-14 LUFS` อัตโนมัติหลังเรนเดอร์ (`audio-polish.ts`)
-- **Creator Growth Suite, ชุดโฆษณาเชิงพาณิชย์ และป้าย AI Platform:** รองรับ Avatar/PiP ที่ขยับตามเสียงพูด, ป้ายตอนของซีรีส์และ Cliffhanger ท้ายคลิป, การ์ดโพล/CTA, แถบความคืบหน้า (`creatorOverlay.ts`), ภาพปก YouTube 16:9 & TikTok/Reels 9:16 (`bun run thumbnail <id>`), ชุดคอมโพเนนต์โฆษณา (`window.ADKIT`, `generate --format ad`), ลายน้ำลิขสิทธิ์ + CTA กดติดตามอัตโนมัติ (`brandOverlay.ts`) และป้ายโลโก้/แฮชแท็ก `#buildwith<platform>` อัตโนมัติ (`aiPlatform.ts`)
-- **Autonomous Pipeline และอัปโหลด 6 แพลตฟอร์ม:** `bun run generate` และ `bun run pipeline` จัดการครบวงจรตั้งแต่หัวข้อ → โค้ด → เสียงพากย์ → Lint → เรนเดอร์ → ภาพปก → ส่งขึ้น **YouTube**, **Instagram**, **Facebook**, **TikTok** (API หรือ Creator Kit), **X** และ **LinkedIn** ใน Safe Mode พร้อมตั้งเวลา Peak UTC อัตโนมัติ (`--schedule auto --audience auto|global|th|us|eu`)
-- **Code Motion Studio UI (`bun run ui`):** แดชบอร์ดบนเบราว์เซอร์ที่ `http://127.0.0.1:4310` รวมบอร์ด Kanban, หน้าสั่งรันงานสดพร้อมเช็กลิสต์ QA, หน้าวิเคราะห์ยอดวิวพร้อมซิงก์ช่อง YouTube และที่ปรึกษา AI Growth Lab
+- **Creator Growth Suite, ชุดโฆษณาเชิงพาณิชย์ และป้าย AI Platform:** รองรับ Avatar/PiP ที่ขยับตามเสียงพูด, ป้ายตอนของซีรีส์และ Cliffhanger ท้ายคลิป, การ์ดโพล/CTA, แถบความคืบหน้า (`creatorOverlay.ts`), ภาพปก YouTube 16:9 & TikTok/Reels 9:16 (`bun run thumbnail <id>`), ชุดคอมโพเนนต์โฆษณา (`window.ADKIT`, `generate --format ad`), ลายน้ำลิขสิทธิ์ + CTA กดติดตามแบบ clean บนทั้ง `9:16` และ `1:1` (ไม่มีโลโก้แพลตฟอร์มคู่แข่งบนฟีดสั้น/สี่เหลี่ยมจัตุรัส) และป้ายโลโก้/แฮชแท็ก `#buildwith<platform>` อัตโนมัติ (`aiPlatform.ts`)
+- **Autonomous Pipeline และอัปโหลด 6 แพลตฟอร์ม:** `bun run generate` และ `bun run pipeline` จัดการครบวงจรตั้งแต่หัวข้อ → โค้ด → เสียงพากย์ → Preflight → เรนเดอร์ → ภาพปก → ส่งขึ้น **YouTube**, **Instagram**, **Facebook**, **TikTok** (API หรือ Creator Kit), **X** และ **LinkedIn** ใน Safe Mode พร้อมตั้งเวลา Peak UTC อัตโนมัติ (`--schedule auto --audience auto|global|th|us|eu`)
+- **Code Motion Studio UI (`bun run ui`):** แดชบอร์ดบนเบราว์เซอร์ที่ `http://127.0.0.1:4310` รวมบอร์ด Kanban, หน้าสั่งรันงานสด (รวม **Run Preflight** และ **10/10 Pre-Publish Quality Gate**), หน้าวิเคราะห์ยอดวิวพร้อมซิงก์ช่อง YouTube, ระบบคำนวณต้นทุน/Token และที่ปรึกษา AI Growth Lab
 
 ---
 
@@ -124,10 +126,11 @@ bun run render tutorial              # ผลลัพธ์: out/tutorial.mp4 (
 bun run render tutorial-vertical     # ผลลัพธ์: out/tutorial-vertical.mp4 (9:16)
 bun run render tutorial-square       # ผลลัพธ์: out/tutorial-square.mp4 (1:1)
 
-# 4. ตรวจภาพนิ่ง สร้างภาพปก และรัน verify
+# 4. รัน Preflight ตรวจภาพนิ่ง สร้างภาพปก และ verify
+bun run preflight tutorial           # รันครบชุด: static-lint + verify + lint-stills + 4-platform policy audit
 bun run lint-stills tutorial         # ตรวจข้อความล้นขอบ Safe Area และทับซ้อนกับแคปชัน
 bun run thumbnail tutorial --variants # ภาพปก 16:9 YouTube + 9:16 TikTok/Reels
-bun run verify tutorial              # ตรวจ TypeScript, unit tests, ฟอนต์, ภาพนิ่ง และเสียง
+bun run verify tutorial              # ตรวจ static-lint, TypeScript, unit tests, ฟอนต์, ภาพนิ่ง และเสียง
 
 # 5. สร้างโปรเจกต์อัตโนมัติ รัน Pipeline และตั้งเวลาเผยแพร่หลายแพลตฟอร์ม
 bun run generate --topic "Why GPS Needs Einstein's Relativity" --style flat-science
@@ -170,12 +173,12 @@ To make or re-render a product video or animated explainer, read and follow `.ag
 ## ความต้องการของระบบ (Requirements)
 
 - **รันไทม์:** [Bun](https://bun.sh/)
-- **ตัวเรนเดอร์วิดีโอ:** Remotion 4.0.530 (จะดาวน์โหลด Headless Chrome อัตโนมัติในการรันครั้งแรก)
+- **ตัวเรนเดอร์วิดีโอ:** Remotion 4.0.549 (จะดาวน์โหลด Headless Chrome อัตโนมัติในการรันครั้งแรก)
 - **เครื่องมือจัดการมัลติมีเดีย:** มี `ffmpeg` และ `ffprobe` ในตัวแปร PATH ของระบบ
-- **การสร้างเสียงบรรยาย:**
-  - **Edge TTS (ฟรี):** ใช้งานได้ทันทีโดยไม่ต้องใช้ API Key
-  - **ElevenLabs (ทางเลือก):** ต้องระบุ `ELEVENLABS_API_KEY` ใน `.env` (ใช้โมเดล `eleven_v3` สำหรับภาษาไทย)
-  - **Paxa Labs (ทางเลือก):** ต้องระบุ `PAXALABS_API_KEY` ใน `.env` (รองรับเสียงไทย/อีสานและหลายภาษา)
+- **การสร้างเสียงบรรยาย (Local-First):**
+  - **Local Self-Hosted TTS (ฟรี ไม่จำกัด แนะนำ):** รันด้วย `bun run tts:local` (`F5-TTS-TH-V2` + `mlx-audio` ที่ `:8880`) รองรับการโคลนเสียงผู้สร้างเองผ่าน `--preset creator`
+  - **Cloud TTS (ทางเลือก — ยืนยันค่าใช้จ่ายก่อนใช้):** Google Cloud Chirp 3: HD (`GOOGLE_CLOUD_TTS_API_KEY`), OpenAI (`OPENAI_API_KEY`), Paxa Labs (`PAXALABS_API_KEY` สำหรับไทย/อีสาน), ElevenLabs (`ELEVENLABS_API_KEY`, ใช้ `eleven_v3` สำหรับภาษาไทย) หรือ Gemini TTS (`GEMINI_API_KEY`)
+  - **Legacy Edge TTS (`--engine edge`):** ถูกยกเลิกเป็นค่าเริ่มต้นแล้ว และถูกตรวจเป็น error (`GENERIC_EDGE_TTS`) ใน `bun run lint:policy` บน YouTube
 - **การสร้างเพลงประกอบ (ทางเลือก):**
   - **Procedural (ฟรี ออฟไลน์):** ใช้งานได้ทันที (`bun run music <id> --provider procedural`)
   - **ACE-Step 1.5 (ฟรีบนเครื่อง / Hugging Face ZeroGPU):** รัน `bash scripts/setup-acestep.sh --start` หรือกำหนด `ACESTEP_HF_SPACE`

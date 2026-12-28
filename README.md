@@ -24,8 +24,9 @@ Cursor, OpenCode, Antigravity, and others. The skill is plain Markdown plus Bun 
 code-motion-skill/
 ├── skills/
 │   └── code-motion/
-│       ├── SKILL.md                 # Agent skill instructions & workflow gates
-│       └── REFERENCE.md             # Technical reference (Remotion shell, Web Audio, voiceover, overlays)
+│       ├── SKILL.md                 # Agent skill instructions, severity tiers & 10/10 pre-ship gate
+│       ├── REFERENCE.md             # Modular technical reference index
+│       └── references/              # Progressive docs: shell-setup, tts-and-music, policy-guardrails, overlays-and-kits
 ├── studio/                          # Local Code Motion Studio UI (bun run ui -> http://127.0.0.1:4310)
 │   ├── server.ts                    # Bun HTTP API, job runner, media streaming & YouTube channel sync
 │   ├── lib/                         # Project scanner, metrics store, YouTube sync & AI Growth Advisor
@@ -67,9 +68,13 @@ code-motion-skill/
     │   ├── render.ts                # bun run render <id> (--aspect, --hook, --lang, --audio, -14 LUFS polish)
     │   ├── stills.ts                # bun run stills <id> <t1> <t2>...
     │   ├── lint-stills.ts           # bun run lint-stills <id> (text clipping, safe-zone & caption overlap check)
+    │   ├── static-lint.ts           # bun run lint:static <id> (determinism, Thai slice, lang & ID check)
+    │   ├── lint-policy.ts           # bun run lint:policy <id> (4-platform 2025-2026 YT/TT/IG/FB guardrails)
+    │   ├── preflight.ts             # bun run preflight <id> (unified static-lint + verify + lint-stills + policy gate)
     │   ├── thumbnail.ts             # bun run thumbnail <id> (16:9 YouTube thumb + 9:16 profile-grid cover)
-    │   ├── voiceover.ts             # bun run voiceover <id> (Edge TTS / ElevenLabs / Paxa Labs + multi-speaker cast)
+    │   ├── voiceover.ts             # bun run voiceover <id> (local-first TTS / GCP / OpenAI / ElevenLabs / Paxa + cast)
     │   ├── voiceover-beats.ts       # bun run voiceover-beats <id> (variant/hook/lang TTS + word timings)
+    │   ├── setup-local-tts.sh       # bun run tts:local (self-hosted F5-TTS-TH-V2 + mlx-audio on :8880)
     │   ├── captions.ts              # bun run captions <id> (rebuild word-timed captions JSON + .srt)
     │   ├── music.ts                 # bun run music <id> (procedural, ACE-Step 1.5, Gemini Lyria, ElevenLabs Music)
     │   ├── music-synth.ts           # Offline procedural stereo music bed synthesizer (9 presets)
@@ -81,7 +86,8 @@ code-motion-skill/
     │   ├── pipeline.ts              # bun run pipeline (end-to-end Topic -> Render -> Multi-Platform Submit)
     │   ├── mapcast.ts               # bun run mapcast <id> (satellite/globe/choropleth clips via mapcast)
     │   ├── inkbox.ts                # Safe-margin ink bounding-box check on stills
-    │   ├── verify.ts                # bun run verify [<id>] (tsc, tests, fonts, stills, audio)
+    │   ├── verify.ts                # bun run verify [<id>] (static-lint, tsc, tests, fonts, stills, audio)
+    │   ├── cost.ts / tokens.ts      # bun run cost / bun run tokens (production spend & LLM token tracking)
     │   ├── setup-style.ts           # Extract helpers from a style prompt markdown
     │   ├── render-svgs.ts           # Rasterize SVG brand logos to PNG
     │   ├── optimal-schedule.ts      # Global & regional (global/th/us/eu) peak UTC slot calculator
@@ -111,7 +117,7 @@ code-motion-skill/
     │   ├── ThumbnailCanvas.tsx      # High-CTR 16:9 thumbnail & 9:16 profile-grid-safe cover canvas
     │   └── config.ts                # Resolution presets, 60 fps default, 13 OFL fonts & BRAND config
     ├── tests/                       # Bun unit tests for timing, math, audio, overlays, CLI & pipeline
-    └── public/                      # 13 self-hosted OFL fonts, fonts.css & brand logos
+    └── public/                      # 14 self-hosted OFL fonts, fonts.css & brand logos
 ```
 
 
@@ -124,7 +130,7 @@ To keep the repository clean, reproducible, and lightweight:
   - Local Code Motion Studio UI (`studio/`)
   - Visual, layout, overlay, cartography, ad-kit, and audio source code (`src/videos/`, `src/lib/`, `src/style/`, `src/*.tsx`)
   - Automation, generation, linting, music, thumbnail, and social scripts (`scripts/`)
-  - Standalone HTML players, storyboards, and 13 self-hosted OFL web fonts.
+  - Standalone HTML players, storyboards, and 14 self-hosted OFL web fonts.
 - **Excluded from Git (Generated Assets via `.gitignore`):**
   - Rendered MP4 videos (`out/*.mp4`, `out/`, `public/maps/`)
   - Rendered test stills, thumbnails, and lint contact sheets (`out/*.png`, `out/lint-*`)
@@ -140,11 +146,11 @@ To keep the repository clean, reproducible, and lightweight:
 
 - **32 Built-In Style Engines (`src/style/registry.js`) + Live Gallery (`style-gallery.html`)**: Pure, deterministic Canvas 2D engines paired with prompt templates in `prompts/`, an interactive live preview gallery (`examples/tutorial/style-gallery.html`), a generic Futurepedia AI Style Atlas extractor (`bun run setup-style <prompt.md> --register`), a custom style scaffolder (`bun run new-style <slug>`), offline Natural Earth 110m vector cartography (`window.MAP`), and hybrid `mapcast` 3D satellite/globe/choropleth video clips (`bun run mapcast <id>`).
 - **Word-Timed Kinetic Captions & Multi-Variant Engine**: Sub-second word alignment (`voiceover-beats`, `captions`) rendered with 6 styled themes in `KineticCaptions.tsx`, plus hook × language × aspect ratio (`16:9`, `9:16`, `1:1`) batch rendering (`bun run variants <id>`).
-- **Responsive Safe Zones & Visual Lint Gate**: `window.LAYOUT` (`ZONES` for organic feeds, `AD_ZONES` for paid ads) and `bun run lint-stills <id>` catch text overflow, safe-area violations, and caption overlap before full MP4 renders.
+- **Responsive Safe Zones, Static Lints & Unified Preflight Gate**: `window.LAYOUT` (`ZONES` for organic feeds, `AD_ZONES` for paid ads), `bun run lint:static <id>` (determinism, Thai grapheme safety, `lang`, ID), `bun run lint-stills <id>`, `bun run lint:policy <id>`, and unified `bun run preflight <id>` catch code, layout, and platform policy issues before upload.
 - **Procedural Micro-SFX, AI Music & Broadcast Polish**: `k.sfx` macros (`pop`, `click`, `whoosh`, `subDrop`, `riser`), `bun run music <id>` (free offline procedural 9-preset synth, local/ZeroGPU ACE-Step 1.5, Gemini Lyria, ElevenLabs Music) with word-level BGM ducking, and post-render `-14 LUFS` loudness normalization (`audio-polish.ts`, optional `--loop`).
-- **Creator Growth Overlays, Commercial Ad Kit & AI Platform Badge**: Audio-reactive presenter avatar/PiP, episodic series badge & cliffhanger card, timed polls/CTAs, retention progress bar (`creatorOverlay.ts`), dedicated high-CTR thumbnails (`bun run thumbnail <id>`), commercial ad components (`window.ADKIT`, `generate --format ad`), automatic copyright & Subscribe/Follow CTA (`brandOverlay.ts`), and auto-detected `#buildwith<platform>` AI platform logo/hashtag badges (`aiPlatform.ts`).
-- **Autonomous End-to-End Pipeline & 6-Platform Syndication**: `bun run generate` + `bun run pipeline` orchestrate Topic → Code → Voice → Lint → Render → Thumbnail → Safe-Mode Submit across **YouTube**, **Instagram**, **Facebook**, **TikTok** (API or Creator Kit), **X**, and **LinkedIn** with global/regional peak UTC scheduling (`--schedule auto --audience global|th|us|eu`).
-- **Code Motion Studio UI (`bun run ui`)**: Local Bun + React web dashboard at `http://127.0.0.1:4310` with a Kanban Pipeline Board, Project Drawer (live job runner + QA checklist + media preview), Performance Analytics with YouTube channel sync, and an AI Growth Lab Advisor.
+- **Creator Growth Overlays, Commercial Ad Kit & AI Platform Badge**: Audio-reactive presenter avatar/PiP, episodic series badge & cliffhanger card, timed polls/CTAs, retention progress bar (`creatorOverlay.ts`), dedicated high-CTR thumbnails (`bun run thumbnail <id>`), commercial ad components (`window.ADKIT`, `generate --format ad`), automatic copyright & watermark-safe Subscribe/Follow CTA (`clean` single-handle mode on both `9:16` portrait and `1:1` square in `brandOverlay.ts`), and auto-detected `#buildwith<platform>` AI platform logo/hashtag badges (`aiPlatform.ts`).
+- **Autonomous End-to-End Pipeline & 6-Platform Syndication**: `bun run generate` + `bun run pipeline` orchestrate Topic → Code → Voice → Preflight → Render → Thumbnail → Safe-Mode Submit across **YouTube**, **Instagram**, **Facebook**, **TikTok** (API or Creator Kit), **X**, and **LinkedIn** with global/regional peak UTC scheduling (`--schedule auto --audience global|th|us|eu`).
+- **Code Motion Studio UI (`bun run ui`)**: Local Bun + React web dashboard at `http://127.0.0.1:4310` with a Kanban Pipeline Board, Project Drawer (live job runner incl. **Run Preflight** + **10/10 Pre-Publish Quality Gate** + media preview), Performance Analytics with YouTube channel sync, Cost/Token telemetry, and an AI Growth Lab Advisor.
 
 ---
 
@@ -230,7 +236,7 @@ flowchart LR
   style --> canvas
   score --> webaudio
   webaudio --> wav[("public/&lt;id&gt;.wav")]
-  narration --> tts["Edge / ElevenLabs / Paxa<br/>+ word timings & .srt"]
+  narration --> tts["Local TTS / GCP / OpenAI<br/>ElevenLabs / Paxa + timings"]
   narration --> bgm["music.ts (Procedural /<br/>ACE-Step / Lyria / 11Labs)"]
   tts --> voice[("public/&lt;id&gt;-voice.mp3<br/>+ captions.json")]
   bgm --> music[("public/&lt;id&gt;-music.mp3")]
@@ -270,10 +276,11 @@ bun run render tutorial              # Output: out/tutorial.mp4 (16:9)
 bun run render tutorial-vertical     # Output: out/tutorial-vertical.mp4 (9:16)
 bun run render tutorial-square       # Output: out/tutorial-square.mp4 (1:1)
 
-# 4. Lint Stills, Generate Thumbnails & Verify
+# 4. Run Preflight, Lint Stills, Generate Thumbnails & Verify
+bun run preflight tutorial           # Unified static lints + verify + lint-stills + 4-platform policy audit
 bun run lint-stills tutorial         # Automated clipping, safe-zone & caption-overlap check
 bun run thumbnail tutorial --variants # 16:9 YouTube thumb + 9:16 TikTok/Reels grid-safe cover
-bun run verify tutorial              # TypeScript, unit tests, fonts, stills & audio checks
+bun run verify tutorial              # Static lints, TypeScript, unit tests, fonts, stills & audio checks
 
 # 5. Autonomous Generation, Pipeline & Multi-Platform Syndication
 bun run generate --topic "Why GPS Needs Einstein's Relativity" --style flat-science
@@ -316,12 +323,12 @@ To make or re-render a product video or animated explainer, read and follow `.ag
 ## Requirements
 
 - **Runtime:** [Bun](https://bun.sh/)
-- **Video Renderer:** Remotion 4.0.530 (downloads headless Chrome on first run)
+- **Video Renderer:** Remotion 4.0.549 (downloads headless Chrome on first run)
 - **Media Tools:** `ffmpeg` and `ffprobe` on your system `PATH`
-- **Voiceover:**
-  - **Edge TTS (Free):** Works out-of-the-box (no API key required).
-  - **ElevenLabs (Optional):** Requires `ELEVENLABS_API_KEY` in `.env` (use `eleven_v3` for Thai).
-  - **Paxa Labs (Optional):** Requires `PAXALABS_API_KEY` in `.env` (native Thai/Isan & multilingual voices).
+- **Voiceover (Local-First):**
+  - **Self-Hosted Local TTS (Free default, recommended):** Unlimited offline voice cloning via `bun run tts:local` (`F5-TTS-TH-V2` + `mlx-audio` on `:8880`). Use `--preset creator` for your own voice clone.
+  - **Cloud TTS APIs (Optional, confirm spend first):** Google Cloud Chirp 3: HD (`GOOGLE_CLOUD_TTS_API_KEY`), OpenAI (`OPENAI_API_KEY`), Paxa Labs (`PAXALABS_API_KEY` for Thai/Isan), ElevenLabs (`ELEVENLABS_API_KEY`, use `eleven_v3` for Thai), or Gemini TTS (`GEMINI_API_KEY`).
+  - **Legacy Edge TTS (`--engine edge`):** Deprecated — excluded from automatic defaults/fallbacks and flagged as a blocking `GENERIC_EDGE_TTS` error by `bun run lint:policy`.
 - **Music Generation (Optional):**
   - **Procedural (Free, offline):** Works out-of-the-box (`bun run music <id> --provider procedural`).
   - **ACE-Step 1.5 (Free, local AI / Hugging Face ZeroGPU):** Run `bash scripts/setup-acestep.sh --start` or set `ACESTEP_HF_SPACE`.
