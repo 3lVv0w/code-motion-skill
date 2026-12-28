@@ -2,10 +2,11 @@
 // Tracks YouTube subscriber count, 90-day public uploads, 90-day Shorts views, and
 // YouTube Partner Program (YPP) Tier 1 (Fan Funding) & Tier 2 (Ad Revenue) eligibility.
 // Persists history to projects/youtube-growth-log.json and renders projects/YOUTUBE-MONETIZATION-TRACKER.md.
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { listCredentialDirsForScan, resolveCredentialFileForRead, resolveProjectsRoot } from "./project-paths"
+import { listCredentialDirsForScan, resolveProjectsRoot } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
+import { fetchChannel365dVodWatchHours, getAnalyticsAccessToken } from "./youtube-analytics-lib"
 import { resolveYouTubeChannelProfile, resolveYouTubeTokenPath } from "./youtube-meta"
 
 export const YPP_TIERS = {
@@ -62,7 +63,7 @@ export interface ChannelSnapshot {
   publicShortsViews90d: number
   publicLongFormViews90d: number
   publicWatchHours365d: number | null
-  watchHoursSource: "manual" | "unavailable"
+  watchHoursSource: "manual" | "analytics-api" | "unavailable"
   tier1: MonetizationTierProgress
   tier2: MonetizationTierProgress
   topRecentVideos: TrackedVideoSummary[]
@@ -217,68 +218,13 @@ export function renderMarkdownTracker(log: GrowthLogFile): string {
   return `${lines.join("\n").trimEnd()}\n`
 }
 
-function loadOAuthClientCreds(root: string): { clientId?: string; clientSecret?: string } {
-  let clientId = process.env.YOUTUBE_CLIENT_ID
-  let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-  const secretsPath = resolveCredentialFileForRead(root, "client_secrets.json", { includeRepoRoot: true })
-  if ((!clientId || !clientSecret) && existsSync(secretsPath)) {
-    const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
-    const c = raw.installed || raw.web || raw
-    clientId = clientId || c.client_id
-    clientSecret = clientSecret || c.client_secret
-  }
-  return { clientId, clientSecret }
-}
-
-async function getAccessTokenForProfile(root: string, channelProfileId: string): Promise<string> {
-  const tokenPath = resolveYouTubeTokenPath(root, channelProfileId, process.env)
-  if (!existsSync(tokenPath)) {
-    throw new Error(
-      `No OAuth token found for channel "${channelProfileId}" at ${tokenPath}. Run \`bun run upload:yt --auth-only --channel ${channelProfileId}\` first.`
-    )
-  }
-  const tokenData = JSON.parse(readFileSync(tokenPath, "utf8"))
-  const now = Date.now()
-  if (tokenData.access_token && tokenData.expiry_date && tokenData.expiry_date > now + 60_000) {
-    return tokenData.access_token
-  }
-  const { clientId, clientSecret } = loadOAuthClientCreds(root)
-  if (!clientId || !clientSecret || !tokenData.refresh_token) {
-    throw new Error(`Cannot refresh YouTube OAuth token for "${channelProfileId}" — missing client credentials or refresh_token.`)
-  }
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: tokenData.refresh_token,
-      grant_type: "refresh_token",
-    }).toString(),
-  })
-  const fresh = (await res.json()) as Record<string, any>
-  if (!res.ok || !fresh.access_token) {
-    throw new Error(`Failed to refresh token for "${channelProfileId}": ${JSON.stringify(fresh)}`)
-  }
-  tokenData.access_token = fresh.access_token
-  tokenData.expiry_date = Date.now() + Number(fresh.expires_in || 3600) * 1000
-  mkdirSync(dirname(tokenPath), { recursive: true })
-  writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
-  try {
-    chmodSync(tokenPath, 0o600)
-  } catch {
-    // ignore on non-POSIX
-  }
-  return tokenData.access_token
-}
-
 async function fetchChannelSnapshot(params: {
   root: string
   channelProfileId: string
   manualWatchHours?: number | null
 }): Promise<ChannelSnapshot> {
   const profile = resolveYouTubeChannelProfile(params.channelProfileId, process.env)
-  const accessToken = await getAccessTokenForProfile(params.root, profile.id)
+  const { accessToken, hasAnalyticsScope } = await getAnalyticsAccessToken(params.root, profile.id)
 
   const chRes = await fetch(
     "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
@@ -371,10 +317,19 @@ async function fetchChannelSnapshot(params: {
   }
 
   recentPublicVideos.sort((a, b) => b.views - a.views)
-  const watchHoursVal =
+  let watchHoursVal: number | null =
     typeof params.manualWatchHours === "number" && Number.isFinite(params.manualWatchHours)
       ? params.manualWatchHours
       : null
+  let watchHoursSource: ChannelSnapshot["watchHoursSource"] = watchHoursVal !== null ? "manual" : "unavailable"
+
+  if (watchHoursVal === null && hasAnalyticsScope) {
+    const autoVod = await fetchChannel365dVodWatchHours(accessToken).catch(() => null)
+    if (autoVod !== null) {
+      watchHoursVal = autoVod.vodHours
+      watchHoursSource = "analytics-api"
+    }
+  }
 
   const metrics = {
     subscribers,
@@ -397,7 +352,7 @@ async function fetchChannelSnapshot(params: {
     publicShortsViews90d,
     publicLongFormViews90d,
     publicWatchHours365d: watchHoursVal,
-    watchHoursSource: watchHoursVal !== null ? "manual" : "unavailable",
+    watchHoursSource,
     tier1: computeTierProgress(metrics, YPP_TIERS.fanFunding),
     tier2: computeTierProgress(metrics, YPP_TIERS.adRevenue),
     topRecentVideos: recentPublicVideos.slice(0, 10),
@@ -481,18 +436,24 @@ Examples:
   for (const profileId of targetProfiles) {
     const prevList = log.channels[profileId] ?? []
     const prevSnap = prevList.length > 0 ? prevList[prevList.length - 1] : undefined
-    const effectiveWatchHours =
-      manualWatchHours !== null && Number.isFinite(manualWatchHours)
-        ? manualWatchHours
-        : targetProfiles.length === 1
-          ? prevSnap?.publicWatchHours365d ?? null
-          : prevSnap?.publicWatchHours365d ?? null
-
     const snap = await fetchChannelSnapshot({
       root,
       channelProfileId: profileId,
-      manualWatchHours: effectiveWatchHours,
+      manualWatchHours:
+        manualWatchHours !== null && Number.isFinite(manualWatchHours) ? manualWatchHours : null,
     })
+    if (snap.publicWatchHours365d === null && prevSnap?.publicWatchHours365d != null) {
+      snap.publicWatchHours365d = prevSnap.publicWatchHours365d
+      snap.watchHoursSource = prevSnap.watchHoursSource
+      const fallbackMetrics = {
+        subscribers: snap.subscribers,
+        publicUploads90d: snap.publicUploads90d,
+        publicShortsViews90d: snap.publicShortsViews90d,
+        publicWatchHours365d: snap.publicWatchHours365d,
+      }
+      snap.tier1 = computeTierProgress(fallbackMetrics, YPP_TIERS.fanFunding)
+      snap.tier2 = computeTierProgress(fallbackMetrics, YPP_TIERS.adRevenue)
+    }
     snapshots.push(snap)
 
     if (!flags["no-save"]) {

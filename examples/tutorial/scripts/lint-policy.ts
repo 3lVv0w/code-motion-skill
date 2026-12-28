@@ -219,10 +219,13 @@ export function inspectProjectForPolicy(
     ? {
         projectId: id,
         channel: channelProfile.id,
+        aspect,
+        durationSec,
         title,
         description,
         style: inferredStyle,
         narration,
+        visualsCode,
         hasNarration: Boolean(narration),
         hasLegacyVoiceFile,
         hasLyrics,

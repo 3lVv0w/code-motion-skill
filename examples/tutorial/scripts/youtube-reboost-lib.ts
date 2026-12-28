@@ -61,6 +61,103 @@ export interface YouTubeVideoSnippet {
   defaultAudioLanguage?: string
 }
 
+export type YouTubePrivacyStatus = "public" | "unlisted" | "private"
+
+export interface YouTubeVideoStatus {
+  privacyStatus?: YouTubePrivacyStatus | string
+  publishAt?: string
+  selfDeclaredMadeForKids?: boolean
+  embeddable?: boolean
+  license?: string
+  publicStatsViewable?: boolean
+  containsSyntheticMedia?: boolean
+}
+
+export interface VideoStatusUpdateOptions {
+  privacyStatus?: YouTubePrivacyStatus
+  clearSchedule?: boolean
+  containsSyntheticMedia?: boolean
+}
+
+export function buildVideoStatusUpdatePayload(
+  videoId: string,
+  existingStatus: YouTubeVideoStatus | undefined,
+  opts: VideoStatusUpdateOptions
+): { id: string; status: YouTubeVideoStatus } {
+  const privacyStatus = (opts.privacyStatus ?? existingStatus?.privacyStatus ?? "private") as YouTubePrivacyStatus
+  if (privacyStatus !== "public" && privacyStatus !== "unlisted" && privacyStatus !== "private") {
+    throw new Error(`Invalid privacyStatus "${privacyStatus}" (expected public, unlisted, or private).`)
+  }
+
+  const status: YouTubeVideoStatus = {
+    privacyStatus,
+  }
+
+  if (!opts.clearSchedule && privacyStatus === "private" && existingStatus?.publishAt) {
+    status.publishAt = existingStatus.publishAt
+  }
+  if (typeof existingStatus?.selfDeclaredMadeForKids === "boolean") {
+    status.selfDeclaredMadeForKids = existingStatus.selfDeclaredMadeForKids
+  }
+  if (typeof existingStatus?.embeddable === "boolean") {
+    status.embeddable = existingStatus.embeddable
+  }
+  if (typeof existingStatus?.license === "string" && existingStatus.license) {
+    status.license = existingStatus.license
+  }
+  if (typeof existingStatus?.publicStatsViewable === "boolean") {
+    status.publicStatsViewable = existingStatus.publicStatsViewable
+  }
+  if (typeof opts.containsSyntheticMedia === "boolean") {
+    status.containsSyntheticMedia = opts.containsSyntheticMedia
+  } else if (typeof existingStatus?.containsSyntheticMedia === "boolean") {
+    status.containsSyntheticMedia = existingStatus.containsSyntheticMedia
+  }
+
+  return { id: videoId, status }
+}
+
+export function canSafelyDeleteDraft(video: {
+  status?: { privacyStatus?: string }
+  statistics?: { viewCount?: string | number }
+}): { ok: boolean; reason?: string } {
+  const privacy = video.status?.privacyStatus
+  if (privacy !== "private") {
+    return {
+      ok: false,
+      reason: `Refusing to delete video: privacyStatus is "${privacy ?? "unknown"}" (must be "private").`,
+    }
+  }
+  const rawViews = video.statistics?.viewCount
+  if (rawViews === undefined || rawViews === null || String(rawViews).trim() === "") {
+    return {
+      ok: false,
+      reason: "Refusing to delete video: viewCount is missing or unavailable.",
+    }
+  }
+  const views = Number(rawViews)
+  if (!Number.isFinite(views) || views !== 0) {
+    return {
+      ok: false,
+      reason: `Refusing to delete video: viewCount is ${video.statistics?.viewCount} (must be 0).`,
+    }
+  }
+  return { ok: true }
+}
+
+export function filterManifestVideos(manifest: ReboostManifest, onlyVideoIds?: string[]): ReboostManifest {
+  if (!onlyVideoIds || onlyVideoIds.length === 0) return manifest
+  const allowed = new Set(
+    onlyVideoIds
+      .map((raw) => extractYouTubeVideoId(raw) ?? raw.trim())
+      .filter(Boolean)
+  )
+  return {
+    ...manifest,
+    videos: manifest.videos.filter((v) => allowed.has(v.videoId)),
+  }
+}
+
 export interface ReboostAuditInput {
   videoId: string
   title: string

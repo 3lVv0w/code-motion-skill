@@ -12,6 +12,8 @@ import {
   detectAvailableLlmProvider,
   generateProject,
   registerProjectInIndex,
+  resolveGeminiVoicePersona,
+  resolvePaletteVariant,
   slugifyTopic,
 } from "../scripts/generate-project"
 import {
@@ -339,5 +341,48 @@ describe("Automated Generation & Multi-Platform Social Pipeline", () => {
 
     // Staggering "auto" preserves "auto" sentinel for day-offset calculation
     expect(computeStaggeredSchedule("auto", 2, 24)).toBe("auto")
+  })
+
+  test("generator enforces frame-0 hook, rotated horoscope palettes, genre Gemini personas, and standalone Short titles", () => {
+    const horoBp = buildTemplateBlueprint({
+      id: "horoscope-2570-jan-luck-top3",
+      topic: "Top 3 ราศีเปิดปี 2570 ดวงพุ่งแรงสุด",
+      style: "tech-glow",
+      lang: "th",
+      relatedVideoHook: "ดูคำทำนายครบ 12 ราศีเต็มๆ",
+    })
+    const horoVisuals = compileVisualsJs(horoBp)
+    expect(horoVisuals).toContain("const enter = idx === 0 ? 1 : EO(t, beat.start, beat.start + 0.30)")
+    expect(horoVisuals).not.toContain("EO(t, beat.start, beat.start + 0.55)")
+
+    const horoNar = JSON.parse(compileNarrationJson(horoBp))
+    expect(horoNar.beats[0].start).toBe(0.05)
+    expect(horoNar.gemini.voice).toBe("Aoede")
+    expect(horoNar.beats.at(-1).text).toContain("ดูคำทำนายครบ 12 ราศีเต็มๆ")
+    expect(horoBp.social.youtube.description).toContain("ดูคำทำนายครบ 12 ราศีเต็มๆ")
+
+    // Consecutive horoscope IDs deterministically rotate tech-glow accent colorways
+    const variants = [
+      "horoscope-2570-jan-luck-top3",
+      "horoscope-2570-jan-career-break",
+      "horoscope-2570-jan-money-leak",
+      "horoscope-2570-jan-love-shift",
+      "horoscope-2570-feb-fire-air",
+    ].map((id) => resolvePaletteVariant("tech-glow", id).accent)
+    expect(new Set(variants).size).toBeGreaterThanOrEqual(3)
+    expect(resolvePaletteVariant("tech-glow", "dns-explainer").accent).toBe("#00f0ff")
+    expect(resolvePaletteVariant("tech-glow", "star-2570-luck", "ดูดวง 3 ราศีธาตุไฟ").accent).not.toBe("#00f0ff")
+
+    // Standalone micro-horror uses Charon persona and omits EP.xx from YouTube Short title
+    const horrorBp = buildTemplateBlueprint({
+      id: "horror-3am-floor-13",
+      topic: "ลิฟต์หยุดชั้น 13 ทั้งที่ตึกมีแค่ 12 ชั้น",
+      style: "film-noir",
+      lang: "th",
+      relatedVideoHook: "ดูตอนจบฉบับเต็ม",
+    })
+    expect(resolveGeminiVoicePersona(horrorBp)).toBe("Charon")
+    expect(horrorBp.social.youtube.title).not.toMatch(/\bEP\.\d+/i)
+    expect(horrorBp.social.youtube.title).toContain("#shorts")
   })
 })

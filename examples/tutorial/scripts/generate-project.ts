@@ -324,6 +324,84 @@ export function resolvePalette(style: string): StylePalette {
   return STYLE_PALETTES[key] ?? STYLE_PALETTES["tech-glow"]!
 }
 
+const HOROSCOPE_CUE_RE = /(?:horoscope|zodiac|ราศี|รหัสดาว|ดูดวง)/i
+
+const HOROSCOPE_THEME_VARIANTS: Array<
+  Pick<StylePalette, "bgTop" | "bgBottom" | "cardBorder" | "accent" | "accent2" | "gridColor">
+> = [
+  {
+    // solar-crimson
+    bgTop: "#190710",
+    bgBottom: "#2b0c1c",
+    cardBorder: "#ff6b4a",
+    accent: "#ff6b4a",
+    accent2: "#fbbf24",
+    gridColor: "rgba(255, 107, 74, 0.14)",
+  },
+  {
+    // jade-vault
+    bgTop: "#051714",
+    bgBottom: "#0a2a23",
+    cardBorder: "#2dd4bf",
+    accent: "#2dd4bf",
+    accent2: "#facc15",
+    gridColor: "rgba(45, 212, 191, 0.14)",
+  },
+  {
+    // amethyst-eclipse
+    bgTop: "#110824",
+    bgBottom: "#211042",
+    cardBorder: "#c084fc",
+    accent: "#c084fc",
+    accent2: "#f472b6",
+    gridColor: "rgba(192, 132, 252, 0.14)",
+  },
+  {
+    // cobalt-starlight
+    bgTop: "#050d24",
+    bgBottom: "#0b1c47",
+    cardBorder: "#38bdf8",
+    accent: "#38bdf8",
+    accent2: "#a78bfa",
+    gridColor: "rgba(56, 189, 248, 0.14)",
+  },
+  {
+    // obsidian-gold
+    bgTop: "#141006",
+    bgBottom: "#241b0a",
+    cardBorder: "#f59e0b",
+    accent: "#f59e0b",
+    accent2: "#fde047",
+    gridColor: "rgba(245, 158, 11, 0.14)",
+  },
+]
+
+export function resolvePaletteVariant(style: string, id?: string, topic?: string): StylePalette {
+  const base = resolvePalette(style)
+  const haystack = `${id ?? ""} ${topic ?? ""}`.trim()
+  if (base.id !== "tech-glow" || !haystack || !HOROSCOPE_CUE_RE.test(haystack)) {
+    return base
+  }
+  const seedStr = id?.trim() || topic?.trim() || haystack
+  const hash = Array.from(seedStr).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7)
+  const variant = HOROSCOPE_THEME_VARIANTS[hash % HOROSCOPE_THEME_VARIANTS.length]!
+  return { ...base, ...variant }
+}
+
+export function resolveGeminiVoicePersona(
+  bp: Pick<VideoBlueprint, "style" | "id" | "topic" | "voice" | "lang">
+): string {
+  const style = (bp.style ?? "").trim().toLowerCase()
+  const haystack = `${bp.id ?? ""} ${bp.topic ?? ""}`
+  if (style === "tech-glow" && HOROSCOPE_CUE_RE.test(haystack)) {
+    return "Aoede"
+  }
+  if (style === "film-noir") {
+    return "Charon"
+  }
+  return /Premwadee|Achara|Aria|Ava|Emma|Jenny|Michelle|Sonia/i.test(bp.voice ?? "") ? "Kore" : "Charon"
+}
+
 export function estimateBeatDuration(text: string, lang: "en" | "th"): number {
   if (lang === "th") {
     const chars = text.replace(/\s+/g, "").length
@@ -345,6 +423,7 @@ export interface GenerateTopicInput {
   series?: string
   episode?: number
   nextTitle?: string
+  relatedVideoHook?: string
   pollQuestion?: string
   pollOptions?: [string, string]
   provider?: GeneratorProvider
@@ -365,8 +444,8 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
   const format: VideoFormat = input.format === "ad" ? "ad" : "explainer"
   const lang: "en" | "th" = input.lang ?? (/[\u0E00-\u0E7F]/.test(input.topic) ? "th" : "en")
   const style = input.style?.trim().toLowerCase() || (format === "ad" ? "product-launch" : "tech-glow")
-  const palette = resolvePalette(style)
   const id = input.id ? slugifyTopic(input.id) : slugifyTopic(input.topic)
+  const palette = resolvePaletteVariant(style, id, input.topic)
   const facts = (input.facts || []).map((f) => f.trim()).filter(Boolean)
   const handle =
     process.env.REMOTION_TIKTOK_HANDLE?.trim() ||
@@ -605,7 +684,8 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
     }
   }
 
-  const epLabel = input.episode ? `EP.${String(input.episode).padStart(2, "0")}` : "DEEP DIVE"
+  const epLabel = input.episode ? `EP.${String(input.episode).padStart(2, "0")}` : style === "film-noir" ? "เรื่องเล่าตีสาม" : "DEEP DIVE"
+  const relatedHook = input.relatedVideoHook?.trim()
 
   const f1 =
     facts[0] ||
@@ -690,11 +770,17 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
           {
             id: "outro",
             chapter: "ตอนต่อไป",
-            kicker: "ติดตามตอนต่อไป",
-            headline: input.nextTitle ? `ตอนหน้า: ${truncateWords(input.nextTitle, 34)}` : "กดติดตามเพื่อดูตอนต่อไป",
+            kicker: relatedHook ? "ดูฉบับเต็มต่อเลย" : "ติดตามตอนต่อไป",
+            headline: relatedHook
+              ? truncateWords(relatedHook, 40)
+              : input.nextTitle
+                ? `ตอนหน้า: ${truncateWords(input.nextTitle, 34)}`
+                : "กดติดตามเพื่อดูตอนต่อไป",
             bullets: [`ติดตาม ${handle}`],
             diagram: "outro",
-            narration: `กดติดตามช่องไว้เลย แล้วเจอกันใหม่ในตอนหน้าครับ`,
+            narration: relatedHook
+              ? `${relatedHook} กดดูในคลิปด้านล่างได้เลยครับ`
+              : `กดติดตามช่องไว้เลย แล้วเจอกันใหม่ในตอนหน้าครับ`,
           },
         ]
       : [
@@ -754,13 +840,19 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
           {
             id: "outro",
             chapter: "Next Episode",
-            kicker: "UP NEXT",
-            headline: input.nextTitle ? `Next: ${truncateWords(input.nextTitle, 36)}` : "Follow for More Breakdowns",
+            kicker: relatedHook ? "WATCH FULL VIDEO" : "UP NEXT",
+            headline: relatedHook
+              ? truncateWords(relatedHook, 40)
+              : input.nextTitle
+                ? `Next: ${truncateWords(input.nextTitle, 36)}`
+                : "Follow for More Breakdowns",
             bullets: [`Follow ${handle} · Animated in code`],
             diagram: "outro",
-            narration: input.nextTitle
-              ? `Follow for the next episode: ${input.nextTitle}.`
-              : `Follow for more sixty-F-P-S visual explainers built entirely in code.`,
+            narration: relatedHook
+              ? `${relatedHook} Watch the linked video below and follow for more.`
+              : input.nextTitle
+                ? `Follow for the next episode: ${input.nextTitle}.`
+                : `Follow for more sixty-F-P-S visual explainers built entirely in code.`,
           },
         ]
 
@@ -794,6 +886,7 @@ export function buildTemplateBlueprint(input: GenerateTopicInput): VideoBlueprin
     f1,
     f2,
     f3,
+    ...(relatedHook ? [`📺 ${relatedHook}`] : []),
     `${pollQuestion} (${pollOptions[0]} / ${pollOptions[1]})`,
     hashtags,
   ].join("\n\n")
@@ -937,7 +1030,15 @@ Topic: "${input.topic}"
 Language: "${base.lang}" (${base.lang === "th" ? "Thai" : "English"})
 Style: "${base.style}"
 ${input.facts?.length ? `Facts to incorporate:\n- ${input.facts.join("\n- ")}` : ""}
-${input.series ? `Series: ${input.series} EP.${input.episode ?? 1}` : ""}
+${input.series ? `Series: ${input.series}${input.episode ? ` EP.${input.episode}` : ""}` : ""}
+${input.relatedVideoHook ? `Related-video CTA to weave into the outro beat: "${input.relatedVideoHook}"` : ""}
+
+Strict Hook & Packaging Rules:
+- Frame 0 must display an instant bold payoff headline (no channel intro or slow buildup).
+- Beat 0 narration must deliver a spoken curiosity hook within the first 1.5 seconds.
+- Keep visual beats fast (2–3s rhythm per visual change).
+- Do NOT put EP.xx / ตอนที่ / Season numbering in standalone Short titles.
+- End on a clear Related-Video cliffhanger CTA or subscribe prompt.
 
 Return ONLY valid JSON matching this exact shape (no prose outside JSON):
 {
@@ -1267,8 +1368,8 @@ function rateToLocalSpeed(rate?: string): number | undefined {
 
 export function compileNarrationJson(bp: VideoBlueprint): string {
   let cursor = 0
-  const beats = bp.beats.map((b) => {
-    const start = Number((cursor + 0.15).toFixed(2))
+  const beats = bp.beats.map((b, idx) => {
+    const start = idx === 0 ? 0.05 : Number((cursor + 0.15).toFixed(2))
     cursor += b.dur
     return {
       start,
@@ -1290,9 +1391,8 @@ export function compileNarrationJson(bp: VideoBlueprint): string {
       voice: localVoice,
       ...(localSpeed ? { speed: localSpeed } : {}),
     },
-    // Match the Edge voice's gender: Thai scripts end in ครับ or ค่ะ to suit the speaker.
     gemini: {
-      voice: /Premwadee|Achara|Aria|Ava|Emma|Jenny|Michelle|Sonia/i.test(bp.voice ?? "") ? "Kore" : "Charon",
+      voice: resolveGeminiVoicePersona(bp),
     },
     elevenlabs: {
       voice: "JBFqnCBsd6RMkjVDRZzb",
@@ -1354,7 +1454,7 @@ export function compileScoreJs(bp: VideoBlueprint): string {
 }
 
 export function compileVisualsJs(bp: VideoBlueprint): string {
-  const palette = resolvePalette(bp.style)
+  const palette = resolvePaletteVariant(bp.style, bp.id, bp.topic)
   const seed = Array.from(bp.id).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 99991, 137)
   const pollIdx = bp.beats.findIndex((b) => b.diagram === "poll")
 
@@ -1676,7 +1776,7 @@ export function compileVisualsJs(bp: VideoBlueprint): string {
     }
     const beat = beats[idx]
     const scene = SCENES[idx] || SCENES[0]
-    const enter = EO(t, beat.start, beat.start + 0.55)
+    const enter = idx === 0 ? 1 : EO(t, beat.start, beat.start + 0.30)
 
     const sx = vp.safe.left
     const sw = vp.safe.w

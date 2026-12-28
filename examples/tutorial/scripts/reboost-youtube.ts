@@ -6,20 +6,41 @@ import { resolveYouTubeChannelProfile, resolveYouTubeTokenPath } from "./youtube
 import {
   auditVideoForReboost,
   buildVideoSnippetUpdatePayload,
+  buildVideoStatusUpdatePayload,
+  canSafelyDeleteDraft,
   cleanYouTubeTags,
   extractYouTubeVideoId,
+  filterManifestVideos,
   formatReboostAuditReport,
   parseReboostManifest,
   validateThumbnailFile,
   type ReboostAuditResult,
   type ReboostManifest,
+  type YouTubePrivacyStatus,
   type YouTubeVideoSnippet,
+  type YouTubeVideoStatus,
 } from "./youtube-reboost-lib"
 
 const root = join(import.meta.dir, "..")
 loadSocialEnv(root)
 
-const { flags, positional } = parseArgs(process.argv.slice(2))
+const BOOLEAN_FLAGS = new Set([
+  "audit",
+  "apply",
+  "dry-run",
+  "thumbnails-only",
+  "metadata-only",
+  "skip-playlists",
+  "skip-comments",
+  "json",
+  "help",
+  "h",
+  "clear-schedule",
+  "synthetic",
+  "delete-private-draft",
+])
+
+const { flags, positional } = parseArgs(process.argv.slice(2), BOOLEAN_FLAGS)
 
 if (flags.help || flags.h || (positional.length === 0 && !flags.manifest && !flags.video && !flags.videos && !flags.playlist)) {
   console.log(`
@@ -46,6 +67,11 @@ Options:
   --tags "a,b,c"                Comma-separated replacement tags (single-video mode)
   --thumbnail <file.jpg|png>    Custom thumbnail path (<= 2 MB JPEG/PNG, single-video mode)
   --comment "<text>"            Post a new engagement comment (pin manually in Studio)
+  --privacy <status>            Update status.privacyStatus (public | unlisted | private)
+  --clear-schedule              Clear scheduled publishAt when updating status
+  --synthetic                   Set status.containsSyntheticMedia=true via videos.update
+  --delete-private-draft        Safely delete a private 0-view draft (single --video mode only)
+  --only-videos <id1,id2,...>   Filter manifest videos to specific video IDs
   --thumbnails-only             In manifest mode, only upload custom thumbnails (skip metadata/playlists/comments)
   --metadata-only               In manifest mode, only update titles/descriptions/tags
   --skip-playlists              Skip manifest playlist operations
@@ -177,7 +203,7 @@ async function fetchVideosDetails(token: string, videoIds: string[]): Promise<Ma
   for (let i = 0; i < videoIds.length; i += 50) {
     const chunk = videoIds.slice(i, i + 50)
     const url = new URL("https://www.googleapis.com/youtube/v3/videos")
-    url.searchParams.set("part", "snippet,statistics,contentDetails")
+    url.searchParams.set("part", "snippet,statistics,contentDetails,status")
     url.searchParams.set("id", chunk.join(","))
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
     if (!res.ok) {
@@ -254,15 +280,30 @@ async function runApplyOrDryRun() {
   const metadataOnly = Boolean(flags["metadata-only"])
   const skipPlaylists = Boolean(flags["skip-playlists"]) || thumbnailsOnly
   const skipComments = Boolean(flags["skip-comments"]) || thumbnailsOnly || metadataOnly
+  const clearSchedule = Boolean(flags["clear-schedule"])
+  const setSynthetic = Boolean(flags.synthetic)
+  const deletePrivateDraft = Boolean(flags["delete-private-draft"])
+
+  const rawPrivacy = typeof flags.privacy === "string" ? flags.privacy.trim().toLowerCase() : undefined
+  if (rawPrivacy && rawPrivacy !== "public" && rawPrivacy !== "unlisted" && rawPrivacy !== "private") {
+    throw new Error(`Invalid --privacy "${flags.privacy}". Expected public, unlisted, or private.`)
+  }
+  const privacyOpt = rawPrivacy as YouTubePrivacyStatus | undefined
 
   let manifest: ReboostManifest
   if (typeof flags.manifest === "string") {
+    if (deletePrivateDraft || privacyOpt || clearSchedule || setSynthetic) {
+      throw new Error("--privacy, --clear-schedule, --synthetic, and --delete-private-draft are supported only in single --video mode.")
+    }
     const manifestPath = resolve(flags.manifest)
     if (!existsSync(manifestPath)) {
       throw new Error(`Manifest file not found: ${manifestPath}`)
     }
     const raw = JSON.parse(readFileSync(manifestPath, "utf8"))
     manifest = parseReboostManifest(raw, dirname(manifestPath))
+    if (typeof flags["only-videos"] === "string" && flags["only-videos"].trim()) {
+      manifest = filterManifestVideos(manifest, flags["only-videos"].split(","))
+    }
   } else {
     const rawId = typeof flags.video === "string" ? flags.video : positional[0] || ""
     const videoId = extractYouTubeVideoId(rawId)
@@ -325,6 +366,14 @@ async function runApplyOrDryRun() {
       if (!skipComments && v.comment) {
         console.log(`  • Comment:     "${v.comment.split("\n")[0]}"`)
       }
+      if (privacyOpt || clearSchedule || setSynthetic) {
+        console.log(
+          `  • Status:      ${privacyOpt ? `privacy=${privacyOpt}` : "keep privacy"}${clearSchedule ? ", clear publishAt" : ""}${setSynthetic ? ", containsSyntheticMedia=true" : ""}`
+        )
+      }
+      if (deletePrivateDraft) {
+        console.log(`  • Delete:      DELETE private 0-view draft (verified before deletion)`)
+      }
     }
     if (!skipPlaylists && manifest.playlists) {
       console.log(`\nPlaylists planned:`)
@@ -340,20 +389,57 @@ async function runApplyOrDryRun() {
 
   const { token } = await getStoredAccessToken(channelProfile.id)
 
-  // Fetch current snippets once for metadata updates (to preserve categoryId & defaultLanguage)
-  const needsSnippetIds = thumbnailsOnly
-    ? []
-    : manifest.videos
-        .filter((v) => v.title || v.description !== undefined || v.tags || v.defaultLanguage || v.categoryId)
-        .map((v) => v.videoId)
-  const existingMap = needsSnippetIds.length > 0 ? await fetchVideosDetails(token, needsSnippetIds) : new Map()
+  const hasStatusOp = Boolean(privacyOpt || clearSchedule || setSynthetic)
+  const needsDetailsIds = manifest.videos
+    .filter(
+      (v) =>
+        deletePrivateDraft ||
+        hasStatusOp ||
+        (!thumbnailsOnly &&
+          Boolean(
+            v.title ||
+              v.description !== undefined ||
+              v.tags ||
+              v.defaultLanguage ||
+              v.categoryId
+          ))
+    )
+    .map((v) => v.videoId)
+  const existingMap = needsDetailsIds.length > 0 ? await fetchVideosDetails(token, needsDetailsIds) : new Map()
 
   let updatedMeta = 0
+  let updatedStatus = 0
+  let deletedDrafts = 0
   let uploadedThumbs = 0
   let postedComments = 0
 
   for (const [i, v] of manifest.videos.entries()) {
     console.log(`[${i + 1}/${manifest.videos.length}] Processing ${v.videoId}${v.label ? ` (${v.label})` : ""}...`)
+
+    if (deletePrivateDraft) {
+      const existingItem = existingMap.get(v.videoId)
+      if (!existingItem) {
+        throw new Error(`Video ${v.videoId} not found via videos.list — cannot verify draft status before deletion.`)
+      }
+      const safety = canSafelyDeleteDraft(existingItem)
+      if (!safety.ok) {
+        throw new Error(`[${v.videoId}] ${safety.reason}`)
+      }
+      const delRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(v.videoId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      )
+      if (delRes.ok) {
+        deletedDrafts++
+        console.log(`  ✅ Deleted private 0-view draft (${v.videoId}).`)
+      } else {
+        throw new Error(`Failed to delete ${v.videoId} (${delRes.status}): ${await delRes.text()}`)
+      }
+      continue
+    }
 
     // 1. Metadata update (videos.update)
     if (!thumbnailsOnly && (v.title || v.description !== undefined || v.tags || v.defaultLanguage || v.categoryId)) {
@@ -375,6 +461,36 @@ async function runApplyOrDryRun() {
           console.log(`  ✅ Metadata updated (categoryId=${body.snippet.categoryId}).`)
         } else {
           console.warn(`  ❌ Metadata update failed (${res.status}): ${await res.text()}`)
+        }
+      }
+    }
+
+    // 1b. Status update (videos.update?part=status)
+    if (hasStatusOp) {
+      const existingStatus = existingMap.get(v.videoId)?.status as YouTubeVideoStatus | undefined
+      if (!existingStatus) {
+        console.warn(`  ⚠️ Video ${v.videoId} status not found via videos.list — skipping status update.`)
+      } else {
+        const statusBody = buildVideoStatusUpdatePayload(v.videoId, existingStatus, {
+          ...(privacyOpt ? { privacyStatus: privacyOpt } : {}),
+          ...(clearSchedule ? { clearSchedule: true } : {}),
+          ...(setSynthetic ? { containsSyntheticMedia: true } : {}),
+        })
+        const res = await fetch("https://www.googleapis.com/youtube/v3/videos?part=status", {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json; charset=UTF-8",
+          },
+          body: JSON.stringify(statusBody),
+        })
+        if (res.ok) {
+          updatedStatus++
+          console.log(
+            `  ✅ Status updated (privacyStatus=${statusBody.status.privacyStatus}${statusBody.status.publishAt ? `, publishAt=${statusBody.status.publishAt}` : ", unscheduled"}).`
+          )
+        } else {
+          console.warn(`  ❌ Status update failed (${res.status}): ${await res.text()}`)
         }
       }
     }
@@ -531,6 +647,8 @@ async function runApplyOrDryRun() {
   console.log(`\n======================================================`)
   console.log(`🎉 RE-BOOST COMPLETE`)
   console.log(`   Metadata updated:   ${updatedMeta}`)
+  console.log(`   Status updated:     ${updatedStatus}`)
+  console.log(`   Drafts deleted:     ${deletedDrafts}`)
   console.log(`   Thumbnails set:     ${uploadedThumbs}`)
   console.log(`   Comments posted:    ${postedComments}`)
   console.log(`======================================================\n`)

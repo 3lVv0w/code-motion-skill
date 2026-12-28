@@ -34,6 +34,7 @@
     "reboost:yt": "bun scripts/reboost-youtube.ts",
     "localize:yt": "bun scripts/localize-youtube.ts",
     "track:yt": "bun scripts/track-youtube.ts",
+    "analytics:yt": "bun scripts/analytics-youtube.ts",
     "upload:ig": "bun scripts/upload-instagram.ts",
     "upload:fb": "bun scripts/upload-facebook.ts",
     "upload:tt": "bun scripts/upload-tiktok.ts",

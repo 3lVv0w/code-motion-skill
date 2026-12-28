@@ -5,8 +5,11 @@ import { join } from "node:path"
 import {
   auditVideoForReboost,
   buildVideoSnippetUpdatePayload,
+  buildVideoStatusUpdatePayload,
+  canSafelyDeleteDraft,
   cleanYouTubeTags,
   extractYouTubeVideoId,
+  filterManifestVideos,
   formatReboostAuditReport,
   parseReboostManifest,
   resolveThumbnailMimeType,
@@ -166,5 +169,55 @@ describe("youtube-reboost-lib", () => {
     expect(report).toContain("HIGH")
     expect(report).toContain("SKIP")
     expect(report).toContain("DEMO_VID_01")
+  })
+
+  test("buildVideoStatusUpdatePayload preserves safe fields and clears schedule when requested", () => {
+    const existing = {
+      privacyStatus: "private",
+      publishAt: "2026-12-31T14:00:00Z",
+      selfDeclaredMadeForKids: false,
+      embeddable: true,
+      license: "youtube",
+      publicStatsViewable: true,
+    }
+    const unscheduled = buildVideoStatusUpdatePayload("xkVd3ZkO9es", existing, {
+      privacyStatus: "private",
+      clearSchedule: true,
+    })
+    expect(unscheduled.status.privacyStatus).toBe("private")
+    expect(unscheduled.status.publishAt).toBeUndefined()
+    expect(unscheduled.status.selfDeclaredMadeForKids).toBe(false)
+    expect(unscheduled.status.embeddable).toBe(true)
+
+    const unlisted = buildVideoStatusUpdatePayload("6mtsvy3vGWw", existing, {
+      privacyStatus: "unlisted",
+      containsSyntheticMedia: true,
+    })
+    expect(unlisted.status.privacyStatus).toBe("unlisted")
+    expect(unlisted.status.publishAt).toBeUndefined()
+    expect(unlisted.status.containsSyntheticMedia).toBe(true)
+  })
+
+  test("canSafelyDeleteDraft requires private status and 0 views", () => {
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "private" }, statistics: { viewCount: "0" } }).ok).toBe(true)
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "public" }, statistics: { viewCount: "0" } }).ok).toBe(false)
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "unlisted" }, statistics: { viewCount: "0" } }).ok).toBe(false)
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "private" }, statistics: { viewCount: "5" } }).ok).toBe(false)
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "private" } }).ok).toBe(false)
+    expect(canSafelyDeleteDraft({ status: { privacyStatus: "private" }, statistics: {} }).ok).toBe(false)
+  })
+
+  test("filterManifestVideos subsets videos by ID or URL", () => {
+    const manifest = parseReboostManifest({
+      channel: "kmvsd",
+      videos: [
+        { videoId: "DEMO_VID_01", title: "One" },
+        { videoId: "DEMO_VID_02", title: "Two" },
+        { videoId: "DEMO_VID_03", title: "Three" },
+      ],
+    })
+    const filtered = filterManifestVideos(manifest, ["DEMO_VID_02", "https://youtu.be/DEMO_VID_03"])
+    expect(filtered.videos.map((v) => v.videoId)).toEqual(["DEMO_VID_02", "DEMO_VID_03"])
+    expect(filterManifestVideos(manifest, undefined).videos).toHaveLength(3)
   })
 })

@@ -37,6 +37,9 @@ export interface PolicyFinding {
     | "TRADEMARK_SPEC_AD"
     | "NEAR_DUPLICATE_MOVIE_CUTS"
     | "SYNTHETIC_MEDIA_REVIEW"
+    | "SHORT_SERIALIZED_EPISODE_TITLE"
+    | "SHORT_SLOW_OPENING_HOOK"
+    | "SHORT_MISSING_FUNNEL_CTA"
   severity: PolicySeverity
   message: string
   remediation: string
@@ -76,6 +79,7 @@ export interface PolicyAuditInput {
   projectId: string
   channel: string
   aspect?: "9:16" | "16:9" | "1:1"
+  durationSec?: number
   blockSameChannelDuplicate?: boolean
   title?: string
   description?: string
@@ -85,9 +89,10 @@ export interface PolicyAuditInput {
   narration?: {
     engine?: string
     voice?: string
-    beats?: Array<{ text?: string; engine?: string; voice?: string }>
+    beats?: Array<{ start?: number; text?: string; engine?: string; voice?: string }>
     cast?: Record<string, string | { engine?: string; voice?: string }>
   } | null
+  visualsCode?: string
   hasNarration?: boolean
   hasLegacyVoiceFile?: boolean
   hasLyrics?: boolean
@@ -800,7 +805,10 @@ export function auditYouTubePolicy(input: PolicyAuditInput): PolicyAuditResult {
 
   // Check 4: Template burst / high-repetition series check
   const seriesKey = inferSeriesKey(input.projectId, input.series)
-  if (HIGH_TEMPLATE_RISK_SERIES_RE.test(`${input.projectId} ${seriesKey ?? ""} ${input.title ?? ""}`)) {
+  const isHighRiskTemplate = HIGH_TEMPLATE_RISK_SERIES_RE.test(
+    `${input.projectId} ${seriesKey ?? ""} ${input.title ?? ""}`
+  )
+  if (isHighRiskTemplate) {
     findings.push({
       code: "TEMPLATE_BURST",
       severity: "warn",
@@ -808,23 +816,85 @@ export function auditYouTubePolicy(input: PolicyAuditInput): PolicyAuditResult {
       remediation:
         "Ensure each episode has distinct visuals, pacing, and narrative structure rather than swapping text into an identical template, and space uploads apart.",
     })
-  } else if (input.ledger && seriesKey) {
+  }
+  const ledgerSeriesKey = seriesKey || (isHighRiskTemplate ? "horoscope" : undefined)
+  if (input.ledger && ledgerSeriesKey) {
     const windowMs = burstWindowHours * 3600 * 1000
+    const maxInWindow = isHighRiskTemplate ? 1 : burstMaxSameSeries
     const recentSameSeries = input.ledger.uploads.filter((u) => {
       if (normalizeYouTubeChannelProfile(u.channel) !== channel) return false
       const uSeries = inferSeriesKey(u.projectId, u.series)
-      if (uSeries !== seriesKey) return false
+      const uMatchesHighRisk = isHighRiskTemplate && HIGH_TEMPLATE_RISK_SERIES_RE.test(`${u.projectId} ${u.series ?? ""} ${u.title ?? ""}`)
+      if (uSeries !== ledgerSeriesKey && !uMatchesHighRisk) return false
       if (u.projectId.trim().toLowerCase() === input.projectId.trim().toLowerCase()) return false
       const ts = Date.parse(u.publishAt ?? u.uploadedAt)
       return !Number.isNaN(ts) && Math.abs(targetTimeMs - ts) <= windowMs
     })
-    if (recentSameSeries.length >= burstMaxSameSeries) {
+    if (recentSameSeries.length >= maxInWindow) {
       findings.push({
         code: "TEMPLATE_BURST",
         severity: "warn",
-        message: `Series "${seriesKey}" already has ${recentSameSeries.length} uploads on "${channel}" within ${burstWindowHours}h. Rapid back-to-back template uploads can look mass-produced.`,
+        message: `Series "${ledgerSeriesKey}" already has ${recentSameSeries.length} upload(s) on "${channel}" within ${burstWindowHours}h. Space high-template-risk uploads at least ${burstWindowHours}h apart.`,
         remediation: `Space episodes at least ${burstWindowHours}h apart using --schedule and vary episode hooks/visual staging.`,
       })
+    }
+  }
+
+  // Check 4b: Short-form packaging & retention hooks
+  const isShort =
+    input.aspect === "9:16" ||
+    /#shorts?\b/i.test(input.title ?? "") ||
+    (input.aspect !== "16:9" &&
+      typeof input.durationSec === "number" &&
+      input.durationSec > 0 &&
+      input.durationSec <= 180)
+
+  if (isShort) {
+    if (/(?:\bEP\.?\s*\d+|ตอนที่\s*\d+|ซีซัน\s*\d+|\bSeason\s*\d+)/i.test(input.title ?? "")) {
+      findings.push({
+        code: "SHORT_SERIALIZED_EPISODE_TITLE",
+        severity: "warn",
+        message: `Short title contains serialized episode numbering ("${input.title}"). Cold Shorts feeds skip unfamiliar EP.xx sequels.`,
+        remediation:
+          "Use a standalone hook-first title without EP.xx/Season labels on Shorts, and compile serialized episodes into 16:9 omnibus movies.",
+      })
+    }
+
+    const firstBeatStart = input.narration?.beats?.[0]?.start
+    const hasSlowStart = typeof firstBeatStart === "number" && firstBeatStart > 0.5
+    const hasBlankFadeFrame0 =
+      typeof input.visualsCode === "string" &&
+      /const\s+enter\s*=\s*EO\(t,\s*beat\.start\b/.test(input.visualsCode) &&
+      !/idx\s*===\s*0/.test(input.visualsCode)
+    if (hasSlowStart || hasBlankFadeFrame0) {
+      findings.push({
+        code: "SHORT_SLOW_OPENING_HOOK",
+        severity: "warn",
+        message: hasBlankFadeFrame0
+          ? `Short fades beat 0 in from alpha 0 (blank frame 0 hurts Viewed-vs-Swiped %).`
+          : `Short opening narration starts at ${firstBeatStart}s (> 0.5s).`,
+        remediation:
+          "Render beat 0 at full opacity (idx === 0 ? 1 : ...) and start the spoken hook <= 0.5s.",
+      })
+    }
+
+    const beats = input.narration?.beats ?? []
+    if (beats.length > 0) {
+      const lastBeatText = beats[beats.length - 1]?.text ?? ""
+      const ctaHaystack = `${lastBeatText}\n${input.description ?? ""}`
+      if (
+        !/(?:ติดตาม|ตอนหน้า|คลิปด้านล่าง|คอมเมนต์|ตอนจบ|ฉบับเต็ม|subscribe|follow|related|next|watch|below|comment)/i.test(
+          ctaHaystack
+        )
+      ) {
+        findings.push({
+          code: "SHORT_MISSING_FUNNEL_CTA",
+          severity: "warn",
+          message: "Short lacks an explicit follow/subscribe or Related-Video funnel CTA in the final beat or description.",
+          remediation:
+            "End the final beat with a cliffhanger pointing to a 16:9 Related Video or a clear subscribe prompt.",
+        })
+      }
     }
   }
 

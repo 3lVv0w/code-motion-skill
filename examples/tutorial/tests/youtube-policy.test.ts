@@ -677,5 +677,91 @@ describe("YouTube Policy Guardrails", () => {
       })
       expect(ep3Audit.warnings.map((w) => w.code)).not.toContain("TEMPLATE_BURST")
     })
+
+    test("flags Short serialized episode titles, slow/blank frame-0 openings, missing funnel CTAs, and <48h Horoscope burst spacing", () => {
+      const horoLedger: YouTubeUploadLedger = {
+        version: 1,
+        uploads: [
+          {
+            projectId: "horoscope-2570-jan-01",
+            channel: "demo-motion",
+            aspect: "9:16",
+            series: "รหัสดาว 2570",
+            uploadedAt: "2027-01-03T13:00:00.000Z",
+            publishAt: "2027-01-03T13:00:00.000Z",
+          },
+        ],
+      }
+
+      const badShort = auditYouTubePolicy({
+        projectId: "horoscope-2570-jan-02",
+        channel: "demo-motion",
+        aspect: "9:16",
+        durationSec: 45,
+        title: "เงาอีสาน EP.03 ห้ามมองตาม #shorts",
+        description: "เรื่องสั้นสยองขวัญ",
+        series: "รหัสดาว 2570",
+        narration: {
+          engine: "gemini",
+          beats: [
+            { start: 0.9, text: "คืนนั้นไฟดับทั้งซอย" },
+            { text: "จบแล้ว" },
+          ],
+        },
+        visualsCode: "const enter = EO(t, beat.start, beat.start + 0.55)",
+        hasNarration: true,
+        ledger: horoLedger,
+        publishAt: "2027-01-04T13:00:00.000Z", // 24h after Jan 3 (<48h)
+      })
+
+      const warnCodes = badShort.warnings.map((w) => w.code)
+      expect(warnCodes).toContain("SHORT_SERIALIZED_EPISODE_TITLE")
+      expect(warnCodes).toContain("SHORT_SLOW_OPENING_HOOK")
+      expect(warnCodes).toContain("SHORT_MISSING_FUNNEL_CTA")
+      expect(badShort.warnings.filter((w) => w.code === "TEMPLATE_BURST").length).toBeGreaterThanOrEqual(2)
+
+      // Clean Short passes all three new Short packaging checks
+      const cleanShort = auditYouTubePolicy({
+        projectId: "horror-3am-floor-13",
+        channel: "demo-motion",
+        aspect: "9:16",
+        durationSec: 36,
+        title: "ลิฟต์หยุดชั้น 13 ทั้งที่ตึกมีแค่ 12 ชั้น! #shorts",
+        description: "ดูตอนจบฉบับเต็มในคลิปด้านล่าง",
+        narration: {
+          engine: "gemini",
+          beats: [
+            { start: 0.05, text: "ลิฟต์เปิดชั้น 13 ทั้งที่ไม่มีชั้นนี้" },
+            { text: "กดดูตอนจบเต็มๆ ในคลิปด้านล่างเลยครับ" },
+          ],
+        },
+        visualsCode: "const enter = idx === 0 ? 1 : EO(t, beat.start, beat.start + 0.30)",
+        hasNarration: true,
+      })
+      const cleanCodes = cleanShort.warnings.map((w) => w.code)
+      expect(cleanCodes).not.toContain("SHORT_SERIALIZED_EPISODE_TITLE")
+      expect(cleanCodes).not.toContain("SHORT_SLOW_OPENING_HOOK")
+      expect(cleanCodes).not.toContain("SHORT_MISSING_FUNNEL_CTA")
+
+      // 16:9 landscape video <= 180s must not trigger Short packaging checks
+      const landscapeClip = auditYouTubePolicy({
+        projectId: "isan-ep03-landscape",
+        channel: "demo-motion",
+        aspect: "16:9",
+        durationSec: 90,
+        title: "เงาอีสาน EP.03",
+        description: "เรื่องสั้นสยองขวัญ",
+        narration: {
+          engine: "gemini",
+          beats: [{ start: 0.9, text: "คืนนั้นไฟดับทั้งซอย" }, { text: "จบแล้ว" }],
+        },
+        visualsCode: "const enter = EO(t, beat.start, beat.start + 0.55)",
+        hasNarration: true,
+      })
+      const landscapeCodes = landscapeClip.warnings.map((w) => w.code)
+      expect(landscapeCodes).not.toContain("SHORT_SERIALIZED_EPISODE_TITLE")
+      expect(landscapeCodes).not.toContain("SHORT_SLOW_OPENING_HOOK")
+      expect(landscapeCodes).not.toContain("SHORT_MISSING_FUNNEL_CTA")
+    })
   })
 })
