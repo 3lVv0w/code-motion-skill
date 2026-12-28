@@ -299,7 +299,6 @@ type PlaylistItemsPage = {
  * if any page fails, so a partial list never replaces a good sync.
  */
 export async function listPlaylistVideoIds(
-  playlistId: string,
   fetchPage: (pageToken: string | undefined) => Promise<PlaylistItemsPage>
 ): Promise<string[] | null> {
   const ids: string[] = []
@@ -381,7 +380,7 @@ async function fetchViaYouTubeDataApi(
     return res.ok ? ((await res.json()) as Record<string, any>) : null
   }
 
-  const ids = await listPlaylistVideoIds(uploadsPlaylistId, (pageToken) => {
+  const ids = await listPlaylistVideoIds((pageToken) => {
     const plUrl = new URL("https://www.googleapis.com/youtube/v3/playlistItems")
     plUrl.searchParams.set("part", "contentDetails")
     plUrl.searchParams.set("playlistId", uploadsPlaylistId)

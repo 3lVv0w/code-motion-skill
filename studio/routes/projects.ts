@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs"
 import { resolve } from "node:path"
 import {
   resolveProjectDir,
+  resolveWorkspaceRelPath,
   syncProjectAssetsToPublic,
 } from "../../examples/tutorial/scripts/project-paths"
 import { isCloudSyncConfigured, pushCloudSync } from "../lib/cloud-sync"
@@ -274,7 +275,7 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
       const projects = scanAllProjects(ctx.repoRoot, studioData)
       const proj = projects.find((p) => p.id === projectId)
       if (proj?.dirPath && proj.source !== "draft-only") {
-        appendProjectTokenEvent(resolve(ctx.repoRoot, proj.dirPath), projectId, ev)
+        appendProjectTokenEvent(resolveWorkspaceRelPath(ctx.repoRoot, proj.dirPath), projectId, ev)
         const refreshed = scanAllProjects(ctx.repoRoot, studioData).filter(
           (p) => p.id === projectId
         )
@@ -297,7 +298,7 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
       const projects = scanAllProjects(ctx.repoRoot, studioData)
       const proj = projects.find((p) => p.id === projectId)
       if (proj?.dirPath && proj.source !== "draft-only") {
-        removeProjectTokenEvent(resolve(ctx.repoRoot, proj.dirPath), projectId, eventId)
+        removeProjectTokenEvent(resolveWorkspaceRelPath(ctx.repoRoot, proj.dirPath), projectId, eventId)
       }
       const existingOv = studioData.overrides[projectId]?.cost?.tokenEvents
       if (existingOv?.some((e) => e.id === eventId)) {

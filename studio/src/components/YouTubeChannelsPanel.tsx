@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import { useState } from "react"
 import type { YouTubeChannelSummary } from "../../lib/types"
 import { combineYouTubeChannelTotals } from "../../lib/youtube-channel-totals"
 import { formatNumber } from "../api"

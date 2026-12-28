@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import {
   DEFAULT_COST_RATES,
   sanitizeCostRates,
@@ -258,7 +259,7 @@ export const DEFAULT_STUDIO_DATA: StudioDataFile = {
 }
 
 export function getStudioDataPath(repoRoot: string): string {
-  return join(repoRoot, "projects", ".studio-data.json")
+  return join(resolveProjectsRoot(repoRoot), ".studio-data.json")
 }
 
 export function loadStudioData(dataPath: string): StudioDataFile {

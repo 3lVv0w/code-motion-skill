@@ -1,4 +1,3 @@
-import React from "react"
 import type { IntegrationCheckItem } from "../../../lib/types"
 
 interface IntegrationsTabProps {

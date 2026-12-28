@@ -164,7 +164,7 @@ export function resolveYouTubeProfile(
     profileId,
     active,
     tokenPath,
-    signedIn: existsSync(youTubeTokenPathForProfile(repoRoot, profileId)),
+    signedIn: existsSync(youTubeTokenPathForProfile(repoRoot, profileId, env)),
     ...resolveProfileHandle(profileId, active, studioData, env),
   }
 }
@@ -181,7 +181,7 @@ export function listYouTubeChannelProfiles(
 ): YouTubeChannelProfile[] {
   const ids = new Set<string>([
     activeYouTubeProfileId(env),
-    ...listYouTubeProfileTokenIds(repoRoot),
+    ...listYouTubeProfileTokenIds(repoRoot, env),
     ...Object.keys(studioData.youtubeChannels ?? {}),
   ])
   return [...ids]

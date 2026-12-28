@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { resolveCredentialFileForRead } from "../../examples/tutorial/scripts/project-paths"
 
 /**
  * Facebook Login ("Connect Meta") for Instagram + Facebook Page sync.
@@ -244,7 +245,7 @@ export async function connectMetaAccount(
 // ---------------------------------------------------------------------------
 
 export function getMetaTokenPath(tutorialRoot: string): string {
-  return join(tutorialRoot, META_TOKEN_FILENAME)
+  return resolveCredentialFileForRead(tutorialRoot, META_TOKEN_FILENAME)
 }
 
 export function readMetaTokenFile(tutorialRoot: string): MetaTokenFile | null {
@@ -261,6 +262,7 @@ export function readMetaTokenFile(tutorialRoot: string): MetaTokenFile | null {
 
 export function writeMetaTokenFile(tutorialRoot: string, token: MetaTokenFile): void {
   const path = getMetaTokenPath(tutorialRoot)
+  mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, JSON.stringify(token, null, 2), { mode: 0o600 })
   try {
     chmodSync(path, 0o600)

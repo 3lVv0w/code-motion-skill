@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
+import { resolveWorkspaceRelPath } from "../../examples/tutorial/scripts/project-paths"
 import {
   computeTokenEventCostUsd,
   formatTokenCount,
@@ -1048,7 +1049,7 @@ export function backfillProjectCostArtifacts(
       skipped.push(project.id)
       continue
     }
-    const dir = resolve(repoRoot, project.dirPath)
+    const dir = resolveWorkspaceRelPath(repoRoot, project.dirPath)
     if (!existsSync(dir)) {
       skipped.push(project.id)
       continue

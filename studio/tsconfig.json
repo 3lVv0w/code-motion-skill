@@ -18,5 +18,5 @@
       "remotion/*": ["./node_modules/remotion/*"]
     }
   },
-  "include": ["server.ts", "lib/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"]
+  "include": ["server.ts", "lib/**/*.ts", "routes/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"]
 }

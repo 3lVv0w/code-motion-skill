@@ -1,4 +1,3 @@
-import React from "react"
 import { formatCost, formatNumber, type StudioStateResponse } from "../api"
 import type { ActiveView } from "./TopControlRail"
 

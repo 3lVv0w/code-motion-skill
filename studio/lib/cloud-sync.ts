@@ -13,6 +13,8 @@ import {
 } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path"
+import { expandHomePath, resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
+import { getTikTokTokenPath } from "../../examples/tutorial/scripts/tiktok-auth"
 import { resolveYouTubeTokenPath } from "./metrics"
 import { getContentType } from "./mime"
 import { isSafeProjectId } from "./scanner"
@@ -127,7 +129,7 @@ export interface CloudSyncTestResult {
 }
 
 export function getCloudSecretsPath(repoRoot: string): string {
-  return join(repoRoot, "projects", SECRETS_FILENAME)
+  return join(resolveProjectsRoot(repoRoot), SECRETS_FILENAME)
 }
 
 export function maskSecretPreview(value: string): string {
@@ -395,13 +397,6 @@ function sha256File(absPath: string): string {
   return hash.digest("hex")
 }
 
-function expandHomePath(raw: string): string {
-  const trimmed = raw.trim()
-  if (trimmed === "~") return homedir()
-  if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2))
-  return resolve(trimmed)
-}
-
 function resolveRealPathOrAncestor(target: string): string {
   let cur = resolve(target)
   const missing: string[] = []
@@ -439,7 +434,7 @@ export function validateLocalMirrorDir(repoRoot: string, rawDir: string): string
   }
   const target = resolveRealPathOrAncestor(expandHomePath(rawDir))
   const realRepo = resolveRealPathOrAncestor(repoRoot)
-  const projectsDir = resolve(realRepo, "projects")
+  const projectsDir = resolveRealPathOrAncestor(resolveProjectsRoot(repoRoot))
   const gitDir = resolve(realRepo, ".git")
   const studioDir = resolve(realRepo, "studio")
   const examplesDir = resolve(realRepo, "examples")
@@ -691,7 +686,7 @@ export function collectLocalSyncFiles(
   config: CloudSyncConfig,
   opts?: { projectId?: string }
 ): LocalSyncFile[] {
-  const projectsRoot = join(repoRoot, "projects")
+  const projectsRoot = resolveProjectsRoot(repoRoot)
   const maxBytes = Math.max(1, config.maxFileSizeMB) * 1024 * 1024
   const collected: LocalSyncFile[] = []
 
@@ -975,7 +970,7 @@ export async function pullCloudSync(
     throw new Error(`No cloud sync manifest (${MANIFEST_FILENAME}) found at ${transport.targetLabel}.`)
   }
 
-  const projectsRoot = resolveRealPathOrAncestor(resolve(repoRoot, "projects"))
+  const projectsRoot = resolveRealPathOrAncestor(resolveProjectsRoot(repoRoot))
   const downloadedFiles: string[] = []
   const skippedFiles: string[] = []
   const failedFiles: Array<{ relPath: string; error: string }> = []
@@ -1106,7 +1101,7 @@ export function buildIntegrationChecks(
   const tutorialDir = join(repoRoot, "examples", "tutorial")
   const ytTokenPath = resolveYouTubeTokenPath(repoRoot)
   const hasYtToken = existsSync(ytTokenPath)
-  const hasTtToken = existsSync(join(tutorialDir, ".tiktok-token.json"))
+  const hasTtToken = existsSync(getTikTokTokenPath(tutorialDir))
 
   const aipassKey = hasEnv("AIPASS_API_KEY", "TH_AI_PASSPORT_API_KEY")
   const aipassQuota = getAiPassQuotaStatus(repoRoot, process.env)

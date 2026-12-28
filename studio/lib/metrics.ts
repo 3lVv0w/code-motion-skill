@@ -1,5 +1,10 @@
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import {
+  listCredentialDirsForScan,
+  resolveCredentialFileForRead,
+  trackLoadedEnvProjectsDir,
+} from "../../examples/tutorial/scripts/project-paths"
 import type { PlatformCode, PlatformPerformance } from "./types"
 import { ALL_PLATFORMS } from "./types"
 
@@ -31,6 +36,9 @@ export function loadWorkspaceEnv(repoRoot: string): void {
         }
         if (key && !process.env[key]) {
           process.env[key] = val
+          if (key === "CODE_MOTION_PROJECTS_DIR") {
+            trackLoadedEnvProjectsDir(repoRoot, val)
+          }
         }
       }
     } catch {
@@ -98,21 +106,30 @@ export function activeYouTubeProfileId(env: NodeJS.ProcessEnv = process.env): st
 const PROFILE_TOKEN_FILE = /^\.youtube-token\.([^/\\]+)\.json$/
 
 /** Token file a profile owns; "default" maps to the legacy `.youtube-token.json`. */
-export function youTubeTokenPathForProfile(repoRoot: string, profileId: string): string {
+export function youTubeTokenPathForProfile(
+  repoRoot: string,
+  profileId: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  return profileId === "default"
-    ? join(tutorialRoot, ".youtube-token.json")
-    : join(tutorialRoot, `.youtube-token.${profileId}.json`)
+  const fileName = profileId === "default" ? ".youtube-token.json" : `.youtube-token.${profileId}.json`
+  return resolveCredentialFileForRead(tutorialRoot, fileName, { env })
 }
 
 /** Named profiles that have a token file (`.youtube-token.<profile>.json`). Excludes "default". */
-export function listYouTubeProfileTokenIds(repoRoot: string): string[] {
-  const tutorialRoot = join(repoRoot, "examples", "tutorial")
-  if (!existsSync(tutorialRoot)) return []
-  return readdirSync(tutorialRoot)
-    .map((name) => PROFILE_TOKEN_FILE.exec(name)?.[1])
-    .map((raw) => (raw ? normalizeYouTubeProfileId(raw) : undefined))
-    .filter((id): id is string => !!id && id !== "default")
+export function listYouTubeProfileTokenIds(
+  repoRoot: string,
+  env: NodeJS.ProcessEnv = process.env
+): string[] {
+  const seen = new Set<string>()
+  for (const dir of listCredentialDirsForScan(repoRoot, env)) {
+    for (const name of readdirSync(dir)) {
+      const raw = PROFILE_TOKEN_FILE.exec(name)?.[1]
+      const id = raw ? normalizeYouTubeProfileId(raw) : undefined
+      if (id && id !== "default") seen.add(id)
+    }
+  }
+  return Array.from(seen)
 }
 
 /**
@@ -120,10 +137,10 @@ export function listYouTubeProfileTokenIds(repoRoot: string): string[] {
  * has none of its own (how Studio worked before channel profiles).
  */
 export function resolveYouTubeTokenPath(repoRoot: string, env: NodeJS.ProcessEnv = process.env): string {
-  const legacy = youTubeTokenPathForProfile(repoRoot, "default")
+  const legacy = youTubeTokenPathForProfile(repoRoot, "default", env)
   const active = activeYouTubeProfileId(env)
   if (active === "default") return legacy
-  const profilePath = youTubeTokenPathForProfile(repoRoot, active)
+  const profilePath = youTubeTokenPathForProfile(repoRoot, active, env)
   return existsSync(profilePath) ? profilePath : legacy
 }
 
@@ -138,7 +155,7 @@ export function youTubeTokenPathForSync(
 ): string {
   return profileId === activeYouTubeProfileId(env)
     ? resolveYouTubeTokenPath(repoRoot, env)
-    : youTubeTokenPathForProfile(repoRoot, profileId)
+    : youTubeTokenPathForProfile(repoRoot, profileId, env)
 }
 
 export interface YouTubeApiAuth {
@@ -160,7 +177,9 @@ interface StoredYouTubeToken {
 function readOAuthClient(tutorialRoot: string): { clientId?: string; clientSecret?: string } {
   const clientId = process.env.YOUTUBE_CLIENT_ID
   const clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-  const secretsPath = join(tutorialRoot, "client_secrets.json")
+  const secretsPath = resolveCredentialFileForRead(tutorialRoot, "client_secrets.json", {
+    includeRepoRoot: true,
+  })
   if ((clientId && clientSecret) || !existsSync(secretsPath)) return { clientId, clientSecret }
   const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
   const creds = raw.installed || raw.web || raw
@@ -199,6 +218,7 @@ async function refreshStoredToken(
   const fresh = (await res.json()) as { access_token: string; expires_in: number }
   tokenData.access_token = fresh.access_token
   tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
+  mkdirSync(dirname(tokenPath), { recursive: true })
   writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)

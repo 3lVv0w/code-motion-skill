@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from "node:fs"
 import { extname, relative, resolve, sep } from "node:path"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import type { IdeaSuggestion, PlatformCode, ProjectOverride, ReviewChecklist, StudioDataFile, WorkflowStatus } from "./types"
 import { ALL_PLATFORMS } from "./types"
 
@@ -98,7 +99,7 @@ function isAllowedMediaExtension(filePath: string): boolean {
  * not escape via symlinks.
  */
 export function isAllowedMediaPath(repoRoot: string, fullPath: string): boolean {
-  const projectsRoot = resolve(repoRoot, "projects")
+  const projectsRoot = resolve(resolveProjectsRoot(repoRoot))
   const tutorialRoot = resolve(repoRoot, "examples", "tutorial")
   const resolved = resolve(fullPath)
 

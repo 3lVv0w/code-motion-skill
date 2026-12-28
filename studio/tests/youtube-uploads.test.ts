@@ -15,7 +15,7 @@ describe("listPlaylistVideoIds", () => {
       p3: page(["c0"]),
     }
     const tokens: Array<string | undefined> = []
-    const ids = await listPlaylistVideoIds("UU123", async (token) => {
+    const ids = await listPlaylistVideoIds(async (token) => {
       tokens.push(token)
       return pages[token ?? "start"]
     })
@@ -25,12 +25,12 @@ describe("listPlaylistVideoIds", () => {
   })
 
   test("returns null when any page fails, so a partial list is never saved", async () => {
-    const ids = await listPlaylistVideoIds("UU123", async (token) => (token ? null : page(["a"], "p2")))
+    const ids = await listPlaylistVideoIds(async (token) => (token ? null : page(["a"], "p2")))
     expect(ids).toBeNull()
   })
 
   test("drops duplicate ids across pages", async () => {
-    const ids = await listPlaylistVideoIds("UU123", async (token) =>
+    const ids = await listPlaylistVideoIds(async (token) =>
       token ? page(["b", "a"]) : page(["a"], "p2")
     )
     expect(ids).toEqual(["a", "b"])

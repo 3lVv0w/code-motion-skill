@@ -1,5 +1,6 @@
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { dirname, join } from "node:path"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import { isCloudSyncConfigured, pullCloudSync } from "./cloud-sync"
 import { backfillProjectCostArtifacts } from "./cost"
 import { scanAllProjects } from "./scanner"
@@ -280,7 +281,7 @@ export class StudioAutoSyncController {
 
   private getWatchTargets(): Array<{ label: string; dir: string }> {
     return [
-      { label: "projects", dir: join(this.repoRoot, "projects") },
+      { label: "projects", dir: resolveProjectsRoot(this.repoRoot) },
       { label: "tutorial-videos", dir: join(this.repoRoot, "examples", "tutorial", "src", "videos") },
       { label: "tutorial-out", dir: join(this.repoRoot, "examples", "tutorial", "out") },
       { label: "studio-data", dir: dirname(this.dataPath) },

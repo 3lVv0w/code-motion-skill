@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { resolveWorkspaceRelPath } from "../../examples/tutorial/scripts/project-paths"
 import { getContentType } from "../lib/mime"
 import { isSpaRoutePath } from "../lib/router"
 import {
@@ -125,7 +126,7 @@ export const handleStaticRoutes: RouteHandler = async (req, url, ctx) => {
     } catch {
       return new Response("Not found", { status: 404 })
     }
-    const fullPath = resolve(ctx.repoRoot, cleanRel)
+    const fullPath = resolveWorkspaceRelPath(ctx.repoRoot, cleanRel)
     if (!isAllowedMediaPath(ctx.repoRoot, fullPath) || !existsSync(fullPath)) {
       return new Response("Not found", { status: 404 })
     }

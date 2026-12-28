@@ -323,7 +323,7 @@ export function formatTokenCount(n: number | null | undefined): string {
 
 function detectReferencedProjectIds(text: string, knownIds: Set<string>): string[] {
   const found = new Set<string>()
-  const re = /(?:projects|src\/videos)\/([a-z0-9][a-z0-9-_]{1,64})(?:\/|["'\s`)|,]|$)/gi
+  const re = /(?:[a-z0-9_-]*projects|src\/videos)\/([a-z0-9][a-z0-9-_]{1,64})(?:\/|["'\s`)|,]|$)/gi
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     const id = m[1]

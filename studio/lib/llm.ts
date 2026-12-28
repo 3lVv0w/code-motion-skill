@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import { extractOpenAiUsage } from "./tokens"
 
 export type LlmProvider = "aipass" | "gemini" | "anthropic" | "openai"
@@ -67,7 +68,7 @@ export class AiPassQuotaExceededError extends Error {
 }
 
 export function getAiPassQuotaPath(repoRoot: string): string {
-  return join(repoRoot, "projects", ".aipass-quota.json")
+  return join(resolveProjectsRoot(repoRoot), ".aipass-quota.json")
 }
 
 function parseNonNegInt(raw: string | undefined, fallback: number): number {

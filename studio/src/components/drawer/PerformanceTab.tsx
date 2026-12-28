@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import type { PlatformCode, ProjectRecord } from "../../../lib/types"
 import { ALL_PLATFORMS, PLATFORM_META } from "../../../lib/types"
 import { formatNumber } from "../../api"

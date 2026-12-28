@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { StyleMeta } from "../../lib/scanner"
 import type {
   CloudStorageProvider,

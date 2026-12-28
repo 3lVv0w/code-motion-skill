@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import {
+  resolveCredentialFileForRead,
+  resolveProjectsRoot,
+} from "../../examples/tutorial/scripts/project-paths"
 import type { GoogleDriveAuthStatus } from "./types"
 
 export const GOOGLE_DRIVE_TOKEN_FILENAME = ".gdrive-token.json"
@@ -35,7 +39,7 @@ export interface GoogleDriveClientConfig {
 }
 
 export function getGoogleDriveTokenPath(repoRoot: string): string {
-  return join(repoRoot, "projects", GOOGLE_DRIVE_TOKEN_FILENAME)
+  return join(resolveProjectsRoot(repoRoot), GOOGLE_DRIVE_TOKEN_FILENAME)
 }
 
 function maskClientId(val: string): string {
@@ -89,11 +93,18 @@ export function resolveGoogleDriveClientConfig(
     return { clientId: envId, clientSecret: envSecret, source: "env" }
   }
 
-  // 3. Existing Google OAuth client_secrets.json in examples/tutorial or repo root
-  const candidates = [
-    join(repoRoot, "examples", "tutorial", "client_secrets.json"),
-    join(repoRoot, "client_secrets.json"),
-  ]
+  // 3. Existing Google OAuth client_secrets.json in credentials dir, examples/tutorial, or repo root
+  const tutorialDir = join(repoRoot, "examples", "tutorial")
+  const candidates = Array.from(
+    new Set([
+      resolveCredentialFileForRead(tutorialDir, "client_secrets.json", {
+        env,
+        includeRepoRoot: true,
+      }),
+      join(tutorialDir, "client_secrets.json"),
+      join(repoRoot, "client_secrets.json"),
+    ])
+  )
   for (const path of candidates) {
     if (!existsSync(path)) continue
     try {

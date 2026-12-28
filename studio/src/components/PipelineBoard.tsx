@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { formatShortSlotLabel, getProjectCalendarSlot } from "../../lib/calendar"
 import { getQualityGateStatus, isScheduledBlockedByQualityGate } from "../../lib/quality-gate"
 import type { CostRates, ProjectRecord, WorkflowStatus } from "../../lib/types"

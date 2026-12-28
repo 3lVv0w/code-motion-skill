@@ -1,22 +1,35 @@
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { join, sep } from "node:path"
 import type { BunPlugin } from "bun"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 
 /**
  * Builds the browser ESM bundle for Studio UI, wiring three plugins:
- * 1. `virtual:local-projects`: conditionally loads `<repo>/projects/index.ts` when present
- *    (replacing Webpack's `require.context` in `examples/tutorial/src/videos/index.ts`).
+ * 1. `virtual:local-projects`: conditionally loads `<projectsRoot>/index.ts` when present
+ *    (replacing Webpack's `@local-projects` alias in `examples/tutorial/src/videos/index.ts`).
  * 2. Deduplicates `react`, `react-dom`, and `remotion` imports so code imported from
  *    `examples/tutorial/src/*` shares the exact same React/Remotion Context instances as
  *    `@remotion/player` inside `studio/`.
- * 3. Loads `projects/**\/*.js` with the `ts` loader (matching Remotion's Webpack/SWC behavior
+ * 3. Loads `<projectsRoot>/**\/*.js` with the `ts` loader (matching Remotion's Webpack/SWC behavior
  *    for `.js` project files that occasionally use TypeScript non-null `!` assertions).
  */
+function withTrailingSep(dir: string): string {
+  return dir.endsWith(sep) ? dir : dir + sep
+}
+
 export async function buildStudioClientBundle(
   studioDir: string,
   repoRoot: string
 ): Promise<string> {
-  const projectsPrefix = join(repoRoot, "projects") + "/"
+  const projectsRoot = resolveProjectsRoot(repoRoot)
+  const projectsPrefixes = new Set<string>([withTrailingSep(projectsRoot)])
+  if (existsSync(projectsRoot)) {
+    try {
+      projectsPrefixes.add(withTrailingSep(realpathSync(projectsRoot)))
+    } catch {
+      // Ignore realpath error
+    }
+  }
 
   const localProjectsPlugin: BunPlugin = {
     name: "studio-local-projects",
@@ -25,9 +38,19 @@ export async function buildStudioClientBundle(
         path: "virtual:local-projects",
         namespace: "studio-virtual",
       }))
+      build.onResolve({ filter: /^@local-projects$/ }, () => ({
+        path: "@local-projects",
+        namespace: "studio-virtual-empty",
+      }))
+      build.onLoad({ filter: /.*/, namespace: "studio-virtual-empty" }, () => ({
+        contents: "export {}",
+        loader: "ts",
+      }))
       build.onLoad({ filter: /.*/, namespace: "studio-virtual" }, () => {
-        const localIdx = join(repoRoot, "projects", "index.ts")
-        if (!existsSync(localIdx)) {
+        const localIdx = [join(projectsRoot, "index.ts"), join(projectsRoot, "index.js")].find((p) =>
+          existsSync(p)
+        )
+        if (!localIdx) {
           return { contents: "export {}", loader: "ts" }
         }
         return {
@@ -36,7 +59,14 @@ export async function buildStudioClientBundle(
         }
       })
       build.onLoad({ filter: /\.js$/ }, (args) => {
-        if (!args.path.startsWith(projectsPrefix)) return undefined
+        let matchesPrefix = false
+        for (const prefix of projectsPrefixes) {
+          if (args.path.startsWith(prefix)) {
+            matchesPrefix = true
+            break
+          }
+        }
+        if (!matchesPrefix) return undefined
         return {
           contents: readFileSync(args.path, "utf8"),
           loader: "ts",

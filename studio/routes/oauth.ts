@@ -6,6 +6,7 @@ import {
   exchangeTikTokAuthCode,
   generateTikTokCodeChallenge,
   generateTikTokCodeVerifier,
+  getTikTokTokenPath,
   loadTikTokClientConfig,
   parseTikTokScopes,
   readTikTokTokenFile,
@@ -19,6 +20,7 @@ import {
   generateGoogleCodeChallenge,
   generateGoogleCodeVerifier,
   getGoogleDriveAuthStatus,
+  getGoogleDriveTokenPath,
   resolveGoogleDriveClientConfig,
   writeGoogleDriveToken,
 } from "../lib/google-drive"
@@ -27,6 +29,7 @@ import {
   connectMetaAccount,
   deleteMetaTokenFile,
   getMetaAuthStatus,
+  getMetaTokenPath,
   hasMetaAppCredentials,
   loadMetaAppConfig,
   MetaGraphClient,
@@ -201,7 +204,7 @@ export const handleOAuthRoutes: RouteHandler = async (req, url, ctx) => {
 
     return renderOAuthPage(
       "✅ TikTok Connected",
-      `<p>Saved local token to <code>examples/tutorial/.tiktok-token.json</code>.</p>` +
+      `<p>Saved local token to <code>${escapeHtml(getTikTokTokenPath(ctx.tutorialRoot))}</code>.</p>` +
         `<p>Scopes: <code>${escapeHtml(token.scope || (pending.scopes ?? []).join(","))}</code></p>` +
         `<p>Redirecting back to Code Motion Studio...</p>` +
         `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"tiktok-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?tiktok=connected"); } }, 600);</script>` +
@@ -311,7 +314,7 @@ export const handleOAuthRoutes: RouteHandler = async (req, url, ctx) => {
       "✅ Meta Connected",
       `<p>Facebook Page: <strong>${escapeHtml(token.pageName)}</strong></p>` +
         igLine +
-        `<p>Saved local token to <code>examples/tutorial/.meta-token.json</code> (0600).</p>` +
+        `<p>Saved local token to <code>${escapeHtml(getMetaTokenPath(ctx.tutorialRoot))}</code> (0600).</p>` +
         `<p>Redirecting back to Code Motion Studio...</p>` +
         `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:${JSON.stringify(META_OAUTH_CONNECTED_MESSAGE)}}, window.location.origin); window.close(); } else { window.location.replace("/?meta=connected"); } }, 600);</script>` +
         `<p><a href="/?meta=connected" style="color:#60a5fa;">Continue to Studio →</a></p>`
@@ -417,7 +420,7 @@ export const handleOAuthRoutes: RouteHandler = async (req, url, ctx) => {
     return renderOAuthPage(
       "✅ Google Drive Connected",
       `<p>Connected account: <strong>${escapeHtml(token.email || "Google Drive")}</strong></p>` +
-        `<p>Saved local token to <code>projects/.gdrive-token.json</code> (0600, excluded from sync).</p>` +
+        `<p>Saved local token to <code>${escapeHtml(getGoogleDriveTokenPath(ctx.repoRoot))}</code> (0600, excluded from sync).</p>` +
         `<p>Redirecting back to Code Motion Studio...</p>` +
         `<script>setTimeout(function(){ if(window.opener && !window.opener.closed){ window.opener.postMessage({type:"gdrive-oauth-connected"}, window.location.origin); window.close(); } else { window.location.replace("/?gdrive=connected"); } }, 600);</script>` +
         `<p><a href="/?gdrive=connected" style="color:#60a5fa;">Continue to Studio →</a></p>`

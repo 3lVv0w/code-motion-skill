@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, join, relative } from "node:path"
+import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import {
   calculateProjectCost,
   extractProjectCostSignals,
@@ -58,6 +59,7 @@ export const STYLE_LIST: StyleMeta[] = [
   { id: "ukiyoe", name: "Ukiyo-e Woodblock Print", family: "Art & Craft", global: "UKIYOE" },
   { id: "art-deco", name: "Art Deco / Golden Luxury", family: "Art & Craft", global: "DECO" },
   { id: "origami", name: "Origami / Layered Papercraft", family: "Art & Craft", global: "ORIGAMI" },
+  { id: "emoji-sticker", name: "Emoji Sticker Pack", family: "Cinema & Social", global: "EMOJI_STICKER" },
   { id: "custom", name: "Custom Canvas Engine", family: "Custom", global: "CUSTOM" },
 ]
 
@@ -167,6 +169,7 @@ function detectStyle(id: string, visualsCode: string, storyboardCode: string): s
     ["ukiyoe", /\b(?:window\.)?UKIYOE\b|ukiyoe/i],
     ["art-deco", /\b(?:window\.)?DECO\b|art-deco/i],
     ["origami", /\b(?:window\.)?ORIGAMI\b|origami/i],
+    ["emoji-sticker", /\b(?:window\.)?EMOJI_STICKER\b|emoji-sticker/i],
   ]
   for (const [styleId, re] of checks) {
     if (re.test(combined)) return styleId
@@ -352,11 +355,26 @@ export function computeTotals(
   }
 }
 
+function toLogicalRelPath(
+  repoRoot: string,
+  projectsRoot: string,
+  fullPath: string,
+  source: "local" | "canonical"
+): string {
+  if (source === "local") {
+    const relFromProjects = relative(projectsRoot, fullPath).replace(/\\/g, "/")
+    return relFromProjects ? `projects/${relFromProjects}` : "projects"
+  }
+  return relative(repoRoot, fullPath).replace(/\\/g, "/")
+}
+
 function scanMediaAndLint(
   repoRoot: string,
+  projectsRoot: string,
   projectDir: string,
   outDir: string,
-  id: string
+  id: string,
+  source: "local" | "canonical"
 ): {
   media: ProjectMedia
   hasThumb: boolean
@@ -390,14 +408,18 @@ function scanMediaAndLint(
 
   const storyboardPath = join(projectDir, "storyboard.html")
   const explainerPath = join(projectDir, "explainer.html")
-  const storyboard = existsSync(storyboardPath) ? relative(repoRoot, storyboardPath) : undefined
-  const explainer = existsSync(explainerPath) ? relative(repoRoot, explainerPath) : undefined
+  const storyboard = existsSync(storyboardPath)
+    ? toLogicalRelPath(repoRoot, projectsRoot, storyboardPath, source)
+    : undefined
+  const explainer = existsSync(explainerPath)
+    ? toLogicalRelPath(repoRoot, projectsRoot, explainerPath, source)
+    : undefined
 
   if (existsSync(outDir)) {
     const entries = readdirSync(outDir, { withFileTypes: true })
     for (const entry of entries) {
       const full = join(outDir, entry.name)
-      const rel = relative(repoRoot, full)
+      const rel = toLogicalRelPath(repoRoot, projectsRoot, full, source)
 
       if (entry.isDirectory()) {
         if (/tiktok-kit/i.test(entry.name)) {
@@ -420,7 +442,7 @@ function scanMediaAndLint(
           }
           const sheetPath = join(full, "sheet.png")
           if (!lintSheet && existsSync(sheetPath)) {
-            lintSheet = relative(repoRoot, sheetPath)
+            lintSheet = toLogicalRelPath(repoRoot, projectsRoot, sheetPath, source)
           }
         }
         if (entry.name === "preview") {
@@ -431,7 +453,10 @@ function scanMediaAndLint(
             for (const pf of previewFiles.slice(0, 12)) {
               const pFull = join(full, pf)
               trackMtime(pFull)
-              stills.push({ name: pf, relPath: relative(repoRoot, pFull) })
+              stills.push({
+                name: pf,
+                relPath: toLogicalRelPath(repoRoot, projectsRoot, pFull, source),
+              })
             }
           } catch {}
         }
@@ -634,6 +659,7 @@ function inferStatus(
 
 function scanSingleProjectDir(
   repoRoot: string,
+  projectsRoot: string,
   id: string,
   projectDir: string,
   outDir: string,
@@ -661,7 +687,7 @@ function scanSingleProjectDir(
     lintStatus,
     lintIssueCount,
     latestMtimeMs,
-  } = scanMediaAndLint(repoRoot, projectDir, outDir, id)
+  } = scanMediaAndLint(repoRoot, projectsRoot, projectDir, outDir, id, source)
 
   const tutorialPublic = join(repoRoot, "examples", "tutorial", "public")
   const hasVoice =
@@ -766,7 +792,7 @@ function scanSingleProjectDir(
     title: override?.title?.trim() || discoveredTitle,
     topic: override?.topic?.trim() || pipelineProj?.topic || discoveredTitle,
     source,
-    dirPath: relative(repoRoot, projectDir),
+    dirPath: toLogicalRelPath(repoRoot, projectsRoot, projectDir, source),
     status,
     statusSource,
     style,
@@ -805,7 +831,7 @@ function scanSingleProjectDir(
 }
 
 export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): ProjectRecord[] {
-  const projectsRoot = join(repoRoot, "projects")
+  const projectsRoot = resolveProjectsRoot(repoRoot)
   const tutorialRoot = join(repoRoot, "examples", "tutorial")
   const canonicalRoot = join(tutorialRoot, "src", "videos")
   const tutorialOut = join(tutorialRoot, "out")
@@ -823,6 +849,7 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
       const dir = join(projectsRoot, entry.name)
       const rec = scanSingleProjectDir(
         repoRoot,
+        projectsRoot,
         entry.name,
         dir,
         join(dir, "out"),
@@ -844,6 +871,7 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
       const dir = join(canonicalRoot, entry.name)
       const rec = scanSingleProjectDir(
         repoRoot,
+        projectsRoot,
         entry.name,
         dir,
         tutorialOut,
