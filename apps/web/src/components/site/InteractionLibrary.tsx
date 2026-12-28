@@ -73,8 +73,10 @@ function ResourcePreviewCanvas({
         if (!entry) return;
         visible = entry.isIntersecting;
         if (visible) {
-          lastTs = performance.now();
-          rafId = window.requestAnimationFrame(loop);
+          if (!rafId) {
+            lastTs = performance.now();
+            rafId = window.requestAnimationFrame(loop);
+          }
         } else if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
