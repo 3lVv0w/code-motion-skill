@@ -100,7 +100,7 @@ function createMockCanvas2D(w = 640, h = 360) {
     createRadialGradient: () => grad,
     createConicGradient: () => grad,
     createImageData: (iw: number, ih: number) => ({ width: iw, height: ih, data: new Uint8ClampedArray(iw * ih * 4) }),
-    getImageData: (sx: number, sy: number, sw: number, sh: number) => ({
+    getImageData: (_sx: number, _sy: number, sw: number, sh: number) => ({
       width: sw,
       height: sh,
       data: new Uint8ClampedArray(sw * sh * 4),
@@ -188,7 +188,7 @@ describe("sound.js", () => {
         connect: () => {},
       }),
       createConvolver: () => ({ buffer: null, connect: () => {} }),
-      createBuffer: (ch: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
+      createBuffer: (_ch: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
       createStereoPanner: () => ({ pan: makeParam(), connect: () => {} }),
       createBiquadFilter: () => ({ type: "lowpass", Q: makeParam(), frequency: makeParam(), connect: () => {} }),
       createOscillator: () => ({
@@ -272,13 +272,14 @@ describe("style modules", () => {
     "src/style/visual-parable.js",
     "src/style/data-chart.js",
     "src/style/timeline.js",
+    "src/style/emoji-sticker.js",
     "src/style/registry.js",
   ]
 
-  test("all 31 style modules and STYLE_CATALOG register cleanly", () => {
+  test("all 32 style modules and STYLE_CATALOG register cleanly", () => {
     const w = loadBrowserScripts(["src/lib/harness.js", "src/lib/world-atlas.js", "src/lib/map.js", ...ALL_STYLE_FILES])
     expect(Array.isArray(w.STYLE_CATALOG)).toBe(true)
-    expect(w.STYLE_CATALOG).toHaveLength(31)
+    expect(w.STYLE_CATALOG).toHaveLength(32)
 
     const galleryHtml = readFileSync(join(root, "style-gallery.html"), "utf8")
     const ids = new Set<string>()
@@ -770,6 +771,66 @@ describe("style modules", () => {
     expect(vs.map((r: any) => r.winner)).toEqual(["left", "right"])
     T.canvas(ctx, 640, 360, { dark: true })
     T.finish(ctx, 640, 360, 1, { dark: true })
+
+    // Emoji Sticker Pack (20 vector glyphs, die-cut animations, label/bubble/stamp, deterministic stickerPack)
+    const E = w.EMOJI_STICKER
+    expect(Array.isArray(E.GLYPHS)).toBe(true)
+    expect(E.GLYPHS.length).toBeGreaterThanOrEqual(20)
+    const esW = E.layout(1280, 720)
+    const esV = E.layout(1080, 1920)
+    expect(esW.vertical).toBe(false)
+    expect(esV.vertical).toBe(true)
+    expect(esV.stage.y + esV.stage.h).toBeLessThanOrEqual(esV.footer.y + 1)
+
+    for (const pattern of ["dots", "grid", "stripes", "none"]) {
+      E.backdrop(ctx, 640, 360, { pattern })
+      E.backdrop(ctx, 640, 360, { dark: true, pattern })
+    }
+    for (const glyph of E.GLYPHS) {
+      E.sticker(ctx, glyph, 320, 180, 48, 1, { holo: true, t: 1.2 })
+    }
+    for (const anim of ["pop", "slap", "peel", "float"]) {
+      E.sticker(ctx, "mindBlown", 320, 180, 54, 0.55, { anim, holo: true, peelCorner: 0.4, t: 1.1 })
+    }
+    // Unknown glyph falls back gracefully to happy
+    E.sticker(ctx, "nonexistent-emoji", 160, 120, 40, 1)
+
+    E.labelSticker(ctx, "NO WAY!", 320, 120, 1, { emoji: "shock" })
+    for (const tail of ["left", "right", "bottom"]) {
+      E.bubbleSticker(ctx, "Pure vector die-cut stickers!", 80, 90, 260, 96, 1, { tail, emoji: "wink" })
+    }
+    E.stampBadge(ctx, "100%", 500, 120, 48, 1, { holo: true, t: 0.8 })
+    E.reactionBurst(ctx, 320, 180, 0.5, { names: ["heart", "fire", "star", "sparkles"], count: 8 })
+    E.reactionBurst(ctx, 320, 180, 1, { count: 8 })
+
+    const packRect = { x: 40, y: 60, w: 560, h: 240 }
+    const packItems = [
+      { name: "happy", label: "HAPPY" },
+      { name: "fire", holo: true },
+      { name: "rocket" },
+      { name: "crown", label: "KING" },
+      { name: "mindBlown" },
+      { name: "party" },
+    ]
+    const p1 = E.stickerPack(ctx, packItems, packRect, 2.0, { seed: 77 })
+    const p2 = E.stickerPack(ctx, packItems, packRect, 2.0, { seed: 77 })
+    expect(p1).toEqual(p2)
+    expect(p1).toHaveLength(packItems.length)
+    for (const item of p1) {
+      expect(item.visible).toBe(true)
+      expect(item.x - item.r).toBeGreaterThanOrEqual(packRect.x - 0.01)
+      expect(item.x + item.r).toBeLessThanOrEqual(packRect.x + packRect.w + 0.01)
+      expect(item.y - item.r).toBeGreaterThanOrEqual(packRect.y - 0.01)
+      expect(item.y + item.r).toBeLessThanOrEqual(packRect.y + packRect.h + 0.01)
+    }
+    for (let i = 0; i < p1.length; i++) {
+      for (let j = i + 1; j < p1.length; j++) {
+        const dist = Math.hypot(p1[i].x - p1[j].x, p1[i].y - p1[j].y)
+        expect(dist).toBeGreaterThanOrEqual(p1[i].r + p1[j].r - 0.01)
+      }
+    }
+    E.finish(ctx, 640, 360, 1)
+    E.finish(ctx, 640, 360, 1, { dark: true })
   })
 
   test("setup-style parses generic Futurepedia Atlas templates and new-style scaffolds runnable engines", () => {
@@ -1195,36 +1256,42 @@ describe("voiceover multi-character cast", () => {
   })
 
   test("voiceover-beats defaults to edge (free) and respects spec.engine and --engine overrides", () => {
-    expect(resolveVoiceoverBeatsEngine({})).toBe("edge")
-    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" })).toBe("elevenlabs")
-    expect(resolveVoiceoverBeatsEngine({ engine: "gemini" })).toBe("gemini")
-    expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
-    expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini")).toBe("gemini")
-    expect(resolveVoiceoverBeatsEngine({}, "gcp")).toBe("gcp")
-    expect(resolveVoiceoverBeatsEngine({}, "google-cloud")).toBe("gcp")
-    expect(resolveVoiceoverBeatsEngine({}, "chirp3")).toBe("gcp")
-    expect(resolveVoiceoverBeatsEngine({}, "openai")).toBe("openai")
-    expect(resolveVoiceoverBeatsEngine({}, "paxa")).toBe("paxa")
-    expect(resolveVoiceoverBeatsEngine({}, "local")).toBe("local")
-    expect(resolveVoiceoverBeatsEngine({}, "self-hosted")).toBe("local")
-    expect(resolveVoiceoverBeatsEngine({}, "f5-tts")).toBe("local")
-    expect(resolveVoiceoverBeatsEngine({}, "mlx")).toBe("local")
-    expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
+    const prevDefaultEngine = process.env.DEFAULT_TTS_ENGINE
+    delete process.env.DEFAULT_TTS_ENGINE
+    try {
+      expect(resolveVoiceoverBeatsEngine({})).toBe("edge")
+      expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" })).toBe("elevenlabs")
+      expect(resolveVoiceoverBeatsEngine({ engine: "gemini" })).toBe("gemini")
+      expect(resolveVoiceoverBeatsEngine({ engine: "elevenlabs" }, "edge")).toBe("edge")
+      expect(resolveVoiceoverBeatsEngine({ engine: "edge" }, "gemini")).toBe("gemini")
+      expect(resolveVoiceoverBeatsEngine({}, "gcp")).toBe("gcp")
+      expect(resolveVoiceoverBeatsEngine({}, "google-cloud")).toBe("gcp")
+      expect(resolveVoiceoverBeatsEngine({}, "chirp3")).toBe("gcp")
+      expect(resolveVoiceoverBeatsEngine({}, "openai")).toBe("openai")
+      expect(resolveVoiceoverBeatsEngine({}, "paxa")).toBe("paxa")
+      expect(resolveVoiceoverBeatsEngine({}, "local")).toBe("local")
+      expect(resolveVoiceoverBeatsEngine({}, "self-hosted")).toBe("local")
+      expect(resolveVoiceoverBeatsEngine({}, "f5-tts")).toBe("local")
+      expect(resolveVoiceoverBeatsEngine({}, "mlx")).toBe("local")
+      expect(() => resolveVoiceoverBeatsEngine({}, "invalid")).toThrow(/Unsupported voiceover engine/)
 
-    expect(
-      resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
-    ).toBe("custom-voice-id")
-    expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
-    expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
-    expect(resolveVoiceoverBeatsVoice("gcp", {}, "th-TH")).toBe(DEFAULT_GCP_TTS_VOICE_TH)
-    expect(resolveVoiceoverBeatsVoice("gcp", {}, "en-US")).toBe(DEFAULT_GCP_TTS_VOICE_EN)
-    expect(resolveVoiceoverBeatsVoice("paxa", {}, "th-TH")).toBe("khanomkrok")
-    expect(resolveVoiceoverBeatsVoice("paxa", { paxa: { voice: "somchai" } }, "th-TH")).toBe("somchai")
-    expect(resolveVoiceoverBeatsVoice("openai", {}, "en-US")).toBe(DEFAULT_OPENAI_TTS_VOICE)
-    expect(resolveVoiceoverBeatsVoice("local", {}, "th-TH")).toBe(DEFAULT_LOCAL_TTS_VOICE)
-    expect(resolveVoiceoverBeatsVoice("local", { local: { voice: "narrator" } }, "th-TH")).toBe("narrator")
-    expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
-    expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
+      expect(
+        resolveVoiceoverBeatsVoice("elevenlabs", { elevenlabs: { voice: "custom-voice-id" } }, "en-US")
+      ).toBe("custom-voice-id")
+      expect(resolveVoiceoverBeatsVoice("gemini", { gemini: { voice: "Fenrir" } }, "th-TH")).toBe("Fenrir")
+      expect(resolveVoiceoverBeatsVoice("gemini", {}, "th-TH")).toBe(DEFAULT_GEMINI_TTS_VOICE)
+      expect(resolveVoiceoverBeatsVoice("gcp", {}, "th-TH")).toBe(DEFAULT_GCP_TTS_VOICE_TH)
+      expect(resolveVoiceoverBeatsVoice("gcp", {}, "en-US")).toBe(DEFAULT_GCP_TTS_VOICE_EN)
+      expect(resolveVoiceoverBeatsVoice("paxa", {}, "th-TH")).toBe("khanomkrok")
+      expect(resolveVoiceoverBeatsVoice("paxa", { paxa: { voice: "somchai" } }, "th-TH")).toBe("somchai")
+      expect(resolveVoiceoverBeatsVoice("openai", {}, "en-US")).toBe(DEFAULT_OPENAI_TTS_VOICE)
+      expect(resolveVoiceoverBeatsVoice("local", {}, "th-TH")).toBe(DEFAULT_LOCAL_TTS_VOICE)
+      expect(resolveVoiceoverBeatsVoice("local", { local: { voice: "narrator" } }, "th-TH")).toBe("narrator")
+      expect(resolveVoiceoverBeatsVoice("edge", { voice: "th-TH-NiwatNeural" }, "th-TH")).toBe("th-TH-NiwatNeural")
+      expect(resolveVoiceoverBeatsVoice("say", {}, "th-TH")).toBe("Kanya")
+    } finally {
+      if (prevDefaultEngine !== undefined) process.env.DEFAULT_TTS_ENGINE = prevDefaultEngine
+    }
   })
 
   test("builds GCP Chirp 3 HD & OpenAI TTS requests, quota classifier, cache hash, and smart fallback chain", () => {
@@ -2027,5 +2094,40 @@ describe("layout.js, sfx.js, variants and captions alignment", () => {
     expect(files.voice).toBe("tutorial-th-voice.mp3")
     expect(files.captions).toBe("tutorial-th-captions.json")
     expect(files.score).toBe("tutorial-th.wav")
+  })
+
+  test("MOTION_KIT is deterministic and executes all 6 namespaces and 47 preview motifs cleanly", () => {
+    const src = readFileSync(join(root, "src/lib/motionKit.js"), "utf8")
+    expect(src.includes("Math.random(")).toBe(false)
+    expect(src.includes("Date.now(")).toBe(false)
+
+    const w = loadBrowserScripts(["src/lib/motionKit.js"])
+    expect(w.MOTION_KIT).toBeDefined()
+    expect(Array.isArray(w.MOTION_KIT.collections)).toBe(true)
+    expect(w.MOTION_KIT.collections).toHaveLength(6)
+    expect(w.MOTION_KIT.collections.reduce((acc: number, c: any) => acc + c.count, 0)).toBe(47)
+
+    for (const ns of ["button", "number", "text", "icon", "loader", "cursor"]) {
+      expect(typeof w.MOTION_KIT[ns]).toBe("object")
+    }
+
+    const ctx = createMockCanvas2D(320, 180)
+    const previewIds = [
+      "galaxy", "interior", "smoothui", "awesome", "rewards", "magnetic", "hover", "handbook",
+      "number-flow", "countup", "react-countup", "use-count-up", "react-flip-numbers", "pqina", "flipclock", "native",
+      "fancy", "basement", "rough", "figlet", "opentype", "troika", "paper", "fontsource",
+      "lucide", "itshover", "animateicons", "heroicons", "moving", "meteocons", "line-md", "useanimations",
+      "chat", "markdown", "button", "toggle", "lucide-loader", "reorder", "orbit",
+      "embers", "burst", "magnet", "follower", "dock", "selection", "crosshair", "smear",
+    ]
+    expect(previewIds).toHaveLength(47)
+
+    for (const t of [0, 0.75, 1.8]) {
+      for (const id of previewIds) {
+        w.MOTION_KIT.drawPreview(ctx, id, 320, 180, t)
+      }
+      w.MOTION_KIT.loader.thinkingPill(ctx, 160, 90, t)
+      w.MOTION_KIT.cursor.trail(ctx, 16, 12, 288, 156, t)
+    }
   })
 })

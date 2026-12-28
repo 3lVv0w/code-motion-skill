@@ -712,9 +712,10 @@
 
   <!-- Core libs -->
   <script src="src/lib/harness.js"></script>
+  <script src="src/lib/motionKit.js"></script>
   <script src="src/lib/world-atlas.js"></script>
   <script src="src/lib/map.js"></script>
-  <!-- All 31 style engines -->
+  <!-- All 32 style engines -->
   <script src="src/style/manga.js"></script>
   <script src="src/style/blueprint.js"></script>
   <script src="src/style/voxel.js"></script>
@@ -746,6 +747,7 @@
   <script src="src/style/visual-parable.js"></script>
   <script src="src/style/data-chart.js"></script>
   <script src="src/style/timeline.js"></script>
+  <script src="src/style/emoji-sticker.js"></script>
   <script src="src/style/registry.js"></script>
 
   <script>
@@ -1087,6 +1089,53 @@
           TIMELINE.playhead(ctx, track, full, now, { size: Math.round(s * 0.8) })
           TIMELINE.finish(ctx, W, Hh, t)
         },
+        'emoji-sticker'(ctx, W, Hh, t) {
+          const tt = t % 6
+          EMOJI_STICKER.backdrop(ctx, W, Hh, { pattern: 'dots' })
+          const cx = W * 0.5
+          const cy = Hh * 0.46
+          const r = Hh * 0.19
+          EMOJI_STICKER.sticker(ctx, 'fire', W * 0.18, Hh * 0.34, r * 0.68, H.clamp(tt / 0.45), {
+            angle: -0.22,
+            anim: 'slap',
+            t,
+          })
+          EMOJI_STICKER.sticker(ctx, 'rocket', W * 0.81, Hh * 0.32, r * 0.72, H.clamp((tt - 0.18) / 0.45), {
+            angle: 0.14,
+            anim: 'float',
+            t,
+          })
+          EMOJI_STICKER.sticker(ctx, 'love', W * 0.22, Hh * 0.74, r * 0.62, H.clamp((tt - 0.36) / 0.45), {
+            angle: -0.14,
+            peelCorner: 0.45,
+            t,
+          })
+          EMOJI_STICKER.sticker(ctx, 'mindBlown', cx, cy, r * 1.15, H.clamp((tt - 0.08) / 0.5), {
+            holo: true,
+            anim: 'float',
+            t,
+          })
+          EMOJI_STICKER.stampBadge(ctx, '100%', W * 0.82, Hh * 0.74, r * 0.7, H.clamp((tt - 0.5) / 0.45), {
+            bg: EMOJI_STICKER.PALETTE.pink,
+            holo: true,
+            t,
+          })
+          EMOJI_STICKER.labelSticker(ctx, 'NO WAY!', cx, Hh * 0.8, H.clamp((tt - 0.35) / 0.42), {
+            emoji: 'shock',
+            size: Math.round(Hh * 0.075),
+            bg: EMOJI_STICKER.PALETTE.mint,
+            angle: -0.04,
+          })
+          const burstP = (tt - 1.1) / 1.4
+          if (burstP > 0 && burstP < 1) {
+            EMOJI_STICKER.reactionBurst(ctx, cx, cy, burstP, {
+              radius: Hh * 0.44,
+              miniRadius: Math.max(8, Hh * 0.04),
+              count: 8,
+            })
+          }
+          EMOJI_STICKER.finish(ctx, W, Hh, t)
+        },
         'satellite-mapcast'(ctx, W, Hh, t) {
           // Simulated 3D satellite globe + DOC_MAP telemetry HUD
           const bg = ctx.createRadialGradient(W * 0.5, Hh * 0.48, Hh * 0.08, W * 0.5, Hh * 0.5, W * 0.65)
@@ -1306,6 +1355,11 @@
           hook: 'Seventy years of spaceflight on one ruler, then a day counter for every day humans have lived in orbit.',
           prompt: 'Make a 40s Timeline explainer using prompts/timeline.md (window.TIMELINE). Draw the dated rule, run the playhead so each first pops off it on cue with shaded eras behind, roll an odometer day counter for continuous ISS occupation, and close on a Saturn V vs Falcon Heavy versus board with a source line.',
         },
+        'emoji-sticker': {
+          title: '5 Hidden Tricks Packed Inside One Sticker Sheet',
+          hook: 'Die-cut vinyl emoji pops, holographic foil sweeps, and confetti bursts — zero OS emoji fonts.',
+          prompt: 'Make a 30s 9:16 Emoji Sticker Pack short using prompts/emoji-sticker.md (window.EMOJI_STICKER). Open on a cream dotted sticker sheet with a slap-animated mindBlown holo sticker, pop in chunky NO WAY! label stickers and speech bubbles on beat, arrange a staggered stickerPack recap, and fire a reactionBurst on the 100% stamp badge payoff.',
+        },
         'satellite-mapcast': {
           title: 'Asia’s $28.8T Economic Engine From Orbit',
           hook: 'Dive from 3D satellite orbit into Tokyo, Mumbai, and Bangkok — overlaying live GDP choropleth data.',
@@ -1469,6 +1523,7 @@
         const ex = getExampleFor(entry)
         const card = document.createElement('article')
         card.className = 'card'
+        card.id = entry.id
 
         const canvasWrap = document.createElement('div')
         canvasWrap.className = 'card-canvas-wrap'
@@ -1828,8 +1883,27 @@
         requestAnimationFrame(tick)
       }
 
+      function openFromHash() {
+        const rawHash = window.location.hash.replace(/^#/, '')
+        if (!rawHash) return
+        let targetId = rawHash
+        try {
+          targetId = decodeURIComponent(rawHash)
+        } catch {
+          // Keep raw hash if percent-encoding is malformed
+        }
+        const match = cards.find((item) => item.entry.id === targetId)
+        if (!match) return
+        if (match.visible) {
+          match.card.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+        openModal(match.entry, 'prompt')
+      }
+
+      window.addEventListener('hashchange', openFromHash)
       applyFilters()
       renderAll(simT)
+      openFromHash()
       requestAnimationFrame(tick)
     })()
   </script>

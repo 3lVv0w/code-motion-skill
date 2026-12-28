@@ -1,4 +1,4 @@
-// Central Style Catalog for code-motion (30 visual style engines across template & internal builds).
+// Central Style Catalog for code-motion (32 visual style engines across template & internal builds).
 // Every entry maps a style id to its browser global, source file, prompt template, self-hosted fonts,
 // and medium-true SOUND.kit presets (src/lib/sound.js).
 ;(function () {
@@ -376,6 +376,18 @@
       fonts: ['Inter', 'Oswald', 'IBM Plex Mono'],
       sounds: ['tick', 'count', 'pop', 'click', 'whoosh', 'paper', 'ding', 'success'],
       summary: 'Almanac-style history graphics on warm paper: a self-drawing dated rule with a playhead, events that pop off it, shaded eras, a rolling odometer day counter, and a mirrored head-to-head versus board.',
+    },
+    {
+      id: 'emoji-sticker',
+      name: 'Emoji Sticker Pack',
+      family: 'Cinema & Social',
+      global: 'EMOJI_STICKER',
+      source: 'internal',
+      file: 'src/style/emoji-sticker.js',
+      prompt: 'prompts/emoji-sticker.md',
+      fonts: ['Fredoka', 'Archivo Black', 'Inter', 'Kanit'],
+      sounds: ['pop', 'slap', 'sparkle', 'whoosh', 'ding', 'success', 'paper'],
+      summary: 'Tactile die-cut vinyl emoji stickers on a pastel notebook or dark matte board: 20 zero-font vector emoji faces & reaction glyphs, thick white peel borders, holographic foil sheen, elastic slaps, speech bubbles, and confetti bursts.',
     },
   ]
 
