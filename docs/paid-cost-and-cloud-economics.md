@@ -87,44 +87,55 @@
 | Music — **ElevenLabs Music** (ต่อ 1 นาที) | $0.400 | **20 credits** | $1.00 | **60%** |
 | Cloud Render — **1080p 60fps** (ต่อ 1 นาทีวิดีโอ) | ~$0.03–$0.04 | **2 credits** | $0.10 | **60%–70%** |
 
-### 3.2 การทดสอบ Worst-Case Margin Floor ต่อแพ็กเกจ (กรณีลูกค้าใช้เครดิตเต็ม 100%)
+### 3.2 การทดสอบ Worst-Case Margin Floor ต่อแพ็กเกจ (กรณีลูกค้าใช้เครดิตเต็ม 100% เมื่อเปิด Phase 2 Hosted MCP)
 
-| แพ็กเกจ | ราคา/เดือน | Credits ที่แถม | Payment Fee (~4.5%) | Max COGS *(ถ้าใช้ 100% ตัวแพงสุด)* | Worst-Case Gross Profit | Worst-Case Margin | Normal Margin *(ใช้จริง ~65%)* |
+> **Phase 1 (Local Pro) vs Phase 2 (Bundled MCP Credits):** ใน Phase 1 ลูกค้า **Solo Pro ($39/ด.)** และ **Agency ($99/ด.)** รัน render และ BYO-key บนเครื่องตัวเอง ทำให้ต้นทุนผันแปรของระบบมีเพียง Cloudflare Worker KV (~$0–$5/ด.) ส่วนเมื่อถึงเกณฑ์ Phase 2 (2+ agency pilots หรือ $1,000+ MRR) ลูกค้าเดิมจะได้โควตาเครดิต Hosted MCP (`300` / `1,200` credits) อัตโนมัติภายใต้กรอบ Margin ด้านล่าง
+
+| แพ็กเกจ | ราคา/เดือน | Credits ที่แถม *(Phase 2)* | Direct Stripe TH Fee (~4.5% buffer) | Max COGS *(ถ้าใช้ 100% ตัวแพงสุด)* | Worst-Case Gross Profit | Worst-Case Margin | Normal Margin *(ใช้จริง ~65%)* |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Creator Pro** | **$29** | 300 credits *(~20 คลิป)* | $1.31 | $6.00 | **$21.69** | **74.8%** | **~82%** |
-| **Agency / Growth** | **$99** | 1,200 credits *(~80 คลิป)* | $4.46 | $24.00 | **$70.54** | **71.3%** | **~79%** |
-| **Enterprise / API** | **$499** | 7,500 credits *(~500 คลิป)* | $22.46 | $150.00 | **$326.54** | **65.4%** | **~76%** |
+| **Solo Pro (1 seat)** | **$39** | 300 credits *(~20 คลิป)* | $1.76 | $6.00 | **$31.24** | **80.1%** | **~85.5%** |
+| **Agency (up to 3 seats)** | **$99** | 1,200 credits *(~80 คลิป)* | $4.46 | $24.00 | **$70.54** | **71.3%** | **~79.0%** |
+| **Enterprise / API** | **$499** | 7,500 credits *(~500 คลิป)* | $22.46 | $150.00 | **$326.54** | **65.4%** | **~76.0%** |
 
 ### 3.3 งบกำไร-ขาดทุนจำลอง (P&L) ที่ 10 / 50 / 200 ลูกค้าจ่ายเงิน
 
 **สมมติฐาน:**
 * **Blended Cloud COGS / คลิป:** `$0.338` (~11.7 บ./คลิป — ผสม 70% Flash / 30% Pro LLM, 50% Paxa/Gemini / 50% ElevenLabs, 30% Lyria, Render Worker + R2)
 * **Top-Up Credits Revenue:** คิดเพิ่ม +15% ของ Subscription MRR
-* **Active Utilization เฉลี่ย:** 65% ของโควตา (Creator ~13 คลิป/ด., Agency ~52 คลิป/ด., Enterprise ~300 คลิป/ด.)
-* **Payment / MoR Fee:** 4.5% (Polar.sh / Lemon Squeezy รวมจัดการภาษีโลก)
+* **Active Utilization เฉลี่ย:** 65% ของโควตา (Solo Pro ~13 คลิป/ด., Agency ~52 คลิป/ด., Enterprise ~300 คลิป/ด.)
+* **Payment Processing Fee:** 4.5% buffer via **Direct Stripe (Thailand)** (บัตรไทย/ต่างประเทศ + FX buffer; หมายเหตุ: Lemon Squeezy ปิดรับร้านใหม่ พ.ย. 2026 และยุติบริการ มี.ค. 2027 จึงไม่นำมาใช้)
 
-| รายการ | **10 ลูกค้า (Beta)** | **50 ลูกค้า (Early Traction)** | **200 ลูกค้า (Scale)** |
+| รายการ | **10 ลูกค้า (Phase 1 / Early)** | **50 ลูกค้า (Phase 2 Beta)** | **200 ลูกค้า (Scale)** |
 | :--- | :---: | :---: | :---: |
-| **สัดส่วนลูกค้า** *(Pro / Agency / Ent)* | 8 / 2 / 0 | 35 / 13 / 2 | 135 / 55 / 10 |
-| **Subscription MRR** | $430 | $3,300 | $14,350 |
-| **Top-Up Credits (+15%)** | $65 | $495 | $2,153 |
-| **รวมรายได้ (Total MRR)** | **$495** *(~17,078 บ.)* | **$3,795** *(~130,928 บ.)* | **$16,503** *(~569,354 บ.)* |
-| **Blended ARPU** | $49.5 / ราย | $75.9 / ราย | $82.5 / ราย |
+| **สัดส่วนลูกค้า** *(Solo Pro $39 / Agency $99 / Ent $499)* | 8 / 2 / 0 | 35 / 13 / 2 | 135 / 55 / 10 |
+| **Subscription MRR** | $510 | $3,650 | $15,700 |
+| **Top-Up Credits (+15%)** | $77 | $548 | $2,355 |
+| **รวมรายได้ (Total MRR)** | **$587** *(~20,252 บ.)* | **$4,198** *(~144,831 บ.)* | **$18,055** *(~622,898 บ.)* |
+| **Blended ARPU** | $58.7 / ราย | $84.0 / ราย | $90.3 / ราย |
 | **ปริมาณ Render รวม/เดือน** | ~295 คลิป | ~2,391 คลิป | ~10,486 คลิป |
-| **(-) Payment / MoR Fees (4.5%)** | -$22 | -$171 | -$743 |
+| **(-) Direct Stripe TH Fees (4.5%)** | -$26 | -$189 | -$812 |
 | **(-) Variable API COGS (LLM+TTS+Music+R2)** | -$88 | -$712 | -$3,123 |
-| **(-) Cloud Infra + Render Workers + DB** | -$15 *(Hetzner VPS + R2)* | -$70 *(VPS Pool + Managed DB)* | -$235 *(Multi-worker + Managed DB)* |
-| **Gross Profit** | **$370** | **$2,842** | **$12,402** |
-| **Gross Margin (%)** | **74.7%** | **74.9%** | **75.2%** |
+| **(-) Cloud Infra + Render Workers + DB** | -$15 *(CF Worker + R2/VPS)* | -$70 *(Playwright VPS Pool + DB)* | -$235 *(Multi-worker + Managed DB)* |
+| **Gross Profit** | **$458** | **$3,227** | **$13,885** |
+| **Gross Margin (%)** | **78.0%** | **76.9%** | **76.9%** |
 | **(-) Ops Tools (Domain, Email, Sentry)** | -$5 | -$25 | -$60 |
-| **(-) Remotion Automators License** *(ถ้าทีม ≥ 4 คน)* | $0 *(ฟรีสำหรับ ≤ 3 คน)* | -$100 *(ขั้นต่ำ $100/ด.)* | -$105 *($0.01 × 10,486)* |
-| **Net Operating Profit (ไม่รวม Remotion)** | **$365 / ด.** *(~12,593 บ.)* | **$2,817 / ด.** *(~97,187 บ.)* | **$12,342 / ด.** *(~425,799 บ.)* |
-| **Net Operating Profit (รวม Remotion License)** | **$365 / ด.** *(73.7%)* | **$2,717 / ด.** *(71.6%)* | **$12,237 / ด.** *(74.2%)* |
+| **(-) Remotion License** *(ถ้าใช้แทน Playwright)* | $0 *(ฟรีสำหรับ ≤ 3 คน)* | -$100 *(หรือ $0 บน Playwright+ffmpeg)* | -$105 *(หรือ $0 บน Playwright+ffmpeg)* |
+| **Net Operating Profit (Playwright+ffmpeg)** | **$453 / ด.** *(~15,629 บ.)* | **$3,202 / ด.** *(~110,469 บ.)* | **$13,825 / ด.** *(~476,963 บ.)* |
+| **Net Operating Profit (รวม Remotion License)** | **$453 / ด.** *(77.2%)* | **$3,102 / ด.** *(73.9%)* | **$13,720 / ด.** *(76.0%)* |
 
-### 3.4 จุดคุ้มทุน (Break-Even Point)
-* **Cloud Beta Minimum (Fixed ~$20/ด.):** ต้องการแค่ **1 ลูกค้า Creator Pro ($29)** ก็คุ้มค่า Infra แล้ว
-* **Production Starter (Fixed ~$95/ด. + API buffer):** ต้องการ **4–5 ลูกค้า Creator Pro** หรือ **1–2 ลูกค้า Agency**
-* **เมื่อมี Remotion Company License (+$100/ด.):** ต้องการเพิ่มอีกเพียง **5 ลูกค้า Creator Pro** (รวม ~10 ลูกค้า) และหลังจาก 50 ลูกค้าขึ้นไป ค่า Remotion Automators (`$0.01/render`) คิดเป็นไม่ถึง **1%–3% ของรายได้**
+### 3.4 จุดคุ้มทุน (Break-Even Point) & Thai Agency 48h Pilot Sprint Economics
+* **Phase 1 Worker Gate (CF Free/Paid $0–$5/ด.):** **1 ลูกค้า Solo Pro ($39)** คุ้มค่า Infra ทันที
+* **Cloud Beta Minimum (Fixed ~$20/ด.):** ต้องการแค่ **1 ลูกค้า Solo Pro ($39)** หรือ **1 Agency ($99)**
+* **Production Starter (Fixed ~$95/ด. + API buffer):** ต้องการ **3–4 ลูกค้า Solo Pro** หรือ **1–2 ลูกค้า Agency**
+
+#### ต้นทุนจริงของแพ็กเกจ Thai Agency 48-Hour Pilot Sprint (฿15,000)
+* **ส่งมอบ:** **12–18 คลิปโฆษณา** (3 Hooks × 2–3 Ratios across 2 Angles) + `review.html` + `ad-copy.csv` (ชำระผ่าน **PromptPay / โอนธนาคารไทย** — ค่าธรรมเนียม 0%)
+* **ต้นทุนผันแปรสำหรับ 18 คลิป (30–45 วิ/คลิป):**
+  * **TTS (6 สูตรเสียงหลัก = 3 Hooks × 2 Angles):** ~฿3 – ฿45 (`Paxa Labs` ~฿3–5 หรือ `ElevenLabs v3` ~฿40)
+  * **LLM Copy/Script + Variant Planning:** ~฿5 – ฿55 (`Gemini 2.5 Flash` ~฿5 หรือ `Claude Sonnet` ~฿55)
+  * **Music & Local Render (60 fps CPU/Electricity):** ~฿0 – ฿40 (`Procedural` ฿0 / `Lyria` ~฿30 + ไฟ Local ~฿10)
+  * **รวม COGS ทั้งสปรินต์ 18 คลิป:** **~฿15 – ฿140** *(เผื่อเรนเดอร์แก้ซ้ำ 2× ยังไม่เกิน **฿300**)*
+* **กำไรขั้นต้น (Gross Margin ก่อนค่าเวลา Setup):** **฿14,700+ (>98%)** และหากผลงานชนะ Ad เดิมของลูกค้า ลูกค้านำ **฿15,000** มาหักเป็นเครดิตเดือนแรกของ Retainer (**฿35,000 – ฿50,000/เดือน**)
 
 ---
 

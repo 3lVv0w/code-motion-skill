@@ -41,14 +41,14 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    Edge TTS first; ElevenLabs when `ELEVENLABS_API_KEY` is set; or Paxa Labs via `--engine paxa` with `PAXALABS_API_KEY` for native Thai/Isan/multi-speaker casts) on top of the synthesized
    sound, and if so the voice style (gender, accent, tone). Pick the voice and ElevenLabs model
    from the tables in REFERENCE.md. Ask once, in a single question, for whatever is missing.
-2. **Style prompt.** Either pick one of the 31 built-in style engines in `examples/tutorial/src/style/`
+2. **Style prompt.** Either pick one of the 32 built-in style engines in `examples/tutorial/src/style/`
    (indexed in `src/style/registry.js` / `window.STYLE_CATALOG` and previewable live in
    `examples/tutorial/style-gallery.html`) with its matching template in `prompts/<style>.md`
    (`flat-science`, `tech-glow`, `chalkboard-math`, `risograph`, `retro-crt`, `synthwave`,
    `film-noir`, `whiteboard`, `watercolor`, `clay-iso`, `editorial-map`, `swiss-bauhaus`,
    `news-journal`, `brutalist`, `circuit-pcb`, `xray-scan`, `pixel-rpg`, `ukiyoe`, `art-deco`,
    `origami`, `product-launch-keynote`, `vintage-lithograph`, `wireframe`, `low-poly`,
-   `voxel-diorama`, `manga`, `blueprint`, `music-video`, `visual-parable`, `data-chart`, `timeline`), OR scaffold a custom internal engine with
+   `voxel-diorama`, `manga`, `blueprint`, `music-video`, `visual-parable`, `data-chart`, `timeline`, `emoji-sticker`), OR scaffold a custom internal engine with
    `bun run new-style <slug>`, OR ask the user to pick another style on
    https://www.futurepedia.io/resources/ai-style-atlas/view, save its prompt as `prompts/<style>.md`,
    and extract it with `bun run setup-style prompts/<style>.md --register`. Read all of the chosen
@@ -71,7 +71,9 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    shared timing table (REFERENCE.md) and read it from both scripts, using `k.sfx` (`pop`, `click`,
    `whoosh`, `subDrop`, `riser`) in `score.js` so sound and picture times match exactly. Use
    `LAYOUT.viewport(W, H)` (`vp.safe`, `vp.captionBottom`; pass `{ mode: 'ad' }` for paid-ad safe
-   zones and `window.ADKIT` for commercial product ads). For 9:16, decide between stacked panels and a
+   zones and `window.ADKIT` for commercial product ads, and `window.MOTION_KIT` for deterministic UI
+   micro-interactions—animated buttons, rolling digits, kinetic text, icons, AI loaders, and cursor
+   trails indexed in `docs/interaction-library-zer0th.md`). For 9:16, decide between stacked panels and a
    native tall page with a scrolling camera (REFERENCE.md); for 1:1 (1080×1080), register `<id>-square`
    via `square.js` or pass `--aspect 1:1` / `--square`. For satellite/globe/flag/state/choropleth map
    clips via [mapcast](https://github.com/21prnv/mapcast), write `maps.json`, run `bun run mapcast <id>`,

@@ -103,7 +103,7 @@ code-motion-skill/
     ├── src/
     │   ├── lib/                     # harness.js, sound.js, sfx.js, layout.js, adKit.js, world-atlas.js, map.js,
     │   │                            # clips.ts, aiPlatform.ts, brandOverlay.ts, creatorOverlay.ts, thumbnailOverlay.ts
-    │   ├── style/                   # 28 reusable style engines + registry.js (STYLE_CATALOG)
+    │   ├── style/                   # 32 reusable style engines + registry.js (STYLE_CATALOG)
     │   ├── videos/                  # Canonical repo examples (tutorial, launch, suez-story, asia-gdp-map)
     │   ├── Root.tsx                 # Composition registry (video, audio & thumbnail compositions)
     │   ├── VideoCanvas.tsx          # Canvas renderer, mapcast video clips, KineticCaptions & overlays
@@ -138,7 +138,7 @@ To keep the repository clean, reproducible, and lightweight:
 
 ## Key Platform Capabilities
 
-- **28 Built-In Style Engines (`src/style/registry.js`) + Live Gallery (`style-gallery.html`)**: Pure, deterministic Canvas 2D engines paired with prompt templates in `prompts/`, an interactive live preview gallery (`examples/tutorial/style-gallery.html`), a generic Futurepedia AI Style Atlas extractor (`bun run setup-style <prompt.md> --register`), a custom style scaffolder (`bun run new-style <slug>`), offline Natural Earth 110m vector cartography (`window.MAP`), and hybrid `mapcast` 3D satellite/globe/choropleth video clips (`bun run mapcast <id>`).
+- **32 Built-In Style Engines (`src/style/registry.js`) + Live Gallery (`style-gallery.html`)**: Pure, deterministic Canvas 2D engines paired with prompt templates in `prompts/`, an interactive live preview gallery (`examples/tutorial/style-gallery.html`), a generic Futurepedia AI Style Atlas extractor (`bun run setup-style <prompt.md> --register`), a custom style scaffolder (`bun run new-style <slug>`), offline Natural Earth 110m vector cartography (`window.MAP`), and hybrid `mapcast` 3D satellite/globe/choropleth video clips (`bun run mapcast <id>`).
 - **Word-Timed Kinetic Captions & Multi-Variant Engine**: Sub-second word alignment (`voiceover-beats`, `captions`) rendered with 6 styled themes in `KineticCaptions.tsx`, plus hook × language × aspect ratio (`16:9`, `9:16`, `1:1`) batch rendering (`bun run variants <id>`).
 - **Responsive Safe Zones & Visual Lint Gate**: `window.LAYOUT` (`ZONES` for organic feeds, `AD_ZONES` for paid ads) and `bun run lint-stills <id>` catch text overflow, safe-area violations, and caption overlap before full MP4 renders.
 - **Procedural Micro-SFX, AI Music & Broadcast Polish**: `k.sfx` macros (`pop`, `click`, `whoosh`, `subDrop`, `riser`), `bun run music <id>` (free offline procedural 9-preset synth, local/ZeroGPU ACE-Step 1.5, Gemini Lyria, ElevenLabs Music) with word-level BGM ducking, and post-render `-14 LUFS` loudness normalization (`audio-polish.ts`, optional `--loop`).
@@ -148,7 +148,7 @@ To keep the repository clean, reproducible, and lightweight:
 
 ---
 
-## Built-In Style Library (31 Engines + Prompt Templates)
+## Built-In Style Library (32 Engines + Prompt Templates)
 
 Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canvas 2D (`H.rng` / `H.makeNoise`), registered in `window.STYLE_CATALOG` (`src/style/registry.js`), previewable live in `examples/tutorial/style-gallery.html`, and paired with a ready-to-use prompt template in `prompts/`:
 
@@ -185,6 +185,7 @@ Every style engine in `examples/tutorial/src/style/` is pure, deterministic Canv
 | **Visual Parable** | Cinema & Social | `PARABLE` | `src/style/visual-parable.js` | `prompts/visual-parable.md` |
 | **Data Chart / Leaderboard** | Data & Finance | `STATS` | `src/style/data-chart.js` | `prompts/data-chart.md` |
 | **Timeline / Day Counter** | Data & Finance | `TIMELINE` | `src/style/timeline.js` | `prompts/timeline.md` |
+| **Emoji Sticker Pack** | Cinema & Social | `EMOJI_STICKER` | `src/style/emoji-sticker.js` | `prompts/emoji-sticker.md` |
 
 > **Add more styles anytime:**
 > - **From any Futurepedia AI Style Atlas template:** `cd examples/tutorial && bun run setup-style prompts/<atlas-style>.md --register`
@@ -218,7 +219,7 @@ flowchart LR
   subgraph code["In git (Core)"]
     visuals["visuals.js + timing.js<br/>draw(ctx, W, H, t)"]
     score["score.js<br/>k.sfx + SOUND.kit"]
-    style["19 Style Engines + ADKIT<br/>LAYOUT + MAP"]
+    style["32 Style Engines + ADKIT<br/>LAYOUT + MAP"]
     narration["narration.json + music.json<br/>+ maps.json"]
   end
   subgraph browser["Headless Chrome / Audio / Media"]
@@ -326,6 +327,17 @@ To make or re-render a product video or animated explainer, read and follow `.ag
   - **ACE-Step 1.5 (Free, local AI / Hugging Face ZeroGPU):** Run `bash scripts/setup-acestep.sh --start` or set `ACESTEP_HF_SPACE`.
   - **Gemini Lyria / ElevenLabs Music (Paid):** Uses `GEMINI_API_KEY` or `ELEVENLABS_API_KEY`.
 - **LLM Project Generator & Social Publishing (Optional):** See [docs/social-syndication-guide.md](docs/social-syndication-guide.md) for `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` and platform API credentials (`YT`, `IG`, `FB`, `TT`, `X`, `LI`).
+
+---
+
+## Code Motion Pro & Agency Pilots
+
+Everything shipped in this repository through **`v0.7.13`** (all 32 base style engines, `adKit.js`, `variants.ts`, `SKILL.md`, and the local Studio UI) remains **MIT-licensed forever**.
+
+For performance marketing agencies and commercial teams scaling paid creative matrices, see [docs/skill-monetization-plan.md](docs/skill-monetization-plan.md):
+
+- **`code-motion-pro` (Private Commercial Plugin — `$39/mo` Solo · `$99/mo` Agency up to 3 seats):** Plugs cleanly into any MIT `v0.7.13` checkout via `CODE_MOTION_PROJECTS_DIR` and adds Multi-Brand Kits (`brand.json`), 5 high-converting ad blueprints (`flash-sale`, `before-after`, `social-proof`, `us-vs-them`, `saas-launch`), 3 Pro-only commercial ad styles, CSV-to-Matrix batching (`cm-pro matrix`), and an Ad-Manager Delivery Bundle (`review.html` client approval matrix gallery + `ad-copy.csv` + policy proof report). *(Teams of 4+ employees running Remotion locally require a BYO Remotion Company License.)*
+- **Thai/SEA 48-Hour Agency Pilot Sprint (฿15,000):** Done-for-you 12–18 ad variant matrix (3 hooks × 2–3 aspect ratios) delivered in 48 hours via PromptPay/bank transfer, 100% credited toward a ฿35,000–฿50,000/mo retainer.
 
 ---
 

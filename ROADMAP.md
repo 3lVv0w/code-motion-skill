@@ -1,7 +1,7 @@
 # Code Motion — 2027 Product, Architecture & Monetization Roadmap
 
-> **Baseline:** `v0.7.10+` (December 2026) — Full-featured, MIT-licensed AI video-as-code engine and broadcast Studio (`studio/`) with:
-> - **19 deterministic Canvas 2D style engines** + offline/satellite cartography (`mapcast`), kinetic captions, multi-variant batching, commercial ad kit (`adKit.js`), Connected TV (`--tv`) 4K preset, and AI/procedural music.
+> **Baseline:** `v0.7.13` (December 2026) — Full-featured, MIT-licensed AI video-as-code engine and broadcast Studio (`studio/`) with:
+> - **32 deterministic Canvas 2D style engines** + offline/satellite cartography (`mapcast`), kinetic captions, multi-variant batching, commercial ad kit (`adKit.js`), Connected TV (`--tv`) 4K preset, and AI/procedural music.
 > - **8 TTS engines & Voice Clone Studio**: Edge TTS, ElevenLabs, Paxa Labs, Google Gemini TTS, GCP Chirp 3 HD, OpenAI `gpt-4o-mini-tts`, macOS Say, and **Self-Hosted Local TTS** (`F5-TTS-TH` + Apple Silicon `mlx-audio` Kokoro-82M / **Qwen3-TTS zero-shot English voice cloning**) with `TTS_FALLBACK_CHAIN` and Studio mic recorder/library.
 > - **End-to-End Broadcast Studio (`studio/`)**: Live `@remotion/player` preview, managed Remotion Studio with broadcast skin, Content Calendar & scheduling, Services & Credits Budget Hub (multi-modality Gemini burn + credit expiry tracking), Growth Lab + AiPASS LLM advisor, 4-platform Channel Hub (YT/TT/IG/FB), and incremental Cloud Storage Sync (R2/S3/GCS/Google Drive OAuth/Local Mirror).
 > - **Publishing, Compliance & Catalog Growth**: 6-platform syndication, **4-platform Policy Guardrails** (`lint:policy`, synthetic media disclosures, cross-channel upload ledger, 9-point QA checklist), multi-language YouTube Localizations (`localize:yt`), YPP Monetization Tracker (`track:yt`), YouTube Old-Video Re-Boost (`reboost:yt`), and per-user branding/privacy isolation.
@@ -15,22 +15,22 @@
 
 ```mermaid
 flowchart LR
-  oss["MIT Community Core<br/>(CLI, Skill, Local Studio & 19 Base Engines)"] --> pro["Code Motion Pro<br/>(Visual Beat Editor, Brand Kits & Commercial Packs)"]
+  oss["MIT Community Core<br/>(CLI, Skill, Local Studio & 32 Base Engines)"] --> pro["Code Motion Pro<br/>(Ad Matrix CLI, Brand Kits & Pro Ad Styles)"]
   oss --> cloud["Code Motion Cloud<br/>(Zero-Setup Render Farm + Unified Credits)"]
   media["Owned Media Channels<br/>& Case Studies"] --> oss
   pro --> cloud
   cloud --> api["Agency Workspaces &<br/>Programmatic Video API / MCP"]
 ```
 
-### Free (MIT) vs. Commercial Boundary (Post-`v0.7.10`)
+### Free (MIT) vs. Commercial Boundary (Post-`v0.7.13`)
 
-Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), **all existing capabilities through `v0.7.10` remain permanently MIT**. Starting in Q1 2027 (`v0.8.0+`), net-new commercial value is cleanly separated into private packages and hosted infrastructure:
+Because commits through `v0.7.13` are released under [LICENSE](LICENSE) (MIT), **all existing capabilities through `v0.7.13` remain permanently MIT**. Net-new commercial value lives in the standalone private **`code-motion-pro`** repository (`CODE_MOTION_PROJECTS_DIR` plugin architecture) and Phase 2 hosted infrastructure (see [docs/skill-monetization-plan.md](docs/skill-monetization-plan.md)):
 
 | Layer | License / Distribution | Included Capabilities |
 | :--- | :--- | :--- |
-| **Community Core** (`code-motion-skill`) | **MIT (Free Forever)** | Everything shipped through `v0.7.10`: Agent skill (`SKILL.md`), local CLI (`render`, `stills`, `voiceover`, `lint:policy`, `reboost:yt`, `localize:yt`), `VIDEO.md` open-format interop (`videomd`), 19 base style engines, Local TTS / Voice Clone Lab, local Broadcast Studio (`studio/`), local Cloud/Drive sync, BYO-key publishing, validated capability/pricing catalog, motion-aware post-render QA (`verify:video`), and `verify` suite. |
-| **Code Motion Pro** (`@code-motion/pro`, private repo) | **Commercial License** (Monthly or Annual) | **Visual Beat & Timeline Editor** (no-code beat/hook/offer/caption editing in Studio), **Reference-to-Brand Remake Studio** (clone pacing/layout from a reference video or `VIDEO.md` breakdown into a client Brand Kit with frame-level diff scoring), **Multi-Brand Kits** (saved client logos, custom fonts, palettes, intro/outro/legal presets), **Commercial Blueprint Packs** (SaaS launch, e-commerce ad matrices, finance/geopolitics doc packs), **White-Label Client Exports**, **Automated Multi-Channel A/B Variant Studio**, and priority commercial style updates. |
-| **Code Motion Cloud** (`app.codemotion.*`, private repo) | **Hosted SaaS + Usage Credits** | Zero-setup cloud rendering (no Bun/Chrome/`ffmpeg`/Python GPU setup), **Unified Credit Wallet** (Compute + LLM + ElevenLabs/Paxa/Gemini/OpenAI TTS + Lyria/ACE-Step music), **1-Click Managed OAuth** publishing across 6 platforms, hosted `storyboard.html` client review portals, closed-loop Growth Lab + Re-Boost automation, and **Programmatic Video REST/MCP API**. |
+| **Community Core** (`code-motion-skill`) | **MIT (Free Forever)** | Everything shipped through `v0.7.13`: Agent skill (`SKILL.md`), local CLI (`render`, `stills`, `voiceover`, `lint:policy`, `reboost:yt`, `localize:yt`), `VIDEO.md` open-format interop (`videomd`), **32 base style engines**, `adKit.js`, `variants.ts`, Local TTS / Voice Clone Lab, local Broadcast Studio (`studio/`), local Cloud/Drive sync, BYO-key publishing, and `verify` suite. |
+| **Code Motion Pro** (`code-motion-pro`, private repo) | **Commercial License** (`$39/mo` Solo · `$99/mo` Agency up to 3 seats) | **Multi-Harness Pro Skill + `cm-pro` CLI**, **Multi-Brand Kits** (`brand.json`), **5 Commercial Ad Blueprints** (`flash-sale`, `before-after`, `social-proof`, `us-vs-them`, `saas-launch`), **3 Pro-Only Commercial Ad Styles** (`flash-sale-commerce`, `before-after-split`, `social-proof-card`), **CSV-to-Matrix batch builder**, **Ad-Manager Delivery Bundle** (`review.html` client approval gallery, `ad-copy.csv`, policy proof sheet), and upcoming Visual Beat Editor. |
+| **Code Motion Cloud** (`app.codemotion.*`, Phase 2 — gated at 2+ pilots or \$1,000+ MRR) | **Hosted SaaS + Usage Credits** | Zero-setup Playwright + `ffmpeg` cloud rendering, **Hosted MCP Server & Unified Credit Wallet** (bundled `300` / `1,200` monthly credits automatically included for existing `$39` / `$99` Pro subscribers), **1-Click Managed OAuth** publishing across 6 platforms, hosted `review.html` client portals, and Programmatic Video REST API. |
 
 ---
 
@@ -52,7 +52,7 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
   - Split remaining large Studio views (`CalendarView.tsx`, `VoiceCloneLab.tsx`, `ServicesBudgetView.tsx`, `ChannelHubModal.tsx`) into sub-components/hooks.
   - Replace synchronous large-file reads (`sha256File` / `pushCloudSync` in `cloud-sync.ts`) with streaming hashing/uploads, replace sync `execFileSync("ffprobe")` in `local-tts.ts` with async probes, and add cross-process lockfile coordination between CLI (`cost.ts`, `discover-topics.ts`) and Studio writes.
   - Add cached/incremental `buildStatePayload()` invalidation so mutating routes don't rescan all 60+ projects synchronously on every edit.
-- [ ] **Release Hygiene & Git Tag Alignment:** Cut clean version tags (`v0.7.10` baseline → `v0.8.0` after monorepo extraction) and automate changelog/tag checks in CI.
+- [ ] **Release Hygiene & Git Tag Alignment:** Freeze MIT baseline at **`v0.7.13`** (all 32 built-in styles) and enforce changelog/tag checks in CI ahead of `v0.8.0` monorepo extraction.
 - [ ] **Renderer License & Cloud Architecture Decision:** Benchmark & choose the hosted SaaS rendering engine before building Cloud workers:
   - *Option A:* **Remotion Company / SaaS License** (fastest time-to-cloud, native compatibility with `@remotion/player`).
   - *Option B:* **Owned Headless Playwright + `ffmpeg` Canvas Frame Renderer** (open-weights HTML/Canvas rendering that leverages deterministic `draw(ctx, W, H, t)` + offline Web Audio to eliminate Remotion's commercial SaaS licensing fee).
@@ -61,11 +61,11 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
 - [ ] **TH-AI Passport Developer Route Activation (Jan 4 – Apr 30, 2027):** Complete `aipass.go.th` Developer Route course and claim free API key (**Jan 4–31, 2027**, 50,000-key cap); activate live **10M tokens/day** Thailand GPU inference on **Feb 1 – Apr 30, 2027** for ฿0 Thai/EN generation & Growth Lab coaching (respecting the 14-day inactivity window).
 
 #### Go-To-Market & Monetization
-- [ ] **Productized Service Pilot (Immediate Cash Flow):** Onboard 3–5 paid pilot clients (SaaS launch videos via `product-launch-keynote` at \$500–\$1,500/video; e-commerce/performance ad variant packs via `adKit.js` + `variants.ts` at \$1,500–\$3,000/mo).
-- [ ] **Owned Media Proof Engine:** Publish consistent weekly series (Thai + English) using the full pipeline + `reboost:yt` catalog optimization with *"Made with Code Motion"* attribution.
-- [ ] **Commercial Pro Repo & Pre-Orders:** Set up private `@code-motion/pro` repo + license validation (Polar / Stripe / Lemon Squeezy) and open Founding Member Pro licenses (\$99–\$149/yr) to the first 50 creators/developers.
+- [ ] **Thai/SEA Agency Pilot Sprints (Immediate Cash Flow):** Onboard 2–3 boutique performance agency pilots via **48-Hour Ad Matrix Sprints (฿15,000 for 12–18 variants across 3 hooks × 2–3 aspects)** billed via **PromptPay / Thai bank transfer**, credited toward a **฿35,000–฿50,000/mo** creative retainer.
+- [ ] **Owned Media & Build-in-Public Proof Engine:** Publish weekly TH + EN demos (`1 CSV → 18 ad variants`) on X, YouTube, and TikTok with *"Made with Code Motion"* attribution.
+- [ ] **Standalone Private `code-motion-pro` + Direct Stripe (Thailand):** Launch the standalone private `code-motion-pro` plugin repo (`$39/mo` Solo Pro, `$99/mo` Agency up to 3 seats) powered by **Direct Stripe (Thailand) + Cloudflare Worker KV License Gate** (7-day offline cache + automatic GitHub repo invites; Lemon Squeezy excluded due to Nov 2026–Mar 2027 sunset).
 
-**Q1 Exit Gate:** Monorepo (`packages/shared`, `packages/core`, `packages/cli`, `packages/studio`) live with unified TS/React versions, renderer licensing decided, OAuth apps submitted, and 3+ paid pilot clients.
+**Q1 Exit Gate:** Standalone `code-motion-pro` + Stripe/Worker License Gate live, 2+ paid agency pilots OR \$1,000+ MRR (unlocking Phase 2 Playwright/`ffmpeg` + Hosted MCP), monorepo (`packages/shared`, `packages/core`, `packages/cli`, `packages/studio`) scoped, and OAuth apps submitted.
 
 ---
 
@@ -95,8 +95,8 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
 
 ---
 
-### Q3 2027 (`v1.5.0`) — Code Motion Cloud Beta (Hosted SaaS & Unified Credits)
-**Theme:** *Eliminate local setup friction (Bun, Chrome, `ffmpeg`, Python TTS, 6+ API keys) to unlock non-coder creators and recurring credit margins.*
+### Q3 2027 (`v1.5.0`) — Code Motion Cloud Beta (Hosted MCP, Playwright Renderer & Unified Credits)
+**Theme:** *Milestone-gated after reaching **2+ paid agency pilots OR \$1,000+ MRR**: eliminate local setup friction (Bun, Chrome, `ffmpeg`, Python TTS, 6+ API keys) and unlock recurring credit margins.*
 
 #### Engineering & Infrastructure
 - [ ] **Multi-Tenant Cloud Web App & Auth:** Hosted `studio/` with user accounts, tenant-isolated R2/S3 storage, and instant browser preview.
@@ -142,11 +142,12 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
 
 | Tier | Target User | Pricing | Core Value |
 | :--- | :--- | :--- | :--- |
-| **Community (MIT)** | Developers & Local Power Users | **\$0 / mo** | MIT CLI + Agent Skill, 19 base style engines, local Broadcast Studio, Local TTS / Voice Clone Lab, local render & BYO-key publishing. |
-| **Creator Pro** | Solo Creators & Indie Founders | **\$29 – \$49 / mo** *(or \$199/yr local license)* | Visual Beat Editor, Multi-Brand Kits, Commercial Blueprint Packs, White-Label exports, starter monthly Cloud credits. |
-| **Agency / Growth** | Agencies & Performance Marketers | **\$99 – \$199 / mo** | Multi-Hook × Multi-Lang A/B Variant Studio, 6-Platform Managed OAuth Scheduling, Client Storyboard Approvals, 3–5 seats, Closed-Loop Growth Lab + Auto Re-Boost. |
-| **Cloud Credits** | All Cloud & API Users | **Pay-as-you-go packs** | Unified compute + LLM + ElevenLabs/Paxa/Gemini/OpenAI TTS + Lyria/ACE-Step music credits (metered via `services-budget.ts` & `cost.ts`). |
-| **Enterprise / API** | SaaS & E-commerce Platforms | **\$499+ / mo** | Programmatic Video REST API & hosted MCP server, custom brand-locked style engines, dedicated render pools, SLA. |
+| **Community (MIT)** | Developers & Local Power Users | **\$0 / mo** | MIT `v0.7.13` CLI + Agent Skill, **32 base style engines**, `adKit.js`, `variants.ts`, local Broadcast Studio, Local TTS / Voice Clone Lab, local render & BYO-key publishing. |
+| **Thai/SEA Agency Pilot Sprint** | Boutique Performance Agencies (TH/SEA) | **฿15,000 / 48h sprint** → **฿35k–฿50k/mo retainer** | 12–18 rendered ad variants (3 hooks × 2–3 aspects), `review.html` approval gallery, `ad-copy.csv`, safe-zone/policy check. PromptPay / bank transfer; sprint fee credited toward retainer. |
+| **Solo Pro** | Solo Creators & Freelance Ad Makers | **\$39 / mo** *(1 seat, Direct Stripe TH)* | `code-motion-pro` plugin, `cm-pro` CLI, Multi-Brand Kits, 5 Ad Blueprints, 3 Pro Ad Styles, Ad-Manager Delivery Bundle + **300 monthly MCP credits** upon Phase 2 launch. |
+| **Agency** | Boutique Performance Agencies (1–3 seats) | **\$99 / mo** *(up to 3 seats; BYO Remotion license for 4+)* | Multi-Brand Kits across client accounts, unlimited CSV-to-Matrix batches, `review.html` client portals, 3 seats + **1,200 monthly MCP credits** upon Phase 2 launch. |
+| **Cloud Credits** | Phase 2 Cloud & API Users | **Pay-as-you-go packs** | Unified Playwright/`ffmpeg` compute + LLM + ElevenLabs/Paxa/Gemini/OpenAI TTS + Lyria/ACE-Step music credits (metered via `services-budget.ts` & `cost.ts`). |
+| **Enterprise / API** | SaaS, 4+ Seat Agencies & E-commerce Platforms | **\$499+ / mo** | Programmatic Video REST API & hosted MCP server, custom brand-locked style engines, dedicated render pools, SLA. |
 
 ---
 
@@ -165,8 +166,8 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
-| **Remotion SaaS / Company Licensing** | Hosting Remotion in a paid SaaS without a commercial license violates Remotion's license terms. | Decide in Q1: budget for Remotion SaaS licensing once MRR > \$5k, or ship a lightweight Playwright + `ffmpeg` deterministic Canvas renderer (feasible because visuals are pure Canvas 2D + Web Audio). |
-| **MIT License Scope Creep** | Committing net-new commercial Pro/Cloud modules into the MIT repo makes them permanently open-source. | Freeze the MIT Community baseline at `v0.7.10` / `v0.8.0` monorepo core; place all net-new Pro & Cloud packages in private commercial repos (`code-motion-pro`, `code-motion-cloud`). |
+| **Remotion SaaS / Company Licensing** | Teams of 4+ employees or hosted SaaS render pools trigger Remotion's commercial/Company license. | Phase 1 targets 1–3 person boutique agencies (free under Remotion's threshold) and documents BYO Remotion Company License for 4+ seat firms; Phase 2 (gated at 2+ pilots or \$1k+ MRR) ships an owned **Playwright + `ffmpeg` Canvas renderer** with zero per-render royalties. |
+| **MIT License Scope Creep** | Committing net-new commercial Pro/Cloud modules into the MIT repo makes them permanently open-source. | Freeze the MIT Community baseline at **`v0.7.13`** (32 styles); keep all net-new Pro & Cloud modules in standalone private repos (`code-motion-pro`, `code-motion-cloud`) integrated via `CODE_MOTION_PROJECTS_DIR`. |
 | **Cross-Package Drift & Tech Debt** | Divergent TS/React versions and duplicated OAuth/LLM callers slow down releases and introduce security regressions. | Complete `packages/shared` extraction and root Bun workspace consolidation in Q1 `v0.8.0`, gated by unified CI typecheck + security regression tests. |
 | **Social Platform OAuth Review Delays** | TikTok and Meta Graph API reviews can take 4–12 weeks and reject apps without live demo videos. | Submit app verifications in Q1 using live `studio/` demos; keep local BYO-key + TikTok Creator Kit export as a zero-friction fallback. |
 | **Cloud Render Cost Spikes** | Long 60 fps / 4K (`--tv`) multi-variant renders can erode SaaS margins if billed flat-rate. | Meter all cloud renders by rendered frames + TTS/LLM/music usage via `cost.ts` & `services-budget.ts`; enforce `lint-stills` + `lint:policy` + storyboard approval gates before full MP4 renders. |
@@ -177,9 +178,9 @@ Because commits through `v0.7.10` are released under [LICENSE](LICENSE) (MIT), *
 
 ## Immediate Next 30 Days (Dec 2026 → Jan 2027)
 
-1. **Tag `v0.7.10` (and cut `v0.7.11` for the modular Studio + security hardening pass)** as the clean MIT Community baseline, and create the private `@code-motion/pro` repo for net-new commercial features.
-2. **Execute Q1 Monorepo Extraction (`v0.8.0`):** Create `packages/shared` (consolidating Gemini/Anthropic/OpenAI/AiPASS LLM calls, Google/YouTube OAuth refresh, `.env` parsing, and pricing tables) and unify root `bun.lock` + TypeScript/React versions.
-3. **Package 2 flagship paid pilot offers** using existing capabilities (`product-launch-keynote` SaaS Launch Video + `adKit.js` / `variants.ts` Performance Ad Pack) and close 3 pilot clients.
-4. **Audit & decide Cloud renderer path** (benchmark Playwright + `ffmpeg` vs. Remotion Cloud licensing cost per 60-second 60 fps video).
+1. **Tag `v0.7.13` as the clean MIT Community freeze baseline** and launch the standalone private **`code-motion-pro`** sibling repository integrated via `CODE_MOTION_PROJECTS_DIR`.
+2. **Deploy Direct Stripe (Thailand) + Cloudflare Worker License Gate** (`$39/mo` Solo Pro, `$99/mo` Agency) with KV-backed 7-day offline cache and automated GitHub repo invites.
+3. **Run Thai/SEA Agency Pilot Outreach** using the ฿15,000 48-Hour Ad Creative Matrix Sprint (PromptPay / bank transfer) + bilingual `review.html` spec samples to close 2–3 pilot agencies.
+4. **Hit Phase 2 Trigger (2+ paid pilots OR \$1,000+ MRR)** before benchmarking/building the Playwright + `ffmpeg` Canvas renderer and Hosted MCP Server credit ledger.
 5. **Submit Meta, TikTok, and YouTube OAuth app verifications** so 1-click publishing is unblocked ahead of Q3 Cloud Beta.
 6. **Enroll in TH-AI Passport (`aipass.go.th`) Developer Route on Jan 4, 2027** (finish ThaID / ทางรัฐ e-KYC now; claim key before Jan 31 / 50,000-key cap so the 10M tokens/day quota activates Feb 1, 2027).

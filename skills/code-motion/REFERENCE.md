@@ -37,7 +37,7 @@ current when written; use what the repo already pins if it has them.
   src/videos/<id>/narration.json # optional: voiceover text, hooks, chapters, cast
   src/videos/<id>/music.json     # optional: background music spec for bun run music
   src/videos/<id>/maps.json      # optional: mapcast scene definitions per beat/clip
-  src/lib/                   # harness, sound, sfx, layout, adKit, world-atlas, map, clips, aiPlatform,
+  src/lib/                   # harness, sound, sfx, layout, adKit, motionKit, world-atlas, map, clips, aiPlatform,
                              # brandOverlay, creatorOverlay, thumbnailOverlay
   src/style/                 # 19 style projection engines + registry.js (STYLE_CATALOG)
   prompts/<style>.md         # style prompts
@@ -1110,6 +1110,8 @@ Every video can layer background music alongside `score.js` (`k.sfx`) and `voice
 - **Commercial & Performance Ad Kit (`src/lib/adKit.js` / `window.ADKIT`):**
   - Deterministic Canvas 2D ad helpers: `ADKIT.packshot`, `ADKIT.priceSlash`, `ADKIT.promoBadge`, `ADKIT.promoCode`, `ADKIT.reviewCard`, `ADKIT.beforeAfter`, `ADKIT.countdownBar`, `ADKIT.endCard`, and Thai+EN `ADKIT.fontFor` (uses `IBM Plex Sans Thai` + `Kanit` + `Inter`).
   - Pair with `safeMode: "ad"`, per-video `logo`, and `brand: { ctaStyle: "commercial", ctaHeadline, ctaButtonLabel, ctaUrl, ctaAccent }`.
+- **UI Interaction & Micro-Motion Kit (`src/lib/motionKit.js` / `window.MOTION_KIT`):**
+  - Deterministic Canvas 2D micro-interaction helpers indexed from `zer0th.pages.dev` (`docs/interaction-library-zer0th.md`) across 6 namespaces: `MOTION_KIT.button.*` (`arrowSlide`, `likeBurst`, `holdRing`, `press3D`, `confettiTrigger`, `magnetic`, `wobble`, `loadingStates`), `MOTION_KIT.number.*` (`rollingDigits`, `countUp`, `flipCard`), `MOTION_KIT.text.*` (`wordRotate`, `layeredDisplay`, `sketchReveal`, `asciiBanner`, `glyphOutline`, `extruded3D`, `waveWarp`, `variableWeight`), `MOTION_KIT.icon.*` (`sparkles`, `rocket`, `bell`, `heart`, `sun`, `weatherRain`, `loadingLoop`, `activity`), `MOTION_KIT.loader.*` (`thinkingPill`, `aiChat`, `streamMarkdown`, `shimmerButton`, `springToggle`, `autoReorder`, `orbitRing`), and `MOTION_KIT.cursor.*` (`trail`, `embers`, `clickBurst`, `magnetTarget`, `followerRing`, `adaptiveDock`, `inputRipple`, `crosshairHud`, `smearCaret`), plus `MOTION_KIT.drawPreview(ctx, previewId, w, h, t)` covering all 47 curated motifs.
 - **Multi-Speaker & Paxa Labs Voiceover (`scripts/voiceover.ts`):**
   - In addition to Edge TTS and ElevenLabs, `voiceover.ts` supports `--engine paxa` (`PAXALABS_API_KEY` for native Thai/Isan/multilingual voices), multi-speaker `cast` maps in `narration.json`, and per-beat `effect` (`ghost`, `whisper`, `phone`, `echo`).
 
