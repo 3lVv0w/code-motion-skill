@@ -1,8 +1,9 @@
 import { createServer } from "node:http"
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { execFile, execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
+import { resolveCredentialFileForRead } from "./project-paths"
 import { loadSocialConfig, loadSocialEnv, parseArgs, resolveContentLanguage } from "./social-utils"
 import { inspectProjectForPolicy } from "./lint-policy"
 import {
@@ -92,6 +93,7 @@ Examples:
 }
 
 function writeYouTubeTokenFile(tokenPath: string, tokens: Record<string, unknown>) {
+  mkdirSync(dirname(tokenPath), { recursive: true })
   writeFileSync(tokenPath, JSON.stringify(tokens, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)
@@ -106,7 +108,7 @@ let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
 const redirectUri = process.env.YOUTUBE_REDIRECT_URI || "http://localhost:8085/oauth2callback"
 
 // Check for client_secrets.json fallback
-const clientSecretsPath = join(root, "client_secrets.json")
+const clientSecretsPath = resolveCredentialFileForRead(root, "client_secrets.json", { includeRepoRoot: true })
 if ((!clientId || !clientSecret) && existsSync(clientSecretsPath)) {
   try {
     const raw = JSON.parse(readFileSync(clientSecretsPath, "utf8"))

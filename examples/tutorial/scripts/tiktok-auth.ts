@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
-import { join } from "node:path"
+import { dirname } from "node:path"
+import { resolveCredentialFileForRead } from "./project-paths"
 
 export const TIKTOK_AUTHORIZE_URL = "https://www.tiktok.com/v2/auth/authorize/"
 export const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
@@ -32,7 +33,7 @@ export interface TikTokClientConfig {
 }
 
 export function getTikTokTokenPath(tutorialRoot: string): string {
-  return join(tutorialRoot, ".tiktok-token.json")
+  return resolveCredentialFileForRead(tutorialRoot, ".tiktok-token.json")
 }
 
 export function parseTikTokScopes(raw?: string): string[] {
@@ -161,6 +162,7 @@ export function readTikTokTokenFile(tutorialRoot: string): TikTokTokenFile | nul
 
 export function writeTikTokTokenFile(tutorialRoot: string, token: TikTokTokenFile): void {
   const tokenPath = getTikTokTokenPath(tutorialRoot)
+  mkdirSync(dirname(tokenPath), { recursive: true })
   writeFileSync(tokenPath, JSON.stringify(token, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)
@@ -443,7 +445,7 @@ export async function runInteractiveTikTokDesktopAuth(
         res.end(
           `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:40px;background:#0b0f17;color:#f8fafc;">` +
             `<h1>✅ TikTok Connected (code-motion-skills)</h1>` +
-            `<p>OAuth token saved locally to <code>examples/tutorial/.tiktok-token.json</code>.</p>` +
+            `<p>OAuth token saved locally to <code>${escapeHtml(getTikTokTokenPath(tutorialRoot))}</code>.</p>` +
             `<p>Granted scopes: <code>${escapeHtml(token.scope || scopes.join(","))}</code></p>` +
             `<p>You can close this tab and return to your terminal.</p>` +
             `</body></html>`

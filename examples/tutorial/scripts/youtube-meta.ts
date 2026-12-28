@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { type CaptionTrack, trackToSrt } from "./captions-lib"
+import { resolveCredentialFileForRead } from "./project-paths"
 
 export interface YouTubeSectionInput {
   /** Start time in seconds (number) or timestamp string ("0:00", "1:30", "1:02:05") */
@@ -855,7 +856,7 @@ export function resolveYouTubeTokenPath(
   env: NodeJS.ProcessEnv = process.env
 ): string {
   const profile = resolveYouTubeChannelProfile(explicitChannel, env)
-  return join(tutorialRoot, profile.tokenFileName)
+  return resolveCredentialFileForRead(tutorialRoot, profile.tokenFileName, { env })
 }
 
 /**

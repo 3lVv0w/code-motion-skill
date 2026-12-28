@@ -710,7 +710,6 @@ export function drawBrandOverlay(ctx: CanvasRenderingContext2D, input: BrandOver
       const subHasThai = THAI_RE.test(resolved.ctaSubtext)
       const btnHasThai = THAI_RE.test(resolved.ctaButtonLabel)
       const padX = isPortrait ? 24 : isSquare ? 20 : 18
-      const padY = isPortrait ? 18 : isSquare ? 14 : 12
       const gap = isPortrait ? 16 : isSquare ? 14 : 12
       const logoSize = isPortrait ? 56 : isSquare ? 46 : 40
       const hasLogo = Boolean(input.logoImage && input.logoImage.naturalWidth > 0)

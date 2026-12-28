@@ -6,6 +6,7 @@ import { trackToSrt, trackToVtt } from "../scripts/captions-lib"
 import { buildTemplateBlueprint, compileNarrationJson, normalizeVoiceEngineFlag } from "../scripts/generate-project"
 import { auditPipelineEnv } from "../scripts/pipeline-lib"
 import { appendBrandFooter, detectContentLanguage, parseArgs } from "../scripts/social-utils"
+import { resolveVoiceoverBeatsEngine } from "../scripts/voiceover-beats"
 import { CAPTION_THEMES, inferCaptionTheme } from "../src/KineticCaptions"
 import { drawBrandOverlay } from "../src/lib/brandOverlay"
 import {
@@ -248,12 +249,26 @@ describe("Top 5 Creator Growth Features", () => {
     expect(() => normalizeVoiceEngineFlag("bogus-tts")).toThrow(/Unsupported --voice-engine/)
 
     const prevLocalUrl = process.env.LOCAL_TTS_URL
+    const prevDefaultEngine = process.env.DEFAULT_TTS_ENGINE
     try {
       delete process.env.LOCAL_TTS_URL
+      delete process.env.DEFAULT_TTS_ENGINE
       const bp = buildTemplateBlueprint({ topic: "Test Topic" })
       const nar = JSON.parse(compileNarrationJson(bp))
       expect(nar.engine).toBe("edge")
+
+      // DEFAULT_TTS_ENGINE wins over the built-in default, but never over an explicit engine
+      process.env.DEFAULT_TTS_ENGINE = "gemini"
+      expect(JSON.parse(compileNarrationJson(bp)).engine).toBe("gemini")
+      expect(resolveVoiceoverBeatsEngine({})).toBe("gemini")
+      expect(resolveVoiceoverBeatsEngine({ engine: "local" })).toBe("local")
+      expect(resolveVoiceoverBeatsEngine({}, "edge")).toBe("edge")
+      process.env.DEFAULT_TTS_ENGINE = "bogus"
+      expect(() => resolveVoiceoverBeatsEngine({})).toThrow(/Unsupported DEFAULT_TTS_ENGINE/)
+      expect(JSON.parse(compileNarrationJson({ ...bp, voiceEngine: "edge" })).engine).toBe("edge")
     } finally {
+      if (prevDefaultEngine === undefined) delete process.env.DEFAULT_TTS_ENGINE
+      else process.env.DEFAULT_TTS_ENGINE = prevDefaultEngine
       if (prevLocalUrl !== undefined) process.env.LOCAL_TTS_URL = prevLocalUrl
     }
 

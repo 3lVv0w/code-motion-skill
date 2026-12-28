@@ -5,6 +5,7 @@ import "../lib/sfx.js"
 import "../lib/layout.js"
 import "../lib/beats.js"
 import "../lib/adKit.js"
+import "../lib/motionKit.js"
 import "../lib/world-atlas.js"
 import "../lib/map.js"
 import "../style/manga.js"
@@ -38,6 +39,7 @@ import "../style/origami.js"
 import "../style/visual-parable.js"
 import "../style/data-chart.js"
 import "../style/timeline.js"
+import "../style/emoji-sticker.js"
 import "../style/registry.js"
 import "./tutorial/timing.js"
 import "./tutorial/visuals.js"
@@ -67,27 +69,8 @@ import "./orbit-firsts/visuals.js"
 import "./orbit-firsts/score.js"
 import "./orbit-firsts/vertical.js"
 
-// Load optional gitignored local projects (root projects/index.ts) without failing on clean clones.
-declare const require:
-  | {
-      context: (
-        directory: string,
-        useSubdirectories: boolean,
-        regExp: RegExp
-      ) => { keys: () => string[]; (id: string): unknown }
-    }
-  | undefined
-
-try {
-  const localProjects = require?.context("../../../../projects", false, /^\.\/index\.(ts|js)$/)
-  if (localProjects) {
-    for (const key of localProjects.keys()) {
-      localProjects(key)
-    }
-  }
-} catch {
-  // No local projects/index.ts or bundler without require.context
-}
+// Load optional local projects (resolved via @local-projects alias to <projectsRoot>/index.ts or an empty stub).
+import "@local-projects"
 
 import type { CaptionThemeName } from "../KineticCaptions"
 import type { SafeZoneMode, VideoBrandOverride } from "../lib/brandOverlay"
@@ -193,6 +176,17 @@ declare global {
       countdownBar: (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, progress: number, o?: Record<string, unknown>) => void
       endCard: (ctx: CanvasRenderingContext2D, W: number, H: number, t?: number, o?: Record<string, unknown>) => void
       fontFor: (text: string, weight: number, size: number, role?: string) => string
+    }
+    MOTION_KIT: {
+      collections: Array<{ id: string; name: string; count: number; description: string }>
+      palette: Record<string, string>
+      button: Record<string, (...args: any[]) => void>
+      number: Record<string, (...args: any[]) => void>
+      text: Record<string, (...args: any[]) => void>
+      icon: Record<string, (...args: any[]) => void>
+      loader: Record<string, (...args: any[]) => void>
+      cursor: Record<string, (...args: any[]) => void>
+      drawPreview: (ctx: CanvasRenderingContext2D, previewId: string, w?: number, h?: number, t?: number, o?: Record<string, unknown>) => void
     }
     SOUND: {
       renderOffline: (score: unknown, duration: number, sampleRate: number, opts: object) => Promise<OfflineResult>

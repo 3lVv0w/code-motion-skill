@@ -22,7 +22,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { FPS, HEIGHT, SQUARE_SIZE, WIDTH } from "../src/config"
-import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
+import { resolveProjectDir, resolveProjectsRootFromTutorial, stripAspectSuffix } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 
 export type MapcastFormat = "mp4" | "png" | "jpg" | "gif"
@@ -219,10 +219,11 @@ export function resolveMapsSpecPath(root: string, id: string, projectDir: string
     }
     candidates.push(join(projectDir, "maps.json"))
   } else {
+    const projectsRoot = resolveProjectsRootFromTutorial(root)
     if (variantFilename) {
-      candidates.push(join(root, `../../projects/${baseId}/${variantFilename}`))
+      candidates.push(join(projectsRoot, baseId, variantFilename))
     }
-    candidates.push(join(root, `../../projects/${baseId}/maps.json`))
+    candidates.push(join(projectsRoot, baseId, "maps.json"))
   }
   if (variantFilename) {
     candidates.push(join(root, `src/videos/${baseId}/maps.json`))

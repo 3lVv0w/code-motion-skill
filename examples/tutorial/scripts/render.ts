@@ -8,6 +8,7 @@ import { polishRenderedMp4 } from "./audio-polish"
 import { brandEnvVariables } from "./brand-env"
 import { validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
+import { createLocalProjectsWebpackOverride } from "./remotion-webpack"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
 
@@ -81,6 +82,7 @@ try {
   const serveUrl = await bundle({
     entryPoint,
     symlinkPublicDir: true,
+    webpackOverride: createLocalProjectsWebpackOverride(root),
     onProgress: (progress) => {
       const stagePct = Math.round(progress)
       if (stagePct - lastBundlePct >= 15 || stagePct >= 100) {

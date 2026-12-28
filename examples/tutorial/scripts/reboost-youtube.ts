@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { resolveCredentialFileForRead } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 import { resolveYouTubeChannelProfile, resolveYouTubeTokenPath } from "./youtube-meta"
 import {
@@ -69,7 +70,7 @@ Examples:
 function loadOAuthClientCreds(): { clientId?: string; clientSecret?: string } {
   let clientId = process.env.YOUTUBE_CLIENT_ID
   let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-  const clientSecretsPath = join(root, "client_secrets.json")
+  const clientSecretsPath = resolveCredentialFileForRead(root, "client_secrets.json", { includeRepoRoot: true })
   if ((!clientId || !clientSecret) && existsSync(clientSecretsPath)) {
     try {
       const raw = JSON.parse(readFileSync(clientSecretsPath, "utf8"))
@@ -131,6 +132,7 @@ async function getStoredAccessToken(channelArg?: string): Promise<{ token: strin
   const fresh = (await res.json()) as { access_token: string; expires_in: number }
   tokenData.access_token = fresh.access_token
   tokenData.expiry_date = Date.now() + fresh.expires_in * 1000
+  mkdirSync(dirname(tokenPath), { recursive: true })
   writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)

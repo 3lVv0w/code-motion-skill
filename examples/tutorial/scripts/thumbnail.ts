@@ -16,6 +16,7 @@ import {
 } from "../src/lib/thumbnailOverlay"
 import { brandEnvVariables } from "./brand-env"
 import { resolveProjectDir, stripAspectSuffix, syncProjectAssetsToPublic } from "./project-paths"
+import { createLocalProjectsWebpackOverride } from "./remotion-webpack"
 import { loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 
 const BOOLEAN_FLAGS = new Set(["variants", "safe-grid", "help", "h"])
@@ -234,7 +235,11 @@ Examples:
   }
   const timeoutInMilliseconds = 10 * 60 * 1000
   const envVariables = brandEnvVariables()
-  const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
+  const serveUrl = await bundle({
+    entryPoint: join(root, "src/index.ts"),
+    symlinkPublicDir: true,
+    webpackOverride: createLocalProjectsWebpackOverride(root),
+  })
 
   await ensureBrowser()
   const puppeteerInstance = await openBrowser("chrome")

@@ -20,12 +20,13 @@ import {
 import type { PlatformCode as StudioPlatformCode } from "../../../studio/lib/types"
 import { slugifyTopic, STYLE_PALETTES } from "./generate-project"
 import type { AspectMode, RawQueueFile } from "./pipeline-lib"
+import { resolveProjectsRoot } from "./project-paths"
 import { type PlatformCode, resolveTargetPlatforms } from "./schedule-social"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 
 const tutorialRoot = join(import.meta.dir, "..")
 const repoRoot = join(tutorialRoot, "..", "..")
-const DEFAULT_OUT_PATH = join(repoRoot, "projects", "queue.json")
+const DEFAULT_OUT_PATH = join(resolveProjectsRoot(repoRoot), "queue.json")
 const USER_AGENT = "code-motion-discover/1.0 (+https://github.com/code-motion-skill)"
 
 export type BuiltinSourceId = "somkiat" | "hn" | "hf" | "github" | "cloudflare"
@@ -464,7 +465,7 @@ export function extractGroundedFacts(item: RawSourceItem, lang: "en" | "th"): st
   return facts.slice(0, 3)
 }
 
-function buildDefaultPoll(item: RawSourceItem, lang: "en" | "th"): { question: string; options: [string, string] } {
+function buildDefaultPoll(lang: "en" | "th"): { question: string; options: [string, string] } {
   if (lang === "th") {
     return {
       question: "คุณอยากลองนำเทคนิคนี้ไปใช้ในโปรเจกต์จริงไหม? คอมเมนต์ A หรือ B!",
@@ -515,7 +516,7 @@ export function buildDraftQueueItem(
     ),
   ].slice(0, 8)
 
-  const fallbackPoll = buildDefaultPoll(item, lang)
+  const fallbackPoll = buildDefaultPoll(lang)
   const pollQuestion = enriched?.pollQuestion?.trim() || fallbackPoll.question
   const pollOptions: [string, string] =
     Array.isArray(enriched?.pollOptions) &&
@@ -1099,7 +1100,7 @@ export async function saveTopicsAsStudioDrafts(
     const skippedExisting: string[] = []
 
     for (const item of items) {
-      const existingDir = join(root, "projects", item.id)
+      const existingDir = join(resolveProjectsRoot(root), item.id)
       const existingOv = studioData.overrides[item.id]
 
       // Never clobber a real generated project folder or a promoted/published override

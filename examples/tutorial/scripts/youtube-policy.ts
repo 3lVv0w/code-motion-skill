@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { resolveProjectsRoot } from "./project-paths"
 import { normalizeYouTubeChannelProfile } from "./youtube-meta"
 
 export type PolicySeverity = "error" | "warn" | "info"
@@ -109,8 +110,6 @@ export interface PolicyAuditResult {
   info: PolicyFinding[]
   findings: PolicyFinding[]
 }
-
-export const DEFAULT_UPLOAD_LEDGER_REL = join("projects", ".youtube-uploads.json")
 
 // ----------------------------------------------------------------------------
 // 1. Generic Edge TTS Detection
@@ -306,7 +305,7 @@ export function injectProvenanceIntoDescription(
 // ----------------------------------------------------------------------------
 
 export function getUploadLedgerPath(repoRoot: string): string {
-  return join(repoRoot, DEFAULT_UPLOAD_LEDGER_REL)
+  return join(resolveProjectsRoot(repoRoot), ".youtube-uploads.json")
 }
 
 export function loadYouTubeUploadLedger(ledgerPath: string): YouTubeUploadLedger {

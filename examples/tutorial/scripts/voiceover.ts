@@ -20,7 +20,7 @@
 //   }
 //
 // Supports seven engines:
-//   - edge: free Microsoft Edge TTS (default unless spec.engine or --engine is set)
+//   - edge: free Microsoft Edge TTS (default unless --engine, spec.engine or DEFAULT_TTS_ENGINE is set)
 //   - elevenlabs: ElevenLabs API via ELEVENLABS_API_KEY (use eleven_v3 for Thai; auto-retries 429/5xx)
 //   - paxa: Paxa Labs API via PAXALABS_API_KEY (native Thai/Isan/multilingual voices)
 //   - gemini: Google Gemini TTS via GEMINI_API_KEY (free tier supported; default model gemini-3.8-flash-tts)
@@ -39,7 +39,7 @@ import {
   synthesizeGeminiClip,
 } from "./gemini-tts"
 import { validatePathSlug } from "./narration"
-import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
+import { resolveProjectDir, resolveProjectsRootFromTutorial, stripAspectSuffix } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 import {
   buildBeatCacheHash,
@@ -56,6 +56,7 @@ import {
   type OpenAiTtsConfig,
   resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
+  resolveEnvDefaultTtsEngine,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
   synthesizeLocalClip,
@@ -295,7 +296,9 @@ async function main() {
   const baseId = stripAspectSuffix(id)
   const candidateBuiltIn = join(root, `src/videos/${id}/narration.json`)
   const candidateBuiltInBase = join(root, `src/videos/${baseId}/narration.json`)
-  const candidateProject = projectDir ? join(projectDir, "narration.json") : join(root, `../../projects/${baseId}/narration.json`)
+  const candidateProject = projectDir
+    ? join(projectDir, "narration.json")
+    : join(resolveProjectsRootFromTutorial(root), baseId, "narration.json")
   const specPath = existsSync(candidateBuiltIn)
     ? candidateBuiltIn
     : existsSync(candidateBuiltInBase)
@@ -379,7 +382,11 @@ async function main() {
     throw new Error(`Unsupported spec.engine "${specEngine}". Expected ${VALID_VOICE_ENGINES.join(", ")}.`)
   }
 
-  let defaultEngine: VoiceEngine = forced ?? specEngine ?? "edge"
+  const envEngine = !forced && !specEngine ? resolveEnvDefaultTtsEngine() : undefined
+  if (envEngine && !VALID_VOICE_ENGINES.includes(envEngine as VoiceEngine)) {
+    throw new Error(`DEFAULT_TTS_ENGINE "${envEngine}" is not supported by voiceover. Expected ${VALID_VOICE_ENGINES.join(", ")}.`)
+  }
+  let defaultEngine: VoiceEngine = forced ?? specEngine ?? (envEngine as VoiceEngine | undefined) ?? "edge"
   const voiceFlag = explicitVoiceFlag ?? creatorPreset?.voice
   const modelFlag = explicitModelFlag ?? creatorPreset?.model
   if (defaultEngine === "edge") {

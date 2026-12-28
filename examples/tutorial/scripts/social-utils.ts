@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
-import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
+import { resolveProjectDir, stripAspectSuffix, trackLoadedEnvProjectsDir } from "./project-paths"
 import {
   looksLikeLanguageCode,
   normalizeCaptionLanguage,
@@ -127,6 +127,9 @@ export function loadSocialEnv(tutorialRoot: string) {
         }
         if (key && !process.env[key]) {
           process.env[key] = val
+          if (key === "CODE_MOTION_PROJECTS_DIR") {
+            trackLoadedEnvProjectsDir(resolve(tutorialRoot, "..", ".."), val)
+          }
         }
       }
     } catch {

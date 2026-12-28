@@ -36,6 +36,7 @@ import {
   normalizeTtsEngineAlias,
   resolveCreatorVoicePreset,
   resolveDefaultGcpVoice,
+  resolveEnvDefaultTtsEngine,
   resolveTtsFallbackChain,
   synthesizeGcpClip,
   synthesizeLocalClip,
@@ -61,13 +62,13 @@ const SAY_VOICES: Record<string, string> = { en: "Daniel", th: "Kanya", ja: "Kyo
 
 /**
  * Resolves the TTS engine for `voiceover-beats`:
- * explicit `--engine` flag > `narration.json` `engine` > `"edge"` (free default).
+ * explicit `--engine` flag > `narration.json` `engine` > `DEFAULT_TTS_ENGINE` > `"edge"` (free default).
  */
 export function resolveVoiceoverBeatsEngine(
   spec: Pick<NarrationSpec, "engine">,
   flagEngine?: string
 ): VoiceoverBeatsEngine {
-  const candidate = normalizeTtsEngineAlias(flagEngine ?? spec.engine ?? "edge")
+  const candidate = normalizeTtsEngineAlias(flagEngine ?? spec.engine ?? resolveEnvDefaultTtsEngine() ?? "edge")
   if (!VALID_ENGINES.has(candidate as VoiceoverBeatsEngine)) {
     throw new Error(
       `Unsupported voiceover engine "${candidate}". Expected ${VALID_BEATS_ENGINES.join(", ")}.`

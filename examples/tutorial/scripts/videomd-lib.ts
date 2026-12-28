@@ -16,7 +16,7 @@ import {
   type VideoBlueprint,
   type VideoFormat,
 } from "./generate-project"
-import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
+import { resolveProjectDir, resolveProjectsRoot, stripAspectSuffix } from "./project-paths"
 
 export interface VideoMdSourceMeta {
   file: string
@@ -1582,7 +1582,7 @@ export function importVideoMdToProject(opts: {
     format: opts.format,
     voiceEngine: opts.voiceEngine,
   })
-  const projectDir = resolve(opts.outDir ?? join(opts.repoRoot, "projects", blueprint.id))
+  const projectDir = resolve(opts.outDir ?? join(resolveProjectsRoot(opts.repoRoot), blueprint.id))
   if (existsSync(join(projectDir, "visuals.js")) && !opts.force) {
     throw new Error(`Project already exists at ${projectDir}. Pass --force to overwrite.`)
   }

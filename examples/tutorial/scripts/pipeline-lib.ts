@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname } from "node:path"
 import type { GeneratorProvider } from "./generate-project"
 import { slugifyTopic } from "./generate-project"
 import { type AudienceRegion, parseAudienceRegion, parseScheduleKeyword } from "./optimal-schedule"
+import { resolveCredentialFileForRead } from "./project-paths"
 import { type PlatformCode, resolveTargetPlatforms } from "./schedule-social"
+import { resolveYouTubeTokenPath } from "./youtube-meta"
 
 export type AspectMode = "9:16" | "16:9" | "both"
 export type StepName = "generate" | "voiceover" | "captions" | "lint" | "render" | "thumbnail" | "social"
@@ -250,11 +252,13 @@ export interface EnvAuditRow {
 export function auditPipelineEnv(tutorialRoot: string, env: NodeJS.ProcessEnv = process.env): EnvAuditRow[] {
   const hasYtCreds =
     Boolean(env.YOUTUBE_CLIENT_ID?.trim() && env.YOUTUBE_CLIENT_SECRET?.trim()) ||
-    existsSync(join(tutorialRoot, "client_secrets.json"))
-  const hasYtToken = existsSync(join(tutorialRoot, ".youtube-token.json"))
+    existsSync(resolveCredentialFileForRead(tutorialRoot, "client_secrets.json", { env, includeRepoRoot: true }))
+  const hasYtToken =
+    existsSync(resolveCredentialFileForRead(tutorialRoot, ".youtube-token.json", { env })) ||
+    existsSync(resolveYouTubeTokenPath(tutorialRoot, undefined, env))
   const hasIg = Boolean(env.INSTAGRAM_USER_ID?.trim() && env.INSTAGRAM_ACCESS_TOKEN?.trim())
   const hasFb = Boolean(env.FACEBOOK_PAGE_ID?.trim() && env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim())
-  const hasTtTokenFile = existsSync(join(tutorialRoot, ".tiktok-token.json"))
+  const hasTtTokenFile = existsSync(resolveCredentialFileForRead(tutorialRoot, ".tiktok-token.json", { env }))
   const hasTtClient = Boolean(
     (env.TIKTOK_CLIENT_KEY?.trim() || env.TIKTOK_DEV_API_KEY?.trim()) && env.TIKTOK_CLIENT_SECRET?.trim()
   )

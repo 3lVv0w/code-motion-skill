@@ -295,6 +295,27 @@ export function normalizeTtsEngineAlias(raw: string): string {
   return s
 }
 
+const ALL_TTS_ENGINES: readonly AnyTtsEngine[] = ["edge", "elevenlabs", "paxa", "gemini", "gcp", "openai", "local", "say"]
+
+/**
+ * The engine set in `DEFAULT_TTS_ENGINE` (.env), used when neither `--engine` nor narration.json names one.
+ * Returns undefined when unset, so callers keep their built-in default.
+ */
+export function resolveEnvDefaultTtsEngine(env: NodeJS.ProcessEnv = process.env): AnyTtsEngine | undefined {
+  const raw = env.DEFAULT_TTS_ENGINE?.trim()
+  if (!raw) return undefined
+  const engine = normalizeTtsEngineAlias(raw) as AnyTtsEngine
+  if (!ALL_TTS_ENGINES.includes(engine)) {
+    throw new Error(`Unsupported DEFAULT_TTS_ENGINE "${raw}". Expected ${ALL_TTS_ENGINES.join(", ")}.`)
+  }
+  return engine
+}
+
+/** Engine for new projects: `DEFAULT_TTS_ENGINE`, else the local server when configured, else free Edge TTS. */
+export function resolveNewProjectTtsEngine(env: NodeJS.ProcessEnv = process.env): AnyTtsEngine {
+  return resolveEnvDefaultTtsEngine(env) ?? (hasLocalTtsCredentials(env) ? "local" : "edge")
+}
+
 /**
  * Resolves the ordered list of fallback TTS engines after `primary`.
  * Respects `TTS_FALLBACK_CHAIN` (e.g. "local,paxa,gcp,edge" or "paxa -> gcp -> local -> edge")

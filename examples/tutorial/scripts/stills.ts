@@ -7,6 +7,7 @@ import { ensureBrowser, openBrowser, renderStill, selectComposition } from "@rem
 import { brandEnvVariables } from "./brand-env"
 import { variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
+import { createLocalProjectsWebpackOverride } from "./remotion-webpack"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
 
@@ -49,7 +50,11 @@ const inputProps = {
   ...(dimensions ?? {}),
   ...(captionsFile ? { captionsFile } : {}),
 }
-const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
+const serveUrl = await bundle({
+  entryPoint: join(root, "src/index.ts"),
+  symlinkPublicDir: true,
+  webpackOverride: createLocalProjectsWebpackOverride(root),
+})
 
 await ensureBrowser()
 const puppeteerInstance = await openBrowser("chrome")

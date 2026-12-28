@@ -4,6 +4,7 @@
 // Persists history to projects/youtube-growth-log.json and renders projects/YOUTUBE-MONETIZATION-TRACKER.md.
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { listCredentialDirsForScan, resolveCredentialFileForRead, resolveProjectsRoot } from "./project-paths"
 import { loadSocialEnv, parseArgs } from "./social-utils"
 import { resolveYouTubeChannelProfile, resolveYouTubeTokenPath } from "./youtube-meta"
 
@@ -219,7 +220,7 @@ export function renderMarkdownTracker(log: GrowthLogFile): string {
 function loadOAuthClientCreds(root: string): { clientId?: string; clientSecret?: string } {
   let clientId = process.env.YOUTUBE_CLIENT_ID
   let clientSecret = process.env.YOUTUBE_CLIENT_SECRET
-  const secretsPath = join(root, "client_secrets.json")
+  const secretsPath = resolveCredentialFileForRead(root, "client_secrets.json", { includeRepoRoot: true })
   if ((!clientId || !clientSecret) && existsSync(secretsPath)) {
     const raw = JSON.parse(readFileSync(secretsPath, "utf8"))
     const c = raw.installed || raw.web || raw
@@ -261,6 +262,7 @@ async function getAccessTokenForProfile(root: string, channelProfileId: string):
   }
   tokenData.access_token = fresh.access_token
   tokenData.expiry_date = Date.now() + Number(fresh.expires_in || 3600) * 1000
+  mkdirSync(dirname(tokenPath), { recursive: true })
   writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 })
   try {
     chmodSync(tokenPath, 0o600)
@@ -441,13 +443,15 @@ Examples:
     if (existsSync(resolveYouTubeTokenPath(root, "default", process.env))) {
       found.add("default")
     }
-    try {
-      for (const name of readdirSync(root)) {
-        const m = name.match(/^\.youtube-token\.([a-z0-9._-]+)\.json$/i)
-        if (m?.[1]) found.add(m[1])
+    for (const dir of listCredentialDirsForScan(repoRoot, process.env)) {
+      try {
+        for (const name of readdirSync(dir)) {
+          const m = name.match(/^\.youtube-token\.([a-z0-9._-]+)\.json$/i)
+          if (m?.[1]) found.add(m[1])
+        }
+      } catch {
+        // Ignore unreadable dir
       }
-    } catch {
-      // Ignore unreadable dir
     }
     return Array.from(found)
   }
@@ -460,8 +464,9 @@ Examples:
     throw new Error("No authorized YouTube channel tokens found. Run `bun run upload:yt --auth-only`.")
   }
 
-  const logPath = join(repoRoot, "projects", "youtube-growth-log.json")
-  const mdPath = join(repoRoot, "projects", "YOUTUBE-MONETIZATION-TRACKER.md")
+  const projectsRoot = resolveProjectsRoot(repoRoot)
+  const logPath = join(projectsRoot, "youtube-growth-log.json")
+  const mdPath = join(projectsRoot, "YOUTUBE-MONETIZATION-TRACKER.md")
   let log: GrowthLogFile = { updatedAt: new Date().toISOString(), channels: {} }
   if (existsSync(logPath)) {
     try {

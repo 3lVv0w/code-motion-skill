@@ -14,6 +14,7 @@ import { brandEnvVariables } from "./brand-env"
 import { evaluateFrames, type LintFrame } from "./lint-stills-lib"
 import { hasNarration, loadSpec, root, validatePathSlug, variantMedia } from "./narration"
 import { resolveProjectDir, syncProjectAssetsToPublic } from "./project-paths"
+import { createLocalProjectsWebpackOverride } from "./remotion-webpack"
 import { loadSocialEnv } from "./social-utils"
 import { parseVariantArgs } from "./variant-args"
 
@@ -53,7 +54,11 @@ mkdirSync(dir, { recursive: true })
 
 const timeoutInMilliseconds = 10 * 60 * 1000
 const envVariables = brandEnvVariables()
-const serveUrl = await bundle({ entryPoint: join(root, "src/index.ts"), symlinkPublicDir: true })
+const serveUrl = await bundle({
+  entryPoint: join(root, "src/index.ts"),
+  symlinkPublicDir: true,
+  webpackOverride: createLocalProjectsWebpackOverride(root),
+})
 const { captionsFile } = variantMedia(id, key, mediaSuffix, false) as { captionsFile?: string }
 const inputProps = {
   id,

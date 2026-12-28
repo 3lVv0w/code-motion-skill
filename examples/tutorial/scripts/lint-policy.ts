@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { resolveProjectsRoot } from "./project-paths"
 import { getProjectPaths, loadSocialConfig, loadSocialEnv, parseArgs } from "./social-utils"
 import {
   ALL_POLICY_PLATFORMS,
@@ -47,7 +48,7 @@ function readJsonIfExists<T>(filePath: string): T | null {
 
 export function discoverAllProjectIds(): string[] {
   const ids = new Set<string>()
-  const projectsDir = join(repoRoot, "projects")
+  const projectsDir = resolveProjectsRoot(repoRoot)
   if (existsSync(projectsDir)) {
     for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || /-shared$/i.test(entry.name)) continue
@@ -426,7 +427,7 @@ export async function backfillYouTubeUploadLedger(opts?: {
   studioDataPath?: string
   ledgerPath?: string
 }): Promise<{ ledgerPath: string; totalEntries: number; addedOrUpdated: number; entries: YouTubeUploadLedger["uploads"] }> {
-  const studioDataPath = opts?.studioDataPath ?? join(repoRoot, "projects", ".studio-data.json")
+  const studioDataPath = opts?.studioDataPath ?? join(resolveProjectsRoot(repoRoot), ".studio-data.json")
   const ledgerPath = opts?.ledgerPath ?? getUploadLedgerPath(repoRoot)
   const useOEmbed = opts?.useOEmbed !== false
 

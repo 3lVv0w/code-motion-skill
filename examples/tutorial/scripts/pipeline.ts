@@ -27,7 +27,7 @@ import {
   shouldRunStep,
   shouldUploadPlatform,
 } from "./pipeline-lib"
-import { resolveProjectDir } from "./project-paths"
+import { resolveProjectDir, resolveProjectsRoot } from "./project-paths"
 import {
   buildPlatformArgs,
   detectProjectLanguage,
@@ -37,13 +37,14 @@ import {
   runChildUploader,
 } from "./schedule-social"
 import { loadSocialEnv, parseArgs } from "./social-utils"
+import { resolveNewProjectTtsEngine } from "./tts-engines"
 
 const tutorialRoot = join(import.meta.dir, "..")
 const repoRoot = join(tutorialRoot, "..", "..")
 loadSocialEnv(tutorialRoot)
 
-const DEFAULT_QUEUE_PATH = join(repoRoot, "projects", "queue.json")
-const DEFAULT_STATE_PATH = join(repoRoot, "projects", ".pipeline-state.json")
+const DEFAULT_QUEUE_PATH = join(resolveProjectsRoot(repoRoot), "queue.json")
+const DEFAULT_STATE_PATH = join(resolveProjectsRoot(repoRoot), ".pipeline-state.json")
 
 async function runBunScript(scriptRelPath: string, args: string[]): Promise<{ ok: boolean; code: number }> {
   return new Promise((resolve) => {
@@ -474,9 +475,7 @@ async function main() {
         voiceEngine:
           typeof flags["voice-engine"] === "string"
             ? flags["voice-engine"]
-            : process.env.LOCAL_TTS_URL?.trim()
-              ? "local"
-              : "edge",
+            : resolveNewProjectTtsEngine(),
         aspect: cliAspect,
         platforms: cliPlatforms,
         audience: cliAudience,

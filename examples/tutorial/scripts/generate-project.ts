@@ -17,9 +17,10 @@ import {
 } from "../../../studio/lib/tokens"
 import type { TokenUsageEvent } from "../../../studio/lib/types"
 import { type AiPlatformOverride, detectAiPlatform, ensureBuildWithHashtag } from "../src/lib/aiPlatform"
+import { resolveProjectsRoot } from "./project-paths"
 import { loadSocialEnv, parseArgs, truncateForX } from "./social-utils"
 import { templateHookNarration, truncateWords } from "./text-fit"
-import { normalizeTtsEngineAlias } from "./tts-engines"
+import { normalizeTtsEngineAlias, resolveNewProjectTtsEngine } from "./tts-engines"
 
 const VALID_GENERATED_VOICE_ENGINES = new Set([
   "local",
@@ -1275,8 +1276,7 @@ export function compileNarrationJson(bp: VideoBlueprint): string {
       text: b.narration,
     }
   })
-  const defaultEngine = process.env.LOCAL_TTS_URL?.trim() ? "local" : "edge"
-  const engine = bp.voiceEngine?.trim() ? normalizeVoiceEngineFlag(bp.voiceEngine) : defaultEngine
+  const engine = bp.voiceEngine?.trim() ? normalizeVoiceEngineFlag(bp.voiceEngine) : resolveNewProjectTtsEngine()
   const localSpeed = rateToLocalSpeed(bp.rate)
   const localVoice = bp.lang === "th" ? "default" : "am_michael"
   const doc: Record<string, unknown> = {
@@ -1289,6 +1289,10 @@ export function compileNarrationJson(bp: VideoBlueprint): string {
       model: "auto",
       voice: localVoice,
       ...(localSpeed ? { speed: localSpeed } : {}),
+    },
+    // Match the Edge voice's gender: Thai scripts end in ครับ or ค่ะ to suit the speaker.
+    gemini: {
+      voice: /Premwadee|Achara|Aria|Ava|Emma|Jenny|Michelle|Sonia/i.test(bp.voice ?? "") ? "Kore" : "Charon",
     },
     elevenlabs: {
       voice: "JBFqnCBsd6RMkjVDRZzb",
@@ -1799,7 +1803,7 @@ export function compileSocialJson(bp: VideoBlueprint): string {
 }
 
 export function registerProjectInIndex(repoRoot: string, id: string): boolean {
-  const indexPath = join(repoRoot, "projects", "index.ts")
+  const indexPath = join(resolveProjectsRoot(repoRoot), "index.ts")
   const existing = existsSync(indexPath) ? readFileSync(indexPath, "utf8") : ""
   const imports = [`import "./${id}/timing.js"`, `import "./${id}/visuals.js"`, `import "./${id}/score.js"`]
   const missing = imports.filter((line) => !existing.includes(line))
@@ -1841,10 +1845,10 @@ export async function generateProject(
   if (input.voiceEngine?.trim()) {
     blueprint.voiceEngine = normalizeVoiceEngineFlag(input.voiceEngine)
   } else if (!blueprint.voiceEngine) {
-    blueprint.voiceEngine = process.env.LOCAL_TTS_URL?.trim() ? "local" : "edge"
+    blueprint.voiceEngine = resolveNewProjectTtsEngine()
   }
 
-  const projectDir = join(repoRoot, "projects", blueprint.id)
+  const projectDir = join(resolveProjectsRoot(repoRoot), blueprint.id)
   if (existsSync(join(projectDir, "visuals.js")) && !opts.force) {
     throw new Error(`Project already exists at ${projectDir}. Pass --force to overwrite.`)
   }

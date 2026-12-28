@@ -8,7 +8,10 @@
     "allowJs": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    "paths": {
+      "@local-projects": ["./src/videos/local-projects.empty.ts"]
+    }
   },
   "include": ["src", "scripts", "tests"]
 }

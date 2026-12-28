@@ -241,7 +241,6 @@ describe("Build with AI Platform detection, logos & hashtags", () => {
 
   test("ensureBuildWithHashtag and appendBrandFooter add #buildwith<platform> idempotently and respect X 280 limit", () => {
     const gemini = AI_PLATFORMS.gemini
-    const claude = AI_PLATFORMS.claude
 
     expect(ensureBuildWithHashtag("Great demo\n\n#shorts #code", gemini)).toBe(
       "Great demo\n\n#shorts #code #buildwithgemini"
