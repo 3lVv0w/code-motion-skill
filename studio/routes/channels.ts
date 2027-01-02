@@ -160,6 +160,10 @@ async function importChannelPost(
     const baseId =
       slugifyProjectId(post.title) || `${platform}-${post.externalId.slice(-8).toLowerCase()}`
     const uniqueId = resolveUniqueProjectId(baseId, existingIds, post.externalId)
+    const validPublishedAt =
+      post.publishedAt && !Number.isNaN(Date.parse(post.publishedAt))
+        ? post.publishedAt
+        : undefined
     upsertProjectOverride(studioData, uniqueId, {
       title: post.title,
       topic: post.title,
@@ -169,6 +173,7 @@ async function importChannelPost(
       hookText: post.description?.split("\n")[0]?.slice(0, 180),
       notes: `Auto-imported from ${platform.toUpperCase()} (${post.url})`,
       targetPlatforms: [platform],
+      createdAt: validPublishedAt,
       isDraftOnly: true,
     })
 

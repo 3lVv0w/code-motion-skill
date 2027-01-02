@@ -43,6 +43,13 @@ Configure directly on `window.VIDEOS[<id>]`:
   3. Attach `clips: [{ src: 'maps/<id>/clip.mp4', from, duration, fadeIn, fadeOut }]` and `images: [...]` on `window.VIDEOS[<id>]`.
   4. **Mandatory Attribution:** Copy the printed `credit:` line into `brand: { attribution: "..." }` so `drawBrandOverlay` renders the satellite credit pill.
 
+## 4b. Hybrid 3D Animation (Blender & Unreal Engine)
+
+- Pair pre-rendered 3D animations with transparent Canvas 2D HUDs, `KineticCaptions`, and Web Audio SFX (`prompts/hybrid-3d-blender.md`):
+  - **Blender-as-Code (`bun run blender <id>`):** Declare shots in `scenes.json` (`scenes-vertical.json` / `scenes-square.json` for alternate ratios) with optional `"beat": "<beatId>"` synced to `timing.js`, using built-in presets (`product-turntable`, `hero-orbit`, `logo-extrude`) or custom `.blend`/`.py` scenes. Outputs deterministic `60 fps` MP4 or alpha VP9 WebM clips into `public/3d/<id>/` with SHA-256 caching (`.blender-cache.json`).
+  - **Unreal Engine MRQ (`bun run ingest:3d <id>`):** Export `3d-markers.json` + CMX 3600 `3d-markers.edl` from `timing.js` (`--export-markers`), then normalize rendered MP4/MOV or numbered PNG/EXR sequences (`--input ... --name ... --beat ... [--alpha | --matte ...]`) to composition-exact `60 fps` Rec.709 assets in `public/3d/<id>/`.
+  - **Compositing (`window.VIDEOS[<id>].clips`):** Set `layer: "background"` (default, beneath Canvas 2D HUD) or `layer: "foreground"` (alpha WebM over Canvas), plus optional `blendMode` (`"screen"`, `"multiply"`, `"lighten"`, `"overlay"`) for additive VFX/Niagara passes.
+
 ## 5. Dedicated Thumbnails (`ThumbnailCanvas.tsx`), Multi-Variant Batching & Autonomous Pipeline
 
 - **Thumbnails (`bun run thumbnail <id>`):**

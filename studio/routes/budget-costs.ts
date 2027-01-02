@@ -35,9 +35,14 @@ export const handleBudgetAndCostRoutes: RouteHandler = async (req, url, ctx) => 
     return jsonResponse({ costRates: nextRates, state: buildStatePayload(ctx) })
   }
 
+  if (pathname === "/api/monthly-usage" && req.method === "GET") {
+    const state = buildStatePayload(ctx)
+    return jsonResponse({ monthlyUsage: state.monthlyUsage })
+  }
+
   if (pathname === "/api/services/budget" && req.method === "GET") {
     const state = buildStatePayload(ctx)
-    return jsonResponse({ serviceBudget: state.serviceBudget })
+    return jsonResponse({ serviceBudget: state.serviceBudget, monthlyUsage: state.monthlyUsage })
   }
 
   if (pathname === "/api/services/budget" && req.method === "PATCH") {
@@ -49,7 +54,11 @@ export const handleBudgetAndCostRoutes: RouteHandler = async (req, url, ctx) => 
       saveStudioData(ctx.dataPath, studioData)
     })
     const nextState = buildStatePayload(ctx)
-    return jsonResponse({ serviceBudget: nextState.serviceBudget, state: nextState })
+    return jsonResponse({
+      serviceBudget: nextState.serviceBudget,
+      monthlyUsage: nextState.monthlyUsage,
+      state: nextState,
+    })
   }
 
   if (pathname === "/api/services/budget/service" && req.method === "POST") {

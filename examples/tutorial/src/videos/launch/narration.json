@@ -1,8 +1,13 @@
 {
-  "engine": "edge",
-  "voice": "en-US-AndrewMultilingualNeural",
+  "engine": "local",
+  "locale": "en-US",
+  "voice": "am_michael",
   "rate": "+0%",
   "duration": 32.77,
+  "local": {
+    "model": "auto",
+    "voice": "am_michael"
+  },
   "social": {
     "title": "Introducing code-motion — Product Videos Written as Code",
     "description": "Write product videos and animated explainers as plain deterministic Canvas 2D and Web Audio code, styled from the AI Style Atlas and rendered with Remotion.\n\n#codemotion #remotion #videoascode #devtools",

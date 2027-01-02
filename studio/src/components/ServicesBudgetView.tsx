@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from "react"
+import { formatMonthlyResetCountdown } from "../../lib/monthly-usage"
 import type {
   CostRates,
   CostSummary,
+  MonthlyUsageSummary,
   ServiceBudgetConfig,
   ServiceBudgetSettings,
   ServiceBudgetSummary,
@@ -13,6 +15,7 @@ import { ServiceBudgetModal } from "./ServiceBudgetModal"
 
 interface Props {
   serviceBudget: ServiceBudgetSummary
+  monthlyUsage: MonthlyUsageSummary
   costRates: CostRates
   costSummary: CostSummary
   onUpdateBudget: (patch: Partial<ServiceBudgetSettings> & { reset?: boolean }) => Promise<void>
@@ -27,6 +30,7 @@ interface Props {
   onSyncLiveCredits: () => Promise<void>
   onOpenCostRates: () => void
   onImportLocalTokens: () => Promise<void>
+  onJumpToAnalytics: () => void
 }
 
 const CATEGORY_META: Record<ServiceCategory, { label: string; short: string; color: string }> = {
@@ -63,6 +67,7 @@ function getExpiryBadge(expiresAt?: string): { label: string; tone: "signal" | "
 
 export function ServicesBudgetView({
   serviceBudget,
+  monthlyUsage,
   costRates,
   costSummary,
   onUpdateBudget,
@@ -71,6 +76,7 @@ export function ServicesBudgetView({
   onSyncLiveCredits,
   onOpenCostRates,
   onImportLocalTokens,
+  onJumpToAnalytics,
 }: Props) {
   const [catFilter, setCatFilter] = useState<"all" | ServiceCategory>("all")
   const [showDisabled, setShowDisabled] = useState(false)
@@ -81,6 +87,10 @@ export function ServicesBudgetView({
   )
   const [alertPct, setAlertPct] = useState(String(serviceBudget.config.alertThresholdPct))
   const [cycleStart, setCycleStart] = useState(serviceBudget.config.cycleStartDate ?? "")
+  const [videoCapInput, setVideoCapInput] = useState(
+    monthlyUsage.monthlyVideoCap !== null ? String(monthlyUsage.monthlyVideoCap) : ""
+  )
+  const [enforceSpendCap, setEnforceSpendCap] = useState(monthlyUsage.enforceMonthlySpendCap)
   const [savingMaster, setSavingMaster] = useState(false)
   const [syncingLive, setSyncingLive] = useState(false)
   const [importingTokens, setImportingTokens] = useState(false)
@@ -94,6 +104,10 @@ export function ServicesBudgetView({
     setMasterPeriod(serviceBudget.config.budgetPeriod)
     setAlertPct(String(serviceBudget.config.alertThresholdPct))
     setCycleStart(serviceBudget.config.cycleStartDate ?? "")
+    setVideoCapInput(
+      monthlyUsage.monthlyVideoCap !== null ? String(monthlyUsage.monthlyVideoCap) : ""
+    )
+    setEnforceSpendCap(monthlyUsage.enforceMonthlySpendCap)
     setEditingMaster((v) => !v)
   }
 
@@ -101,11 +115,20 @@ export function ServicesBudgetView({
     e.preventDefault()
     setSavingMaster(true)
     try {
+      const trimmedCap = videoCapInput.trim()
+      const parsedCap = trimmedCap === "" ? 0 : Number(trimmedCap)
+      const nextVideoCap =
+        Number.isFinite(parsedCap) && parsedCap >= 1
+          ? Math.min(10_000, Math.round(parsedCap))
+          : null
+
       await onUpdateBudget({
         totalBudgetUsd: Math.max(0, Number(masterBudget) || 0),
         budgetPeriod: masterPeriod,
         alertThresholdPct: Math.min(100, Math.max(10, Number(alertPct) || 80)),
-        cycleStartDate: cycleStart.trim() || undefined,
+        cycleStartDate: cycleStart.trim(),
+        monthlyVideoCap: nextVideoCap,
+        enforceMonthlySpendCap: enforceSpendCap,
       })
       setEditingMaster(false)
     } finally {
@@ -212,6 +235,9 @@ export function ServicesBudgetView({
           <button type="button" className="btn btn-ghost btn-sm" onClick={openMasterEditor}>
             {editingMaster ? "Hide Budget Form" : "Edit Total Budget"}
           </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onJumpToAnalytics}>
+            Monthly Usage Analytics →
+          </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenCostRates}>
             Rate Card ({costRates.currency})
           </button>
@@ -242,9 +268,37 @@ export function ServicesBudgetView({
             {serviceBudget.config.budgetPeriod === "monthly" ? "Monthly Cap" : "Total Pool"})
           </span>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            {serviceBudget.config.cycleStartDate && (
+            {monthlyUsage.monthlyVideoCap !== null && (
+              <span
+                className={`pill ${
+                  monthlyUsage.creationLocked
+                    ? "signal"
+                    : (monthlyUsage.videoCapUsedPct ?? 0) >= serviceBudget.config.alertThresholdPct
+                      ? "amber"
+                      : "wave-d"
+                }`}
+                style={{ cursor: "pointer" }}
+                onClick={onJumpToAnalytics}
+                title={formatMonthlyResetCountdown(monthlyUsage)}
+              >
+                {monthlyUsage.videosUsedThisMonth}/{monthlyUsage.monthlyVideoCap} vids ·{" "}
+                {monthlyUsage.creationLocked ? "CAP REACHED" : formatMonthlyResetCountdown(monthlyUsage)}
+              </span>
+            )}
+            {serviceBudget.config.budgetPeriod === "monthly" &&
+              monthlyUsage.monthlyVideoCap === null && (
+                <span
+                  className="pill wave-d"
+                  style={{ cursor: "pointer" }}
+                  onClick={onJumpToAnalytics}
+                  title="Monthly budget & service credits auto-reset on the 1st of each month while preserving historical analytics"
+                >
+                  {formatMonthlyResetCountdown(monthlyUsage)}
+                </span>
+              )}
+            {(serviceBudget.activeCycleStartDate ?? serviceBudget.config.cycleStartDate) && (
               <span className="pill wave-d">
-                Cycle since {serviceBudget.config.cycleStartDate}
+                Cycle since {serviceBudget.activeCycleStartDate ?? serviceBudget.config.cycleStartDate}
               </span>
             )}
             {serviceBudget.criticalServicesCount > 0 && (
@@ -443,8 +497,34 @@ export function ServicesBudgetView({
                   type="date"
                   value={cycleStart}
                   onChange={(e) => setCycleStart(e.target.value)}
-                  title="Leave empty to track all workspace projects, or set a date to filter spend since billing reset"
+                  title="Leave empty to auto-reset on the 1st of each month (Monthly Budget) while keeping all analytics, or set a custom date to override."
                 />
+              </div>
+              <div className="field">
+                <label>Monthly Video Cap (videos/mo)</label>
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  max="10000"
+                  step="1"
+                  placeholder="Unlimited (blank or 0)"
+                  value={videoCapInput}
+                  onChange={(e) => setVideoCapInput(e.target.value)}
+                  title="Maximum number of new user videos allowed per calendar month (disables creation until monthly reset)"
+                />
+              </div>
+              <div className="field" style={{ gridColumn: "span 3", justifyContent: "center" }}>
+                <label className="settings-checkbox-row" style={{ fontSize: 11, marginTop: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={enforceSpendCap}
+                    onChange={(e) => setEnforceSpendCap(e.target.checked)}
+                  />
+                  <span>
+                    Enforce Monthly USD Spend Cap (also lock new video creation when monthly spend reaches Total Budget Cap)
+                  </span>
+                </label>
               </div>
             </div>
             <div

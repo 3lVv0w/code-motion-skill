@@ -4,6 +4,7 @@ export type StudioListView =
   | "performance"
   | "growth"
   | "budget"
+  | "analytics"
   | "styles"
 export type ProjectDetailTab = "review" | "workflow" | "performance" | "cost"
 
@@ -17,6 +18,7 @@ export const STUDIO_LIST_VIEWS: readonly StudioListView[] = [
   "performance",
   "growth",
   "budget",
+  "analytics",
   "styles",
 ]
 
@@ -33,6 +35,7 @@ const VIEW_LABELS: Record<StudioListView, string> = {
   performance: "Performance",
   growth: "Growth & Ideas",
   budget: "Budget & Credits",
+  analytics: "Monthly Usage",
   styles: "Style Gallery",
 }
 

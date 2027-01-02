@@ -1472,6 +1472,7 @@ describe("code-motion Studio scanner & analytics", () => {
       ...scanAllProjects(REPO_ROOT, structuredClone(DEFAULT_STUDIO_DATA))[0],
       id: "budget-demo",
       cost: mockCost,
+      createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
 
@@ -1682,6 +1683,7 @@ describe("code-motion Studio scanner & analytics", () => {
       id: "gemini-credits-demo",
       durationSec: 60,
       cost: geminiCost,
+      createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
 
@@ -2286,6 +2288,58 @@ process.on("SIGTERM", () => {
       expect(byId.get("chan-normalized-main")?.checklist.channelUnique).toBe(true)
       expect(byId.get("chan-normalized-motion")?.checklist.channelUnique).toBe(true)
       expect(byId.get("chan-cross-dup")?.checklist.channelUnique).toBe(false)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test("scanner reads >48KB visuals.js, delegated *-shared creator overlays, and compilation movie staticCodeClean", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cm-scanner-overlay-"))
+    try {
+      const projectsRoot = join(tmp, "projects")
+      mkdirSync(projectsRoot, { recursive: true })
+
+      // 1. >55KB visuals.js with progressBar at the bottom
+      const bigDir = join(projectsRoot, "big-visuals")
+      mkdirSync(bigDir, { recursive: true })
+      const padding = "// " + "x".repeat(55_000) + "\n"
+      writeFileSync(
+        join(bigDir, "visuals.js"),
+        `${padding}window.VIDEOS = { 'big-visuals': { draw() {}, duration: 30, lang: 'th', progressBar: { enabled: true } } };`
+      )
+
+      // 2. Delegated *-shared factory providing series + progressBar + lang
+      const sharedDir = join(projectsRoot, "series-shared")
+      const epDir = join(projectsRoot, "series-ep01")
+      mkdirSync(sharedDir, { recursive: true })
+      mkdirSync(epDir, { recursive: true })
+      writeFileSync(
+        join(sharedDir, "engine.js"),
+        `window.SERIES_KIT = { register(id) { window.VIDEOS[id] = { draw() {}, duration: 25, lang: 'th', series: 'MySeries', progressBar: { enabled: true } }; } };`
+      )
+      writeFileSync(join(epDir, "visuals.js"), `window.SERIES_KIT.register('series-ep01');`)
+
+      // 3. Rendered compilation movie folder without visuals.js vs incomplete draft without visuals.js
+      const movieDir = join(projectsRoot, "demo-movie")
+      const draftDir = join(projectsRoot, "incomplete-draft")
+      mkdirSync(join(movieDir, "out"), { recursive: true })
+      mkdirSync(join(draftDir, "out"), { recursive: true })
+      writeFileSync(join(movieDir, "out", "demo-movie.mp4"), "FAKE_MP4")
+      writeFileSync(join(draftDir, "out", "incomplete-draft.mp4"), "FAKE_MP4")
+
+      const scanned = scanAllProjects(tmp, structuredClone(DEFAULT_STUDIO_DATA))
+      const byId = new Map(scanned.map((p) => [p.id, p]))
+
+      expect(byId.get("big-visuals")?.capabilities.hasCreatorOverlay).toBe(true)
+      expect(byId.get("big-visuals")?.checklist.ctaAndSeries).toBe(true)
+      expect(byId.get("big-visuals")?.checklist.staticCodeClean).toBe(true)
+
+      expect(byId.get("series-ep01")?.capabilities.hasCreatorOverlay).toBe(true)
+      expect(byId.get("series-ep01")?.checklist.ctaAndSeries).toBe(true)
+      expect(byId.get("series-ep01")?.checklist.staticCodeClean).toBe(true)
+
+      expect(byId.get("demo-movie")?.checklist.staticCodeClean).toBe(true)
+      expect(byId.get("incomplete-draft")?.checklist.staticCodeClean).toBe(false)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

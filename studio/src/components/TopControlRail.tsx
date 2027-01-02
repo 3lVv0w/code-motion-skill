@@ -3,6 +3,7 @@ import { buildStudioPath, type StudioListView } from "../../lib/router"
 import { formatCost, formatNumber, type StudioStateResponse } from "../api"
 import { isPlainLeftClick } from "../hooks/useStudioRoute"
 import {
+  IconActivity,
   IconBarChart,
   IconCalendar,
   IconClapper,
@@ -61,6 +62,14 @@ export function TopControlRail({
 }: TopControlRailProps) {
   const s = state.growth.summary
   const sb = state.serviceBudget
+  const mu = state.monthlyUsage
+  const creationLocked = mu.creationLocked
+  const lockTooltip =
+    mu.lockMessage ?? "Monthly video budget cap reached. Resets next month."
+  const nearMonthlyCap =
+    !creationLocked &&
+    ((mu.videoCapUsedPct !== null && mu.videoCapUsedPct >= sb.config.alertThresholdPct) ||
+      (mu.spendCapUsedPct !== null && mu.spendCapUsedPct >= sb.config.alertThresholdPct))
   const styleEngineCount = state.styles.filter((item) => item.id !== "custom").length
   const runningJobs = state.jobs.filter((j) => j.status === "running")
   const runningCount = runningJobs.length
@@ -163,12 +172,38 @@ export function TopControlRail({
         >
           <IconWallet size={16} />
           <span className="nav-tab-label">Budget</span>
-          {(sb.overBudget || sb.criticalServicesCount > 0 || sb.warningServicesCount > 0) && (
+          {(creationLocked || sb.overBudget || sb.criticalServicesCount > 0 || sb.warningServicesCount > 0) && (
             <span
               className={`nav-status-dot ${
-                sb.overBudget || sb.criticalServicesCount > 0 ? "signal" : "amber"
+                creationLocked || sb.overBudget || sb.criticalServicesCount > 0 ? "signal" : "amber"
               }`}
             />
+          )}
+        </a>
+
+        <a
+          href={buildStudioPath({ kind: "view", view: "analytics" })}
+          className={`nav-tab has-tip ${view === "analytics" ? "active" : ""}`}
+          aria-label={`Monthly Usage Analytics (${mu.videosUsedThisMonth}${mu.monthlyVideoCap !== null ? `/${mu.monthlyVideoCap}` : ""} videos this month)`}
+          aria-current={view === "analytics" ? "page" : undefined}
+          data-tooltip={
+            creationLocked
+              ? `Monthly Usage · CAP REACHED (${mu.videosUsedThisMonth}${mu.monthlyVideoCap !== null ? `/${mu.monthlyVideoCap}` : ""}) · Resets ${mu.nextResetDateLabel}`
+              : mu.monthlyVideoCap !== null
+                ? `Monthly Usage · ${mu.videosUsedThisMonth}/${mu.monthlyVideoCap} videos in ${mu.currentMonthLabel} · Resets ${mu.nextResetDateLabel}`
+                : `Monthly Usage · ${mu.videosUsedThisMonth} videos in ${mu.currentMonthLabel}`
+          }
+          onClick={handleNavClick("analytics")}
+        >
+          <IconActivity size={16} />
+          <span className="nav-tab-label">Analytics</span>
+          {mu.monthlyVideoCap !== null && (
+            <span className={`nav-micro-count ${creationLocked ? "alert" : ""}`}>
+              {mu.videosUsedThisMonth}/{mu.monthlyVideoCap}
+            </span>
+          )}
+          {(creationLocked || nearMonthlyCap) && (
+            <span className={`nav-status-dot ${creationLocked ? "signal" : "amber"}`} />
           )}
         </a>
 
@@ -359,14 +394,15 @@ export function TopControlRail({
 
         <button
           type="button"
-          className="btn btn-primary btn-sm rail-cta has-tip"
-          aria-label="Create new video idea"
-          data-tooltip="New Video Idea / Draft"
+          className={`btn btn-primary btn-sm rail-cta has-tip ${creationLocked ? "locked" : ""}`}
+          disabled={creationLocked}
+          aria-label={creationLocked ? "Monthly video cap reached" : "Create new video idea"}
+          data-tooltip={creationLocked ? lockTooltip : "New Video Idea / Draft"}
           data-tip-align="right"
           onClick={onOpenNewProject}
         >
           <IconPlus size={14} />
-          <span className="rail-cta-label">New</span>
+          <span className="rail-cta-label">{creationLocked ? "Cap Reached" : "New"}</span>
         </button>
       </div>
     </header>

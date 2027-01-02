@@ -1,5 +1,6 @@
 import { getAiPassQuotaStatus } from "./llm"
 import { loadWorkspaceEnv } from "./metrics"
+import { getMonthlyCycleBounds } from "./monthly-usage"
 import type {
   CostRates,
   CostSummary,
@@ -184,6 +185,8 @@ export const DEFAULT_SERVICE_BUDGET_SETTINGS: ServiceBudgetSettings = {
   totalBudgetUsd: 50,
   budgetPeriod: "monthly",
   alertThresholdPct: 80,
+  monthlyVideoCap: null,
+  enforceMonthlySpendCap: false,
   services: structuredClone(DEFAULT_BUILTIN_SERVICES),
 }
 
@@ -317,6 +320,19 @@ export function sanitizeServiceBudgetSettings(
       ? src.cycleStartDate.trim()
       : undefined
 
+  let monthlyVideoCap: number | null = null
+  if (
+    src.monthlyVideoCap !== undefined &&
+    src.monthlyVideoCap !== null &&
+    String(src.monthlyVideoCap).trim() !== ""
+  ) {
+    const capNum = Number(src.monthlyVideoCap)
+    if (Number.isFinite(capNum) && capNum >= 1) {
+      monthlyVideoCap = Math.min(10_000, Math.round(capNum))
+    }
+  }
+  const enforceMonthlySpendCap = Boolean(src.enforceMonthlySpendCap)
+
   return {
     totalBudgetUsd: round4(
       clampNum(src.totalBudgetUsd, DEFAULT_SERVICE_BUDGET_SETTINGS.totalBudgetUsd, 0, 10_000_000)
@@ -326,6 +342,8 @@ export function sanitizeServiceBudgetSettings(
       clampNum(src.alertThresholdPct, DEFAULT_SERVICE_BUDGET_SETTINGS.alertThresholdPct, 10, 100)
     ),
     ...(cycleStartDate ? { cycleStartDate } : {}),
+    monthlyVideoCap,
+    enforceMonthlySpendCap,
     services,
   }
 }
@@ -402,40 +420,93 @@ function getOrInitAcc(
   return created
 }
 
-/**
- * Aggregates real per-service usage, spend, total budget, and remaining credits
- * across all scanned workspace projects, TH-AI Passport quota ledger, and saved live API snapshots.
- */
-export function buildServiceBudgetSummary(
-  repoRoot: string,
-  projects: ProjectRecord[],
-  costSummary: CostSummary,
-  costRates: CostRates,
-  rawSettings?: Partial<ServiceBudgetSettings> | null,
-  env: NodeJS.ProcessEnv = process.env
-): ServiceBudgetSummary {
-  loadWorkspaceEnv(repoRoot)
-  const config = sanitizeServiceBudgetSettings(rawSettings)
-  const aipassQuota = getAiPassQuotaStatus(repoRoot, env)
-  const cycleStartMs = config.cycleStartDate ? Date.parse(`${config.cycleStartDate}T00:00:00Z`) : null
+const SERVICE_UNIT_DEFAULTS: Record<string, string> = {
+  elevenlabs: "chars",
+  paxa: "chars",
+  gcp: "chars",
+  aipass: "tokens",
+  gemini: "tokens/chars",
+  anthropic: "tokens",
+  openai: "tokens",
+  suno: "tracks",
+  edge: "chars",
+}
 
-  const accMap = new Map<string, ServiceUsageAccumulator>()
-  const unitDefaults: Record<string, string> = {
-    elevenlabs: "chars",
-    paxa: "chars",
-    gcp: "chars",
-    aipass: "tokens",
-    gemini: "tokens/chars",
-    anthropic: "tokens",
-    openai: "tokens",
-    suno: "tracks",
-    edge: "chars",
+function parseLocalDateStartMs(ymd?: string): number | null {
+  if (!ymd) return null
+  const m = ymd.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return null
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null
   }
+  const d = new Date(year, month - 1, day, 0, 0, 0, 0)
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null
+  }
+  return d.getTime()
+}
 
-  for (const p of projects) {
-    if (cycleStartMs && Date.parse(p.updatedAt) < cycleStartMs) continue
+function formatLocalDateYmd(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, "0")
+  const d = String(date.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
 
-    // 1. Voiceover / TTS attribution
+function isUpdatedBeforeWindow(updatedAt?: string, windowStartMs?: number | null): boolean {
+  if (windowStartMs === null || windowStartMs === undefined || !updatedAt) return false
+  const ts = Date.parse(updatedAt)
+  return Number.isFinite(ts) && ts < windowStartMs
+}
+
+function isLiveSnapshotStale(
+  svc: ServiceBudgetConfig,
+  monthlyWindowStartMs: number,
+  nowMs: number
+): boolean {
+  if (svc.liveNextResetAt) {
+    const resetMs = Date.parse(svc.liveNextResetAt)
+    if (Number.isFinite(resetMs)) {
+      if (resetMs <= nowMs) {
+        const syncedMs = svc.liveSyncedAt ? Date.parse(svc.liveSyncedAt) : NaN
+        return !Number.isFinite(syncedMs) || syncedMs < resetMs
+      }
+      return false
+    }
+  }
+  if (svc.billingCycle === "monthly" && svc.liveSyncedAt) {
+    const syncedMs = Date.parse(svc.liveSyncedAt)
+    if (Number.isFinite(syncedMs) && syncedMs < monthlyWindowStartMs) {
+      return true
+    }
+  }
+  return false
+}
+
+function accumulateProjectServices(
+  accMap: Map<string, ServiceUsageAccumulator>,
+  p: ProjectRecord,
+  windowStartMs: number | null,
+  config: ServiceBudgetSettings,
+  costRates: CostRates
+): void {
+  const projectCostTs = Date.parse(p.createdAt || p.updatedAt)
+  const projectInWindow =
+    windowStartMs === null || (Number.isFinite(projectCostTs) && projectCostTs >= windowStartMs)
+
+  // 1. Voiceover / TTS attribution
+  if (projectInWindow) {
     const vEngine = (p.cost.voiceEngine || "none").toLowerCase()
     if (vEngine !== "none" && vEngine !== "legacy") {
       const parts = vEngine.split("+").filter(Boolean)
@@ -454,7 +525,7 @@ export function buildServiceBudgetSummary(
               ? "edge"
               : null
         if (!targetId) continue
-        const acc = getOrInitAcc(accMap, targetId, unitDefaults[targetId] ?? "chars")
+        const acc = getOrInitAcc(accMap, targetId, SERVICE_UNIT_DEFAULTS[targetId] ?? "chars")
         acc.videos.add(p.id)
         acc.spendUsd += usdPerPart
         acc.rawUnits += charsPerPart
@@ -474,8 +545,10 @@ export function buildServiceBudgetSummary(
         }
       }
     }
+  }
 
-    // 2. Music generation attribution
+  // 2. Music generation attribution
+  if (projectInWindow) {
     const mProv = (p.cost.musicProvider || "none").toLowerCase()
     if (mProv === "suno") {
       const acc = getOrInitAcc(accMap, "suno", "tracks")
@@ -505,41 +578,135 @@ export function buildServiceBudgetSummary(
       acc.videos.add(p.id)
       acc.spendUsd += p.cost.musicUsd
     }
+  }
 
-    // 3. AI LLM token & spend attribution
-    if (p.cost.tokenEvents.length > 0) {
-      for (const ev of p.cost.tokenEvents) {
-        if (cycleStartMs && Date.parse(ev.at) < cycleStartMs) continue
-        const prov = ev.provider
-        if (prov !== "aipass" && prov !== "gemini" && prov !== "anthropic" && prov !== "openai") {
-          continue
-        }
-        const tokTotal = ev.inputTokens + ev.outputTokens + ev.cachedInputTokens
-        const acc = getOrInitAcc(accMap, prov, unitDefaults[prov] ?? "tokens")
-        acc.videos.add(p.id)
-        acc.spendUsd += ev.costUsd ?? 0
-        acc.rawUnits += tokTotal
-        acc.llmTokens += tokTotal
-        acc.llmSpendUsd += ev.costUsd ?? 0
-        acc.credits += prov === "aipass" ? tokTotal : ev.costUsd ?? 0
+  // 3. AI LLM token & spend attribution
+  if (p.cost.tokenEvents.length > 0) {
+    for (const ev of p.cost.tokenEvents) {
+      const evTs = Date.parse(ev.at)
+      if (windowStartMs !== null && (!Number.isFinite(evTs) || evTs < windowStartMs)) continue
+      const prov = ev.provider
+      if (prov !== "aipass" && prov !== "gemini" && prov !== "anthropic" && prov !== "openai") {
+        continue
       }
-    } else if (p.cost.aiUsd > 0 || p.cost.totalTokens > 0) {
-      const aiProv = (p.cost.aiProvider || "").toLowerCase()
-      if (
-        aiProv === "aipass" ||
-        aiProv === "gemini" ||
-        aiProv === "anthropic" ||
-        aiProv === "openai"
-      ) {
-        const acc = getOrInitAcc(accMap, aiProv, unitDefaults[aiProv] ?? "tokens")
-        acc.videos.add(p.id)
-        acc.spendUsd += p.cost.aiUsd
-        acc.rawUnits += p.cost.totalTokens
-        acc.llmTokens += p.cost.totalTokens
-        acc.llmSpendUsd += p.cost.aiUsd
-        acc.credits += aiProv === "aipass" ? p.cost.totalTokens : p.cost.aiUsd
-      }
+      const tokTotal = ev.inputTokens + ev.outputTokens + ev.cachedInputTokens
+      const acc = getOrInitAcc(accMap, prov, SERVICE_UNIT_DEFAULTS[prov] ?? "tokens")
+      acc.videos.add(p.id)
+      acc.spendUsd += ev.costUsd ?? 0
+      acc.rawUnits += tokTotal
+      acc.llmTokens += tokTotal
+      acc.llmSpendUsd += ev.costUsd ?? 0
+      acc.credits += prov === "aipass" ? tokTotal : ev.costUsd ?? 0
     }
+  } else if (projectInWindow && (p.cost.aiUsd > 0 || p.cost.totalTokens > 0)) {
+    const aiProv = (p.cost.aiProvider || "").toLowerCase()
+    if (
+      aiProv === "aipass" ||
+      aiProv === "gemini" ||
+      aiProv === "anthropic" ||
+      aiProv === "openai"
+    ) {
+      const acc = getOrInitAcc(accMap, aiProv, SERVICE_UNIT_DEFAULTS[aiProv] ?? "tokens")
+      acc.videos.add(p.id)
+      acc.spendUsd += p.cost.aiUsd
+      acc.rawUnits += p.cost.totalTokens
+      acc.llmTokens += p.cost.totalTokens
+      acc.llmSpendUsd += p.cost.aiUsd
+      acc.credits += aiProv === "aipass" ? p.cost.totalTokens : p.cost.aiUsd
+    }
+  }
+}
+
+function computeCycleCatalogTotals(
+  projects: ProjectRecord[],
+  costSummary: CostSummary,
+  windowStartMs: number | null
+): { totalCostUsd: number; totalApiOnlyUsd: number; totalFullCostUsd: number } {
+  if (windowStartMs === null) {
+    return {
+      totalCostUsd: costSummary.totalCostUsd,
+      totalApiOnlyUsd: costSummary.totalApiOnlyUsd,
+      totalFullCostUsd: costSummary.totalFullCostUsd,
+    }
+  }
+
+  let totalCostUsd = 0
+  let totalApiOnlyUsd = 0
+  let totalFullCostUsd = 0
+
+  for (const p of projects) {
+    const projectTs = Date.parse(p.createdAt || p.updatedAt)
+    const projectInMaster = Number.isFinite(projectTs) && projectTs >= windowStartMs
+
+    if (p.cost.tokenEvents.length > 0) {
+      let inCycleTokenUsd = 0
+      for (const ev of p.cost.tokenEvents) {
+        const evTs = Date.parse(ev.at)
+        if (Number.isFinite(evTs) && evTs >= windowStartMs) {
+          inCycleTokenUsd += ev.costUsd ?? 0
+        }
+      }
+      if (projectInMaster) {
+        totalCostUsd += Math.max(0, p.cost.totalUsd - p.cost.aiUsd) + inCycleTokenUsd
+        totalFullCostUsd += Math.max(0, p.cost.fullTotalUsd - p.cost.aiUsd) + inCycleTokenUsd
+        totalApiOnlyUsd += Math.max(0, p.cost.apiOnlyUsd - p.cost.aiUsd) + inCycleTokenUsd
+      } else if (inCycleTokenUsd > 0) {
+        totalCostUsd += inCycleTokenUsd
+        totalFullCostUsd += inCycleTokenUsd
+        totalApiOnlyUsd += inCycleTokenUsd
+      }
+    } else if (projectInMaster) {
+      totalCostUsd += p.cost.totalUsd
+      totalFullCostUsd += p.cost.fullTotalUsd
+      totalApiOnlyUsd += p.cost.apiOnlyUsd
+    }
+  }
+
+  return {
+    totalCostUsd: round4(totalCostUsd),
+    totalApiOnlyUsd: round4(totalApiOnlyUsd),
+    totalFullCostUsd: round4(totalFullCostUsd),
+  }
+}
+
+/**
+ * Aggregates real per-service usage, spend, total budget, and remaining credits
+ * across all scanned workspace projects, TH-AI Passport quota ledger, and saved live API snapshots.
+ * When `budgetPeriod === "monthly"` (default), usage resets automatically at 00:00 local time on the
+ * 1st of each calendar month while leaving historical analytics untouched.
+ */
+export function buildServiceBudgetSummary(
+  repoRoot: string,
+  projects: ProjectRecord[],
+  costSummary: CostSummary,
+  costRates: CostRates,
+  rawSettings?: Partial<ServiceBudgetSettings> | null,
+  env: NodeJS.ProcessEnv = process.env,
+  now = new Date()
+): ServiceBudgetSummary {
+  loadWorkspaceEnv(repoRoot)
+  const config = sanitizeServiceBudgetSettings(rawSettings)
+  const aipassQuota = getAiPassQuotaStatus(repoRoot, env, now)
+  const monthBounds = getMonthlyCycleBounds(now)
+  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0)
+  const currentMonthStartMs = currentMonthStart.getTime()
+  const explicitCycleStartMs = parseLocalDateStartMs(config.cycleStartDate)
+  const monthlyWindowStartMs =
+    explicitCycleStartMs !== null
+      ? Math.max(currentMonthStartMs, explicitCycleStartMs)
+      : currentMonthStartMs
+  const masterCycleStartMs =
+    config.budgetPeriod === "monthly" ? monthlyWindowStartMs : explicitCycleStartMs
+  const activeCycleStartDate =
+    masterCycleStartMs !== null ? formatLocalDateYmd(new Date(masterCycleStartMs)) : undefined
+  const nextResetDateLabel =
+    config.budgetPeriod === "monthly" ? monthBounds.nextResetDateLabel : undefined
+
+  const monthlyAccMap = new Map<string, ServiceUsageAccumulator>()
+  const totalAccMap = new Map<string, ServiceUsageAccumulator>()
+  for (const p of projects) {
+    accumulateProjectServices(monthlyAccMap, p, monthlyWindowStartMs, config, costRates)
+    accumulateProjectServices(totalAccMap, p, explicitCycleStartMs, config, costRates)
   }
 
   const orderedIds = [
@@ -558,26 +725,43 @@ export function buildServiceBudgetSummary(
   for (const id of orderedIds) {
     const svc = config.services[id]
     if (!svc) continue
-    const acc = accMap.get(id)
+    const budgetAcc =
+      config.budgetPeriod === "monthly" ? monthlyAccMap.get(id) : totalAccMap.get(id)
+    const creditAcc = svc.billingCycle === "total" ? totalAccMap.get(id) : monthlyAccMap.get(id)
+    const creditWindowMs =
+      svc.billingCycle === "total" ? explicitCycleStartMs : monthlyWindowStartMs
+
     const configured = isServiceEnvConfigured(id, env)
-    const trackedVideosCount = acc?.videos.size ?? 0
-    const trackedSpendUsd = round4(acc?.spendUsd ?? 0)
-    const trackedUnits = Math.round(acc?.rawUnits ?? 0)
-    const trackedCredits = round4(acc?.credits ?? 0)
+    const trackedVideosCount = creditAcc?.videos.size ?? 0
+    const trackedSpendUsd = round4(budgetAcc?.spendUsd ?? 0)
+    const creditSpendUsd = round4(creditAcc?.spendUsd ?? 0)
+    const trackedUnits = Math.round(creditAcc?.rawUnits ?? 0)
+    const trackedCredits = round4(creditAcc?.credits ?? 0)
+
+    const effectiveCreditsOffset = isUpdatedBeforeWindow(svc.updatedAt, creditWindowMs)
+      ? 0
+      : svc.usedCreditsManualOffset
+    const effectiveUsdOffset = isUpdatedBeforeWindow(svc.updatedAt, masterCycleStartMs)
+      ? 0
+      : svc.usedUsdManualOffset
+    const effectiveCreditUsdOffset = isUpdatedBeforeWindow(svc.updatedAt, creditWindowMs)
+      ? 0
+      : svc.usedUsdManualOffset
 
     let totalCredits = svc.totalCredits
-    let usedCredits = round4(trackedCredits + svc.usedCreditsManualOffset)
+    let usedCredits = round4(trackedCredits + effectiveCreditsOffset)
     let remainingCredits: number | null = null
     let source: ServiceUsageRow["source"] =
       trackedVideosCount > 0 || trackedCredits > 0 ? "workspace-tracked" : "manual"
     let liveSyncedAt = svc.liveSyncedAt
     let liveTier = svc.liveTier
     let liveNextResetAt = svc.liveNextResetAt
+    const liveStale = isLiveSnapshotStale(svc, monthlyWindowStartMs, now.getTime())
 
     // Live quota ledger for TH-AI Passport (AiPASS)
     if (id === "aipass" && aipassQuota.configured) {
       totalCredits = aipassQuota.dailyTokenLimit > 0 ? aipassQuota.dailyTokenLimit : svc.totalCredits
-      usedCredits = aipassQuota.usedTokens + svc.usedCreditsManualOffset
+      usedCredits = aipassQuota.usedTokens + effectiveCreditsOffset
       remainingCredits =
         totalCredits > 0 ? Math.max(0, totalCredits - usedCredits) : aipassQuota.remainingTokens
       source = "quota-ledger"
@@ -585,6 +769,7 @@ export function buildServiceBudgetSummary(
       liveNextResetAt = aipassQuota.resetAtIso
       liveSyncedAt = aipassQuota.lastUsedAt ?? liveSyncedAt
     } else if (
+      !liveStale &&
       typeof svc.liveTotalCredits === "number" &&
       typeof svc.liveUsedCredits === "number" &&
       svc.liveTotalCredits > 0
@@ -601,13 +786,13 @@ export function buildServiceBudgetSummary(
       // For USD-denominated services (Gemini, Anthropic, OpenAI, custom USD pools)
       const usdPool = svc.totalCredits > 0 ? svc.totalCredits : svc.monthlyBudgetUsd
       totalCredits = usdPool
-      usedCredits = round4(trackedSpendUsd + svc.usedUsdManualOffset + svc.usedCreditsManualOffset)
+      usedCredits = round4(creditSpendUsd + effectiveCreditUsdOffset + effectiveCreditsOffset)
       remainingCredits = totalCredits > 0 ? round4(Math.max(0, totalCredits - usedCredits)) : null
     } else if (totalCredits > 0) {
       remainingCredits = round4(Math.max(0, totalCredits - usedCredits))
     }
 
-    const totalSpendUsd = round4(trackedSpendUsd + svc.usedUsdManualOffset)
+    const totalSpendUsd = round4(trackedSpendUsd + effectiveUsdOffset)
     const remainingBudgetUsd =
       svc.monthlyBudgetUsd > 0 ? round4(svc.monthlyBudgetUsd - totalSpendUsd) : null
     const budgetUsedPct =
@@ -655,29 +840,29 @@ export function buildServiceBudgetSummary(
                 : "chars"
 
     const usageBreakdown: ServiceUsageBreakdownItem[] = []
-    if (acc) {
-      if (acc.llmTokens > 0 || acc.llmSpendUsd > 0) {
+    if (creditAcc) {
+      if (creditAcc.llmTokens > 0 || creditAcc.llmSpendUsd > 0) {
         usageBreakdown.push({
           kind: "llm",
           label: "LLM",
-          units: formatUnitsCompact(acc.llmTokens, "tok"),
-          spendUsd: round4(acc.llmSpendUsd),
+          units: formatUnitsCompact(creditAcc.llmTokens, "tok"),
+          spendUsd: round4(creditAcc.llmSpendUsd),
         })
       }
-      if (acc.ttsChars > 0 || acc.ttsSpendUsd > 0) {
+      if (creditAcc.ttsChars > 0 || creditAcc.ttsSpendUsd > 0) {
         usageBreakdown.push({
           kind: "tts",
           label: "TTS",
-          units: formatUnitsCompact(acc.ttsChars, "chars"),
-          spendUsd: round4(acc.ttsSpendUsd),
+          units: formatUnitsCompact(creditAcc.ttsChars, "chars"),
+          spendUsd: round4(creditAcc.ttsSpendUsd),
         })
       }
-      if (acc.musicMinutes > 0 || acc.musicSpendUsd > 0) {
+      if (creditAcc.musicMinutes > 0 || creditAcc.musicSpendUsd > 0) {
         usageBreakdown.push({
           kind: "music",
           label: id === "gemini" ? "Lyria" : "Music",
-          units: `${Math.round(acc.musicMinutes * 10) / 10} min`,
-          spendUsd: round4(acc.musicSpendUsd),
+          units: `${Math.round(creditAcc.musicMinutes * 10) / 10} min`,
+          spendUsd: round4(creditAcc.musicSpendUsd),
         })
       }
     }
@@ -703,8 +888,8 @@ export function buildServiceBudgetSummary(
       trackedUnits,
       trackedUnitsLabel,
       trackedCredits,
-      usedCreditsManualOffset: svc.usedCreditsManualOffset,
-      usedUsdManualOffset: svc.usedUsdManualOffset,
+      usedCreditsManualOffset: effectiveCreditsOffset,
+      usedUsdManualOffset: effectiveUsdOffset,
       totalCredits,
       usedCredits,
       remainingCredits,
@@ -748,7 +933,10 @@ export function buildServiceBudgetSummary(
       : 0
 
   const geminiRow = rows.find((r) => r.id === "gemini")
-  const geminiAcc = accMap.get("gemini")
+  const geminiAcc =
+    geminiRow?.billingCycle === "total"
+      ? totalAccMap.get("gemini")
+      : monthlyAccMap.get("gemini")
   const geminiPoolUsd = round4(geminiRow?.creditUnit === "usd" ? geminiRow.totalCredits : 0)
   const geminiUsedUsd = round4(geminiRow?.creditUnit === "usd" ? geminiRow.usedCredits : 0)
   const geminiRemainingUsd = round4(
@@ -761,10 +949,11 @@ export function buildServiceBudgetSummary(
       ? Math.min(999, Math.round((geminiUsedUsd / geminiPoolUsd) * 1000) / 10)
       : 0
 
-  // Include any unattributed custom/render/AI spend from CostSummary so Total Budget reflects actual studio spend
+  // Include any unattributed custom/render/AI spend from the active cycle so Total Budget reflects cycle spend
+  const cycleCatalog = computeCycleCatalogTotals(projects, costSummary, masterCycleStartMs)
   const unattributedCatalogSpendUsd = Math.max(
     0,
-    round4(costSummary.totalCostUsd - rows.reduce((s, r) => s + r.trackedSpendUsd, 0))
+    round4(cycleCatalog.totalCostUsd - rows.reduce((s, r) => s + r.trackedSpendUsd, 0))
   )
   const totalSpentUsd = round4(totalServiceSpendUsd + unattributedCatalogSpendUsd)
   const effectiveTotalBudgetUsd =
@@ -810,11 +999,13 @@ export function buildServiceBudgetSummary(
 
   return {
     config,
+    ...(activeCycleStartDate ? { activeCycleStartDate } : {}),
+    ...(nextResetDateLabel ? { nextResetDateLabel } : {}),
     totalBudgetUsd: effectiveTotalBudgetUsd,
     allocatedServicesBudgetUsd: round4(allocatedServicesBudgetUsd),
     totalSpentUsd,
-    totalTrackedApiUsd: costSummary.totalApiOnlyUsd,
-    totalTrackedFullUsd: costSummary.totalFullCostUsd,
+    totalTrackedApiUsd: cycleCatalog.totalApiOnlyUsd,
+    totalTrackedFullUsd: cycleCatalog.totalFullCostUsd,
     remainingBudgetUsd,
     budgetUsedPct,
     overBudget,

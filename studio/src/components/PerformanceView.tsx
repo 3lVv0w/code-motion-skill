@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import type {
   CostRates,
   GrowthReport,
+  MonthlyUsageSummary,
   PlatformCode,
   ProjectRecord,
   ServiceBudgetSummary,
@@ -20,6 +21,7 @@ interface Props {
   growth: GrowthReport
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
+  monthlyUsage: MonthlyUsageSummary
   channels?: Record<SocialChannelPlatform, SocialChannelSyncState>
   youtubeChannels?: YouTubeChannelSummary[]
   goals?: StudioDataFile["channelGoals"]
@@ -27,6 +29,7 @@ interface Props {
   onOpenMetricModal: (project: ProjectRecord, platform?: PlatformCode) => void
   onOpenCostRates: () => void
   onJumpToBudget: () => void
+  onJumpToAnalytics: () => void
   onImportLocalTokens: () => Promise<void>
   onImportMetrics: (content: string) => Promise<void>
 }
@@ -52,6 +55,7 @@ export function PerformanceView({
   growth,
   costRates,
   serviceBudget,
+  monthlyUsage,
   channels,
   youtubeChannels,
   goals,
@@ -59,6 +63,7 @@ export function PerformanceView({
   onOpenMetricModal,
   onOpenCostRates,
   onJumpToBudget,
+  onJumpToAnalytics,
   onImportLocalTokens,
   onImportMetrics,
 }: Props) {
@@ -129,6 +134,17 @@ export function PerformanceView({
           </h1>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onJumpToAnalytics}
+          >
+            Monthly Usage (
+            {monthlyUsage.monthlyVideoCap !== null
+              ? `${monthlyUsage.videosUsedThisMonth}/${monthlyUsage.monthlyVideoCap} this mo`
+              : `${monthlyUsage.videosUsedThisMonth} this mo`}
+            ) →
+          </button>
           <button
             type="button"
             className="btn btn-ghost"

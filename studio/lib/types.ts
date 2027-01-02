@@ -787,6 +787,7 @@ export interface ProjectRecord {
   snapshots: MetricSnapshot[]
   totals: ProjectTotals
   cost: ProjectCostBreakdown
+  createdAt: string
   updatedAt: string
 }
 
@@ -955,7 +956,88 @@ export interface ServiceBudgetSettings {
   budgetPeriod: "monthly" | "total"
   alertThresholdPct: number
   cycleStartDate?: string
+  /** Max new user-created videos allowed per calendar month (null = unlimited) */
+  monthlyVideoCap?: number | null
+  /** Lock new video creation when current-month spend reaches totalBudgetUsd */
+  enforceMonthlySpendCap?: boolean
   services: Record<string, ServiceBudgetConfig>
+}
+
+export type MonthlyBudgetLockReason = "video-cap" | "spend-cap"
+
+export interface MonthlyUsageProjectItem {
+  id: string
+  title: string
+  status: WorkflowStatus
+  styleName: string
+  createdAt: string
+  costUsd: number
+  apiCostUsd: number
+  totalTokens: number
+  views: number
+  followersGained: number
+}
+
+export interface MonthlyUsageBucket {
+  monthKey: string
+  label: string
+  shortLabel: string
+  isCurrentMonth: boolean
+  videosCreated: number
+  publishedCount: number
+  scheduledCount: number
+  inProgressCount: number
+  draftCount: number
+  totalSpendUsd: number
+  apiSpendUsd: number
+  voiceoverSpendUsd: number
+  musicSpendUsd: number
+  aiSpendUsd: number
+  renderSpendUsd: number
+  customSpendUsd: number
+  totalTokens: number
+  totalViews: number
+  totalFollowersGained: number
+  avgCostPerVideoUsd: number
+  videoCap: number | null
+  videoCapUsedPct: number | null
+  spendCapUsd: number | null
+  spendCapUsedPct: number | null
+  projects: MonthlyUsageProjectItem[]
+}
+
+export interface MonthlyUsageSummary {
+  currentMonthKey: string
+  currentMonthLabel: string
+  cycleStartIso: string
+  nextResetAtIso: string
+  nextResetDateLabel: string
+  daysUntilReset: number
+  hoursUntilReset: number
+  monthlyVideoCap: number | null
+  enforceMonthlySpendCap: boolean
+  monthlySpendCapUsd: number | null
+  videosUsedThisMonth: number
+  videosRemainingThisMonth: number | null
+  videoCapUsedPct: number | null
+  spendUsedThisMonthUsd: number
+  spendRemainingThisMonthUsd: number | null
+  spendCapUsedPct: number | null
+  creationLocked: boolean
+  lockReasons: MonthlyBudgetLockReason[]
+  lockMessage: string | null
+  currentMonth: MonthlyUsageBucket
+  months: MonthlyUsageBucket[]
+  totals: {
+    totalMonthsTracked: number
+    totalVideos: number
+    totalSpendUsd: number
+    totalTokens: number
+    avgVideosPerMonth: number
+    avgSpendPerMonthUsd: number
+    peakMonthKey: string | null
+    peakMonthVideos: number
+  }
 }
 
 export interface ServiceUsageBreakdownItem {
@@ -1022,6 +1104,10 @@ export interface ServiceUsageRow {
 
 export interface ServiceBudgetSummary {
   config: ServiceBudgetSettings
+  /** Effective local cycle start date (YYYY-MM-DD) currently scoping monthly budget & credit usage */
+  activeCycleStartDate?: string
+  /** Local calendar label for the next automatic monthly reset (e.g. "Feb 1, 2027") */
+  nextResetDateLabel?: string
   totalBudgetUsd: number
   allocatedServicesBudgetUsd: number
   totalSpentUsd: number

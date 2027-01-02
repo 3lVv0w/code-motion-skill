@@ -7,6 +7,8 @@ interface Props {
   aiAdviceHistory: StudioDataFile["aiAdviceHistory"]
   goals: StudioDataFile["channelGoals"]
   totalAudience?: number
+  creationLocked?: boolean
+  lockMessage?: string | null
   onSelectProject: (id: string) => void
   onPromoteIdea: (idea: IdeaSuggestion, scaffold: boolean) => Promise<void>
   onRunAiAdvisor: (focus: string) => Promise<void>
@@ -18,6 +20,8 @@ export function GrowthLabView({
   aiAdviceHistory,
   goals,
   totalAudience,
+  creationLocked = false,
+  lockMessage,
   onSelectProject,
   onPromoteIdea,
   onRunAiAdvisor,
@@ -399,15 +403,17 @@ export function GrowthLabView({
                   <button
                     type="button"
                     className="btn btn-lime btn-sm"
-                    disabled={promotingId === idea.id}
+                    disabled={promotingId === idea.id || creationLocked}
+                    title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
                     onClick={() => void handlePromote(idea, false)}
                   >
-                    + Add to Drafts
+                    {creationLocked ? "Cap Reached" : "+ Add to Drafts"}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    disabled={promotingId === idea.id}
+                    disabled={promotingId === idea.id || creationLocked}
+                    title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
                     onClick={() => void handlePromote(idea, true)}
                   >
                     Create &amp; Generate

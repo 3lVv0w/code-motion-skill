@@ -1,16 +1,19 @@
 import React, { useState } from "react"
 import { combineLocalDateAndTime } from "../../lib/calendar"
-import type { PlatformCode, WorkflowStatus } from "../../lib/types"
+import { formatMonthlyResetCountdown } from "../../lib/monthly-usage"
+import type { MonthlyUsageSummary, PlatformCode, WorkflowStatus } from "../../lib/types"
 import { ALL_PLATFORMS, PLATFORM_META } from "../../lib/types"
 import type { StyleMeta } from "../../lib/scanner"
 
 interface Props {
   styles: StyleMeta[]
+  monthlyUsage?: MonthlyUsageSummary
   initialDate?: string
   initialStyle?: string
   initialTitle?: string
   initialHook?: string
   initialNotes?: string
+  onOpenAnalytics?: () => void
   onClose: () => void
   onSubmit: (payload: {
     id?: string
@@ -33,11 +36,13 @@ interface Props {
 
 export function NewProjectModal({
   styles,
+  monthlyUsage,
   initialDate,
   initialStyle,
   initialTitle,
   initialHook,
   initialNotes,
+  onOpenAnalytics,
   onClose,
   onSubmit,
 }: Props) {
@@ -66,6 +71,13 @@ export function NewProjectModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (monthlyUsage?.creationLocked) {
+      setError(
+        monthlyUsage.lockMessage ??
+          `Monthly video cap reached. Creation resets on ${monthlyUsage.nextResetDateLabel}.`
+      )
+      return
+    }
     if (!title.trim()) {
       setError("Enter a working title or video topic.")
       return
@@ -120,6 +132,57 @@ export function NewProjectModal({
         </div>
 
         <form className="modal-body" onSubmit={handleSubmit}>
+          {monthlyUsage && (monthlyUsage.creationLocked || monthlyUsage.monthlyVideoCap !== null) && (
+            <div
+              className={monthlyUsage.creationLocked ? "monthly-lock-card" : "pill wave-d"}
+              style={
+                monthlyUsage.creationLocked
+                  ? undefined
+                  : {
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "8px 10px",
+                      fontSize: 11,
+                    }
+              }
+            >
+              <div>
+                {monthlyUsage.creationLocked ? (
+                  <>
+                    <strong style={{ color: "var(--accent-signal)", display: "block" }}>
+                      MONTHLY BUDGET CAP REACHED
+                    </strong>
+                    <span>
+                      {monthlyUsage.lockMessage ??
+                        `New video creation disabled until ${monthlyUsage.nextResetDateLabel}.`}
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Monthly quota ({monthlyUsage.currentMonthLabel}):{" "}
+                    <strong>
+                      {monthlyUsage.videosUsedThisMonth} / {monthlyUsage.monthlyVideoCap}
+                    </strong>{" "}
+                    videos · {formatMonthlyResetCountdown(monthlyUsage)}
+                  </span>
+                )}
+              </div>
+              {onOpenAnalytics && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    onClose()
+                    onOpenAnalytics()
+                  }}
+                >
+                  View Monthly Usage →
+                </button>
+              )}
+            </div>
+          )}
+
           {error && (
             <div className="pill signal" style={{ padding: "8px 10px", fontSize: 11 }}>
               {error}
@@ -309,8 +372,18 @@ export function NewProjectModal({
             <button type="button" className="btn btn-ghost" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? "Saving..." : scaffold ? "Create & Scaffold" : "Add to Pipeline"}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || Boolean(monthlyUsage?.creationLocked)}
+            >
+              {monthlyUsage?.creationLocked
+                ? "Monthly Cap Reached"
+                : busy
+                  ? "Saving..."
+                  : scaffold
+                    ? "Create & Scaffold"
+                    : "Add to Pipeline"}
             </button>
           </div>
         </form>

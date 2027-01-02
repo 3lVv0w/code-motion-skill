@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
-import { lintProjectStatic } from "../../examples/tutorial/scripts/static-lint"
+import { lintProjectStatic, readReferencedSharedEngineSources } from "../../examples/tutorial/scripts/static-lint"
 import {
   calculateProjectCost,
   extractProjectCostSignals,
@@ -660,6 +660,15 @@ function inferStatus(
   return "draft"
 }
 
+const CREATOR_OVERLAY_RE = /\b(?:presenter|engagementPrompts|progressBar|series)\s*:/i
+
+function hasDelegatedCreatorOverlay(projectDir: string, visualsCode: string): boolean {
+  if (!visualsCode) return false
+  return readReferencedSharedEngineSources(projectDir, visualsCode).some((src) =>
+    CREATOR_OVERLAY_RE.test(src)
+  )
+}
+
 function scanSingleProjectDir(
   repoRoot: string,
   projectsRoot: string,
@@ -676,7 +685,7 @@ function scanSingleProjectDir(
   const narration = safeReadJson<RawNarration>(join(projectDir, "narration.json"))
   const socialRaw = safeReadText(join(projectDir, "social.json"), 16_000)
   const social = safeReadJson<RawSocial>(join(projectDir, "social.json"))
-  const visualsCode = safeReadText(join(projectDir, "visuals.js"))
+  const visualsCode = safeReadText(join(projectDir, "visuals.js"), 256_000)
   const scoreCode = safeReadText(join(projectDir, "score.js"), 12_000)
   const timingCode = safeReadText(join(projectDir, "timing.js"), 12_000)
   const storyboardCode = safeReadText(join(projectDir, "storyboard.html"), 8_000)
@@ -700,7 +709,7 @@ function scanSingleProjectDir(
     dirFiles.some((f) => /-captions\.json$/i.test(f)) ||
     existsSync(join(tutorialPublic, `${id}-captions.json`))
   const hasCreatorOverlay =
-    /\b(?:presenter|engagementPrompts|progressBar|series)\s*:/i.test(visualsCode)
+    CREATOR_OVERLAY_RE.test(visualsCode) || hasDelegatedCreatorOverlay(projectDir, visualsCode)
   const hasLayoutZones = /\bLAYOUT\b/.test(visualsCode)
   const hasSfx = /\bk\.sfx\b/.test(scoreCode)
 
@@ -765,12 +774,33 @@ function scanSingleProjectDir(
   )
 
   let mtimeMs = latestMtimeMs
+  let dirBirthMs = 0
+  let dirMtimeMs = 0
   try {
     const dirStat = statSync(projectDir)
+    dirBirthMs = dirStat.birthtimeMs
+    dirMtimeMs = dirStat.mtimeMs
     if (dirStat.mtimeMs > mtimeMs) mtimeMs = dirStat.mtimeMs
   } catch {}
   const overrideTs = override?.updatedAt ? Date.parse(override.updatedAt) : 0
   const updatedAt = new Date(Math.max(mtimeMs, overrideTs, 0) || Date.now()).toISOString()
+
+  let createdAt: string
+  if (override?.createdAt && !Number.isNaN(Date.parse(override.createdAt))) {
+    createdAt = new Date(Date.parse(override.createdAt)).toISOString()
+  } else {
+    const candidates: number[] = []
+    if (pipelineProj?.steps) {
+      for (const st of Object.values(pipelineProj.steps)) {
+        const ts = st?.at ? Date.parse(st.at) : NaN
+        if (Number.isFinite(ts) && ts > 0) candidates.push(ts)
+      }
+    }
+    if (Number.isFinite(dirBirthMs) && dirBirthMs > 0) candidates.push(dirBirthMs)
+    if (Number.isFinite(dirMtimeMs) && dirMtimeMs > 0) candidates.push(dirMtimeMs)
+    createdAt =
+      candidates.length > 0 ? new Date(Math.min(...candidates)).toISOString() : updatedAt
+  }
 
   const costSignals = extractProjectCostSignals(
     projectDir,
@@ -821,7 +851,7 @@ function scanSingleProjectDir(
       narration,
       social,
       uploadedYouTubeChannels: countUploadedYouTubeChannels(youtubeLedger, id),
-      staticCodeClean: capabilities.hasVisuals ? lintProjectStatic(projectDir, id).ok : false,
+      staticCodeClean: lintProjectStatic(projectDir, id).ok,
     }),
     capabilities,
     media,
@@ -830,6 +860,7 @@ function scanSingleProjectDir(
     snapshots: override?.snapshots ?? [],
     totals,
     cost,
+    createdAt,
     updatedAt,
   }
 }
@@ -961,6 +992,7 @@ export function scanAllProjects(repoRoot: string, studioData: StudioDataFile): P
       snapshots: ov.snapshots ?? [],
       totals,
       cost: draftCost,
+      createdAt: ov.createdAt ?? ov.updatedAt ?? new Date().toISOString(),
       updatedAt: ov.updatedAt ?? ov.createdAt ?? new Date().toISOString(),
     })
   }

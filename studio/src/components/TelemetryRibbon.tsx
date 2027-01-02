@@ -20,6 +20,11 @@ export function TelemetryRibbon({
 }: TelemetryRibbonProps) {
   const s = state.growth.summary
   const sb = state.serviceBudget
+  const mu = state.monthlyUsage
+  const videoQuotaLabel =
+    mu.monthlyVideoCap !== null
+      ? `${mu.videosUsedThisMonth}/${mu.monthlyVideoCap} vids${mu.creationLocked ? " · LOCKED" : ""}`
+      : `${mu.videosUsedThisMonth} vids this mo`
 
   return (
     <section className="telemetry-ribbon" aria-label="Channel telemetry summary">
@@ -86,13 +91,21 @@ export function TelemetryRibbon({
       <div
         className="telemetry-cell"
         style={{ cursor: "pointer" }}
-        onClick={() => onSelectView("budget")}
-        title="Click to open Services Usage, Total Budget & Remaining Credits"
+        onClick={() => onSelectView(mu.creationLocked ? "analytics" : "budget")}
+        title={
+          mu.creationLocked
+            ? mu.lockMessage ?? "Monthly video budget cap reached — click to inspect Monthly Usage"
+            : "Click to open Services Usage, Total Budget & Remaining Credits"
+        }
       >
-        <span className="telemetry-label">Budget Left ({sb.budgetUsedPct}% used)</span>
+        <span className="telemetry-label">
+          {mu.monthlyVideoCap !== null
+            ? `Budget & Cap (${mu.videosUsedThisMonth}/${mu.monthlyVideoCap})`
+            : `Budget Left (${sb.budgetUsedPct}% used)`}
+        </span>
         <span
           className={`telemetry-value ${
-            sb.overBudget
+            mu.creationLocked || sb.overBudget
               ? "signal"
               : sb.budgetUsedPct >= sb.config.alertThresholdPct
                 ? "amber"
@@ -105,8 +118,7 @@ export function TelemetryRibbon({
         </span>
         <span className="telemetry-sub">
           {formatCost(sb.totalSpentUsd, state.costRates, { compact: true })} /{" "}
-          {formatCost(sb.totalBudgetUsd, state.costRates, { compact: true })} ·{" "}
-          {sb.services.filter((svc) => svc.enabled).length} services
+          {formatCost(sb.totalBudgetUsd, state.costRates, { compact: true })} · {videoQuotaLabel}
         </span>
       </div>
 

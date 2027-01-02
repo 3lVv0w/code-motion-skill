@@ -19,6 +19,8 @@ interface Props {
   initialDate?: string
   initialTime?: string
   optimalWindows: OptimalWindowInfo[]
+  creationLocked?: boolean
+  lockMessage?: string | null
   onClose: () => void
   onSave: (
     projectId: string,
@@ -49,6 +51,8 @@ export function ScheduleModal({
   initialDate,
   initialTime,
   optimalWindows,
+  creationLocked = false,
+  lockMessage,
   onClose,
   onSave,
   onCreateNewForDate,
@@ -249,12 +253,14 @@ export function ScheduleModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    disabled={creationLocked}
+                    title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
                     onClick={() => {
                       onClose()
                       onCreateNewForDate(dateKey)
                     }}
                   >
-                    + New Idea for {dateKey}
+                    {creationLocked ? "Monthly Cap Reached" : `+ New Idea for ${dateKey}`}
                   </button>
                 )}
               </div>

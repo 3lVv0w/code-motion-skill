@@ -1628,10 +1628,10 @@ describe("voiceover multi-character cast", () => {
       })
     ).toThrow(/Unsupported CREATOR_VOICE_ENGINE/)
 
-    // Built-in canonical example narration specs default to free "edge" engine
-    for (const id of ["tutorial", "suez-story", "asia-gdp-map"]) {
+    // Built-in canonical example narration specs default to local-first TTS (never deprecated Edge TTS)
+    for (const id of ["tutorial", "launch", "suez-story", "asia-gdp-map", "voyager-pale-blue-dot"]) {
       const spec = loadSpec(id)
-      expect(spec.engine).toBe("edge")
+      expect(spec.engine).toBe("local")
     }
   })
 })

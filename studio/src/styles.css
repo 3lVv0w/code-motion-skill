@@ -2890,3 +2890,199 @@ a:hover {
   border: 0;
   background: var(--bg-canvas);
 }
+
+/* ── Monthly Usage Analytics & Budget Cap Lockout ──────────── */
+.monthly-cap-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  background: linear-gradient(90deg, rgba(255, 77, 46, 0.14) 0%, rgba(255, 77, 46, 0.05) 100%);
+  border-bottom: 1px solid rgba(255, 77, 46, 0.45);
+  color: var(--ink-primary);
+  font-size: 12px;
+}
+
+.monthly-cap-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.monthly-cap-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rail-cta.locked {
+  background: rgba(255, 77, 46, 0.16);
+  border-color: rgba(255, 77, 46, 0.5);
+  color: var(--accent-signal);
+}
+
+.monthly-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.monthly-bar-chart-scroll {
+  overflow-x: auto;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+}
+
+.monthly-bar-chart {
+  position: relative;
+  display: inline-grid;
+  min-width: 100%;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(42px, 1fr);
+  gap: 8px;
+  align-items: end;
+  padding: 18px 8px 6px;
+}
+
+.monthly-kpi-btn {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.monthly-kpi-btn:focus-visible,
+.monthly-proj-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.monthly-proj-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: inherit;
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.monthly-proj-btn:hover {
+  color: var(--accent-cyan);
+  text-decoration: underline;
+}
+
+.monthly-cap-line {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  border-top: 1.5px dashed rgba(255, 77, 46, 0.72);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.monthly-cap-line-label {
+  position: absolute;
+  right: 4px;
+  top: -15px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--accent-signal);
+  background: var(--bg-inset);
+  padding: 0 4px;
+}
+
+.monthly-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.monthly-bar-col:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.monthly-bar-col.selected {
+  background: rgba(184, 255, 59, 0.07);
+  border-color: rgba(184, 255, 59, 0.42);
+}
+
+.monthly-bar-val {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.monthly-bar-track {
+  position: relative;
+  width: 24px;
+  height: 120px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.monthly-bar-fill {
+  width: 100%;
+  transition: height 0.2s ease;
+}
+
+.monthly-bar-seg {
+  width: 100%;
+}
+
+.monthly-bar-lbl {
+  font-size: 10px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.monthly-bar-col.current .monthly-bar-lbl {
+  color: var(--accent-lime);
+  font-weight: 700;
+}
+
+.monthly-month-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.monthly-lock-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(255, 77, 46, 0.55);
+  background: rgba(255, 77, 46, 0.1);
+  color: var(--ink-primary);
+  font-size: 12px;
+}

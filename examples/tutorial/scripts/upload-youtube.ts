@@ -35,6 +35,12 @@ import {
   resolveSyntheticMediaDisclosure,
   saveYouTubeUploadLedger,
 } from "./youtube-policy"
+import {
+  getPostPublishQueuePath,
+  loadPostPublishQueue,
+  savePostPublishQueue,
+  upsertPostPublishEntry,
+} from "./youtube-post-publish-lib"
 
 const root = join(import.meta.dir, "..")
 const repoRoot = join(root, "..", "..")
@@ -763,7 +769,15 @@ async function run() {
       console.log(`- Multi-Language Localizations: — (run \`bun run localize:yt ${id}\` to unlock global search & CTR)`)
     }
     console.log(`- Upload Endpoint: ${uploadEndpoint}`)
-    console.log(`- Auto First Comment: ${firstComment ? `✅ "${firstComment}"` : "— (none configured)"}`)
+    console.log(
+      `- Auto First Comment: ${
+        firstComment
+          ? status.privacyStatus === "private"
+            ? `⏳ Queued for post-publish ("${firstComment}") — video is private/scheduled`
+            : `✅ "${firstComment}"`
+          : "— (none configured)"
+      }`
+    )
     console.log(`\nOAuth Credentials check:`)
     console.log(`- Channel Profile: ${channelProfile.id} (${channelProfile.handle})`)
     console.log(`- Client ID: ${clientId ? "✅ Present (" + clientId.slice(0, 12) + "...)" : "❌ Missing"}`)
@@ -920,8 +934,27 @@ async function run() {
       console.log(`[YouTube] 4/5 No CC caption tracks found, skipping native captions.`)
     }
 
-    // 9. Post Automatic First Engagement Comment (if configured)
-    if (firstComment) {
+    // 9. Post Automatic First Engagement Comment (or queue when private/scheduled)
+    if (firstComment && status.privacyStatus === "private") {
+      const postPublishPath = getPostPublishQueuePath(repoRoot)
+      try {
+        const currentQueue = loadPostPublishQueue(postPublishPath)
+        const nextQueue = upsertPostPublishEntry(currentQueue, {
+          videoId,
+          projectId: id!,
+          channel: channelProfile.id,
+          comment: firstComment,
+          ...(status.publishAt ? { publishAt: status.publishAt } : {}),
+          title,
+        })
+        savePostPublishQueue(postPublishPath, nextQueue)
+        console.log(
+          `[YouTube] 5/5 Video is private/scheduled — queued first engagement comment in ${postPublishPath} (run \`bun run post-publish:yt --apply\` after publish).`
+        )
+      } catch (qErr) {
+        console.warn(`[YouTube] ⚠️ Failed to queue first engagement comment (${postPublishPath}):`, qErr)
+      }
+    } else if (firstComment) {
       console.log(`[YouTube] 5/5 Posting first engagement comment...`)
       try {
         const commentRes = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {

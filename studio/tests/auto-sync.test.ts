@@ -248,4 +248,55 @@ describe("Studio 4-layer auto-sync & live SSE hub", () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  test("broadcasts state-changed SSE notification when crossing into a new calendar month", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cm-month-rollover-"))
+    try {
+      const dataDir = join(tmp, "studio", "data")
+      mkdirSync(dataDir, { recursive: true })
+      const dataPath = join(dataDir, "studio-data.json")
+      const data = loadStudioData(dataPath)
+      data.settings.general.autoWatchWorkspace = false
+      data.settings.general.socialSyncIntervalMin = 0
+      data.settings.general.creditsSyncIntervalMin = 0
+      saveStudioData(dataPath, data)
+
+      const bus = new StudioEventBus()
+      const ac = new AbortController()
+      const sseRes = bus.createSseResponse(
+        new Request("http://127.0.0.1:4310/api/events", { signal: ac.signal })
+      )
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+      await reader.read() // connected
+
+      const dec31Ms = new Date(2026, 11, 31, 23, 55, 0, 0).getTime()
+      const jan01Ms = new Date(2027, 0, 1, 0, 1, 0, 0).getTime()
+      const ctrl = new StudioAutoSyncController({
+        repoRoot: tmp,
+        dataPath,
+        eventBus: bus,
+        initialNowMs: dec31Ms,
+      })
+
+      ctrl.runTick(jan01Ms)
+
+      const nextChunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Timed out waiting for monthly rollover SSE")), 2000)
+        ),
+      ])
+      const payload = decoder.decode(nextChunk.value)
+      expect(payload).toContain("event: state-changed")
+      expect(payload).toContain("2026-12 → 2027-01")
+      expect(payload).toContain('"notify":true')
+
+      ac.abort()
+      await reader.cancel()
+      ctrl.stop()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

@@ -11,6 +11,8 @@ interface Props {
   styles: StyleMeta[]
   costRates: CostRates
   selectedId: string | null
+  creationLocked?: boolean
+  lockMessage?: string | null
   onSelect: (id: string) => void
   onMoveStatus: (id: string, nextStatus: WorkflowStatus) => Promise<void>
   onOpenScheduleModal: (project: ProjectRecord) => void
@@ -35,6 +37,8 @@ export function PipelineBoard({
   styles,
   costRates,
   selectedId,
+  creationLocked = false,
+  lockMessage,
   onSelect,
   onMoveStatus,
   onOpenScheduleModal,
@@ -243,9 +247,11 @@ export function PipelineBoard({
                           type="button"
                           className="btn btn-ghost btn-sm"
                           style={{ marginTop: 10 }}
+                          disabled={creationLocked}
+                          title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
                           onClick={onOpenNewModal}
                         >
-                          + Add Draft Idea
+                          {creationLocked ? "Monthly Cap Reached" : "+ Add Draft Idea"}
                         </button>
                       )}
                     </div>

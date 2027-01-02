@@ -43,6 +43,7 @@ Only if there is no video app yet. Ask where it should live (default `apps/video
    - Use `LAYOUT.viewport(W, H)` (`vp.safe`, `vp.captionBottom`; `{ mode: 'ad' }` + `window.ADKIT` for ads; `window.MOTION_KIT` for UI micro-interactions).
    - Register `<id>-vertical` / `<id>-square` (or pass `--aspect 9:16` / `1:1` / `--square`). `brandOverlay.ts` automatically uses watermark-safe `"clean"` CTA mode on both `9:16` and `1:1` (no competitor platform logos).
    - For satellite/globe/choropleth maps via `mapcast`, write `maps.json`, run `bun run mapcast <id>`, attach `clips` / `images`, and pass the printed `credit:` line into `brand.attribution`.
+   - For Blender or Unreal Engine 3D animations (`prompts/hybrid-3d-blender.md`), write `scenes.json` and run `bun run blender <id>` — or export `timing.js` markers and normalize Unreal MRQ renders with `bun run ingest:3d <id>` — then attach `clips` (`layer: 'background' | 'foreground'`, `blendMode`) on `window.VIDEOS[<id>]`.
    - For voiceover, write `narration.json` (one clip per beat, optional `hooks`, `chapter`, `cast`, `effect`) and run `bun run voiceover-beats <id>` (writes audio + word-timed `captions.json` + `.srt`) or `bun run voiceover <id>`; fix any beat overruns before continuing.
    - For music, either schedule `k.music(preset, 0, D, { underVoice: true })` in `score.js` or run `bun run music <id>` (free `procedural` / `acestep` first; confirm before paid `lyria` / `elevenlabs`).
 6. **Preview & Preflight.** Run `bun run render <id> --audio`, preview in `bun run studio` (`http://localhost:3000`) or `bun run ui` (`http://127.0.0.1:4310`), and run **`bun run preflight <id>`** (static code checks, verify, `lint-stills`, and 4-platform `lint:policy`). Fix every error before rendering final MP4s.
@@ -59,6 +60,7 @@ Change text and drawing in `visuals.js`. Change times **only** in `timing.js` us
 bun install
 # if src/lib/ or src/style/ are gitignored, copy them from prompts/<style>.md first
 bun run mapcast <id>               # only if maps.json exists
+bun run blender <id>               # only if scenes.json exists
 bun run voiceover-beats <id>       # or `bun run voiceover <id>` if narration.json exists
 bun run music <id>                 # only if music.json exists
 bun run preflight <id>             # static lints + verify + lint-stills + 4-platform policy audit
@@ -104,7 +106,7 @@ Run `bun run preflight <id>` and inspect stills (`bun run stills <id> 0 <beat ti
 4. **Storyboard approval gate:** Hand-crafted new videos require an approved HTML storyboard before coding (exempts `bun run generate` / `bun run pipeline` and minor edits).
 5. **Confirm before installs or spend:** Always ask before installing packages, invoking paid TTS/music APIs (`elevenlabs`, `paxa`, `openai`, `gcp`, `gemini`, `lyria`), or running `bun run variants` batches (`bun run cost` / `bun run tokens`).
 6. **Preflight passes with 0 errors:** `bun run preflight <id>` (`static-lint`, `verify`, `lint-stills`, `lint:policy`) must pass before shipping. Never use `--publish` without explicit user permission.
-7. **Repo, prompt & secret hygiene:** Never commit `out/`, `public/maps/`, `public/*.wav`, `public/*.mp3`, or `.env`; never print/paste API keys into `narration.json`; keep `prompts/` verbatim (and in `.prettierignore` alongside `src/lib/`). Document gitignored `src/lib/` / `src/style/` re-copy steps in README if excluded.
+7. **Repo, prompt & secret hygiene:** Never commit `out/`, `public/maps/`, `public/3d/`, `public/*.wav`, `public/*.mp3`, or `.env`; never print/paste API keys into `narration.json`; keep `prompts/` verbatim (and in `.prettierignore` alongside `src/lib/`). Document gitignored `src/lib/` / `src/style/` re-copy steps in README if excluded.
 
 ### Tier 2 — Platform & Brand Requirements
 1. **Local-first, non-generic voiceover:** Default to `bun run tts:local` or `--preset creator` (then confirmed paid engines); Edge TTS is deprecated and blocked by `GENERIC_EDGE_TTS` on YouTube.

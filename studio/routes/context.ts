@@ -6,6 +6,7 @@ import { buildCloudSyncStatusPayload, buildIntegrationChecks } from "../lib/clou
 import { listJobs } from "../lib/jobs"
 import { getLocalTtsStatusSync } from "../lib/local-tts"
 import { getContentType } from "../lib/mime"
+import { buildMonthlyUsageSummary } from "../lib/monthly-usage"
 import { getRemotionStudioStatusSync } from "../lib/remotion-studio"
 import { scanAllProjects, STYLE_LIST } from "../lib/scanner"
 import { parseByteRange, VALID_WORKFLOW_STATUSES } from "../lib/server-helpers"
@@ -202,6 +203,7 @@ export function buildStatePayload(ctx: StudioContext) {
     studioData.costRates,
     studioData.serviceBudget
   )
+  const monthlyUsage = buildMonthlyUsageSummary(projects, studioData.serviceBudget)
   const defaultYt = normalizeYouTubeHandle(
     process.env.REMOTION_YOUTUBE_URL || process.env.REMOTION_YOUTUBE_HANDLE || ""
   )
@@ -222,6 +224,7 @@ export function buildStatePayload(ctx: StudioContext) {
     integrations: buildIntegrationChecks(ctx.repoRoot, studioData),
     costRates: studioData.costRates,
     serviceBudget,
+    monthlyUsage,
     channels,
     youtubeChannels: summarizeYouTubeChannels(ctx.repoRoot, studioData),
     youtubeSync: studioData.youtubeSync ?? {

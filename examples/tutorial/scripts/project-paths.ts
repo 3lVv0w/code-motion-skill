@@ -273,7 +273,7 @@ function copyMediaDir(
 
 /**
  * Remotion's serve-handler returns 404 for symlinks inside `publicDir`.
- * Ensure project audio (.mp3/.wav), captions (*-captions.json), and `images/`/`maps/` exist as concrete files in `examples/tutorial/public/`.
+ * Ensure project audio (.mp3/.wav), captions (*-captions.json), and `images/`/`maps/`/`clips/`/`3d/` exist as concrete files in `examples/tutorial/public/`.
  */
 export function syncProjectAssetsToPublic(tutorialRoot: string, projectDir: string) {
   const realProjectRoot = realpathSync(projectDir)
@@ -304,5 +304,9 @@ export function syncProjectAssetsToPublic(tutorialRoot: string, projectDir: stri
   const projectClips = join(projectDir, "clips")
   if (existsSync(projectClips)) {
     copyMediaDir(projectClips, join(publicDir, "clips"), realProjectRoot, (name) => !name.startsWith("."))
+  }
+  const project3d = join(projectDir, "3d")
+  if (existsSync(project3d)) {
+    copyMediaDir(project3d, join(publicDir, "3d"), realProjectRoot, (name) => !name.startsWith("."))
   }
 }

@@ -43,6 +43,13 @@ public/*.mp4
 # Local project assets and symlinks in public (kept in root projects/)
 public/*.html
 public/*-captions.json
+public/maps/
+public/clips/
+public/3d/
+3d-markers.json
+3d-markers.edl
+.mapcast-cache.json
+.blender-cache.json
 public/images/*
 !public/images/logos/
 

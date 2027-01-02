@@ -35,6 +35,8 @@ interface Props {
   goals: StudioDataFile["channelGoals"]
   costRates: CostRates
   selectedId: string | null
+  creationLocked?: boolean
+  lockMessage?: string | null
   onSelectProject: (id: string) => void
   onRescheduleProject: (id: string, patch: Record<string, unknown>) => Promise<void>
   onOpenScheduleModal: (opts: {
@@ -70,6 +72,8 @@ export function CalendarView({
   goals,
   costRates,
   selectedId,
+  creationLocked = false,
+  lockMessage,
   onSelectProject,
   onRescheduleProject,
   onOpenScheduleModal,
@@ -1024,9 +1028,11 @@ export function CalendarView({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                disabled={creationLocked}
+                title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
                 onClick={() => onOpenNewModalForDate(formatLocalDateKey(now))}
               >
-                + New Idea
+                {creationLocked ? "Cap Reached" : "+ New Idea"}
               </button>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

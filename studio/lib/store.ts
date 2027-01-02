@@ -360,7 +360,9 @@ export function upsertProjectOverride(
     cost: patch.cost
       ? sanitizeProjectCostOverride({ ...(existing.cost ?? {}), ...patch.cost })
       : existing.cost,
-    createdAt: existing.createdAt ?? now,
+    createdAt:
+      existing.createdAt ??
+      (patch.createdAt && !Number.isNaN(Date.parse(patch.createdAt)) ? patch.createdAt : now),
     updatedAt: now,
   }
   data.overrides[id] = merged
@@ -404,14 +406,24 @@ export function updateServiceBudgetSettings(
     }
   }
 
-  const next = sanitizeServiceBudgetSettings({
+  const cleanPatch = Object.fromEntries(
+    Object.entries(patch).filter(([, v]) => v !== undefined)
+  ) as Partial<ServiceBudgetSettings>
+
+  const nextRaw: Partial<ServiceBudgetSettings> = {
     ...base,
-    ...patch,
+    ...(reset ? {} : cleanPatch),
     services: mergedServices,
-  })
-  if (patch.cycleStartDate === "" || patch.cycleStartDate === undefined) {
-    if ("cycleStartDate" in patch) delete next.cycleStartDate
   }
+  if (
+    !reset &&
+    "cycleStartDate" in patch &&
+    (patch.cycleStartDate === "" || patch.cycleStartDate === undefined)
+  ) {
+    delete nextRaw.cycleStartDate
+  }
+
+  const next = sanitizeServiceBudgetSettings(nextRaw)
   data.serviceBudget = next
   return next
 }

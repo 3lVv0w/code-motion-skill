@@ -9,6 +9,7 @@ import { isCloudSyncConfigured, pushCloudSync } from "../lib/cloud-sync"
 import { backfillProjectCostArtifacts } from "../lib/cost"
 import { listJobs, startEngineJob } from "../lib/jobs"
 import { fetchYouTubeVideoStats } from "../lib/metrics"
+import { checkMonthlyVideoCreationAllowed } from "../lib/monthly-usage"
 import { validateStatusTransition } from "../lib/quality-gate"
 import { isSafeProjectId, scanAllProjects, slugifyProjectId } from "../lib/scanner"
 import {
@@ -140,8 +141,13 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
         ? body.scheduleNotes.trim().slice(0, 500)
         : undefined
 
-    await withStudioDataLock(ctx.dataPath, () => {
+    const capBlocked = await withStudioDataLock(ctx.dataPath, () => {
       const studioData = loadStudioData(ctx.dataPath)
+      const currentProjects = scanAllProjects(ctx.repoRoot, studioData)
+      const gate = checkMonthlyVideoCreationAllowed(currentProjects, studioData.serviceBudget)
+      if (!gate.allowed) {
+        return gate
+      }
       upsertProjectOverride(studioData, id, {
         title,
         topic: body.topic?.trim() || title,
@@ -170,7 +176,19 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
         isDraftOnly: !body.scaffold,
       })
       saveStudioData(ctx.dataPath, studioData)
+      return null
     })
+
+    if (capBlocked) {
+      return jsonResponse(
+        {
+          error: capBlocked.message,
+          code: "MONTHLY_BUDGET_CAP_REACHED",
+          monthlyUsage: capBlocked.summary,
+        },
+        403
+      )
+    }
 
     let job = null
     if (body.scaffold) {
@@ -477,8 +495,44 @@ export const handleProjectRoutes: RouteHandler = async (req, url, ctx) => {
       }
       safeEpisode = Math.round(ep)
     }
-    const studioSnapshot = loadStudioData(ctx.dataPath)
-    const remCfg = studioSnapshot.settings.remotion
+    let remCfg = loadStudioData(ctx.dataPath).settings.remotion
+    if (body.action === "generate") {
+      const capBlocked = await withStudioDataLock(ctx.dataPath, () => {
+        const studioData = loadStudioData(ctx.dataPath)
+        remCfg = studioData.settings.remotion
+        const currentProjects = scanAllProjects(ctx.repoRoot, studioData)
+        const existsAlready = currentProjects.some((p) => p.id === projectId)
+        if (!existsAlready) {
+          const gate = checkMonthlyVideoCreationAllowed(currentProjects, studioData.serviceBudget)
+          if (!gate.allowed) {
+            return gate
+          }
+          const topic = typeof body.topic === "string" && body.topic.trim() ? body.topic.trim() : projectId
+          upsertProjectOverride(studioData, projectId, {
+            title: topic,
+            topic,
+            status: "in-progress",
+            style: safeStyle ?? "tech-glow",
+            lang: body.lang === "th" ? "th" : "en",
+            series: typeof body.series === "string" && body.series.trim() ? body.series.trim() : undefined,
+            episode: safeEpisode,
+            isDraftOnly: false,
+          })
+          saveStudioData(ctx.dataPath, studioData)
+        }
+        return null
+      })
+      if (capBlocked) {
+        return jsonResponse(
+          {
+            error: capBlocked.message,
+            code: "MONTHLY_BUDGET_CAP_REACHED",
+            monthlyUsage: capBlocked.summary,
+          },
+          403
+        )
+      }
+    }
     const job = startEngineJob({
       repoRoot: ctx.repoRoot,
       projectId,

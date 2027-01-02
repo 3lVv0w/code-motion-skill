@@ -152,3 +152,11 @@ export function IconPalette({ size = 16, className }: IconProps) {
     </svg>
   )
 }
+
+export function IconActivity({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3 12h4l2.5-6.5L14 18l2.5-6H21" />
+    </svg>
+  )
+}

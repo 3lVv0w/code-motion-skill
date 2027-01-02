@@ -1,5 +1,6 @@
 import { buildGrowthReport, runAiGrowthAdvisor } from "../lib/advisor"
 import { startEngineJob } from "../lib/jobs"
+import { checkMonthlyVideoCreationAllowed } from "../lib/monthly-usage"
 import { scanAllProjects, slugifyProjectId } from "../lib/scanner"
 import { sanitizeIdeaSuggestion } from "../lib/server-helpers"
 import {
@@ -43,8 +44,13 @@ export const handleGrowthRoutes: RouteHandler = async (req, url, ctx) => {
     const safeStyle = idea.style && VALID_STYLE_IDS.has(idea.style) ? idea.style : "tech-glow"
     const safeLang = idea.lang && VALID_LANGS.has(idea.lang) ? idea.lang : "en"
 
-    await withStudioDataLock(ctx.dataPath, () => {
+    const capBlocked = await withStudioDataLock(ctx.dataPath, () => {
       const studioData = loadStudioData(ctx.dataPath)
+      const currentProjects = scanAllProjects(ctx.repoRoot, studioData)
+      const gate = checkMonthlyVideoCreationAllowed(currentProjects, studioData.serviceBudget)
+      if (!gate.allowed) {
+        return gate
+      }
       upsertProjectOverride(studioData, id, {
         title: idea.title,
         topic: idea.title,
@@ -68,7 +74,19 @@ export const handleGrowthRoutes: RouteHandler = async (req, url, ctx) => {
       })
       saveOrUpdateIdea(studioData, { ...idea, promotedProjectId: id })
       saveStudioData(ctx.dataPath, studioData)
+      return null
     })
+
+    if (capBlocked) {
+      return jsonResponse(
+        {
+          error: capBlocked.message,
+          code: "MONTHLY_BUDGET_CAP_REACHED",
+          monthlyUsage: capBlocked.summary,
+        },
+        403
+      )
+    }
 
     let job = null
     if (body.scaffold) {

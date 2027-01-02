@@ -1,6 +1,7 @@
 {
-  "engine": "edge",
-  "voice": "en-US-AndrewNeural",
+  "engine": "local",
+  "locale": "en-US",
+  "voice": "am_michael",
   "duration": 27.0,
   "local": {
     "model": "auto",

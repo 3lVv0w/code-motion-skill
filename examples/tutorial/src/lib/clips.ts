@@ -1,8 +1,11 @@
-// Pure, deterministic helpers for layering pre-rendered video clips (e.g. mapcast MP4s)
-// behind the Canvas 2D HUD/annotation layer in VideoCanvas.tsx.
+// Pure, deterministic helpers for layering pre-rendered video clips (e.g. mapcast, Blender, or UE MP4/WebM)
+// behind or in front of the Canvas 2D HUD/annotation layer in VideoCanvas.tsx.
+
+export type ClipLayer = "background" | "foreground"
+export type ClipBlendMode = "normal" | "screen" | "multiply" | "lighten" | "overlay"
 
 export interface VideoClip {
-  /** Path relative to public/ (e.g. "maps/my-video/globe-intro.mp4") */
+  /** Path relative to public/ (e.g. "maps/my-video/globe-intro.mp4" or "3d/my-video/hero.mp4") */
   src: string
   /** Start time in the composition timeline (seconds) */
   from: number
@@ -20,6 +23,15 @@ export interface VideoClip {
   fadeIn?: number
   /** Optional fade-out duration at the end of the clip (seconds, default 0) */
   fadeOut?: number
+  /** Stacking layer relative to the Canvas 2D layer (default "background") */
+  layer?: ClipLayer
+  /** CSS mix-blend-mode for VFX / additive passes (default "normal") */
+  blendMode?: ClipBlendMode
+}
+
+export interface PartitionedClips {
+  background: VideoClip[]
+  foreground: VideoClip[]
 }
 
 export interface ResolvedClipFrames {
@@ -30,6 +42,19 @@ export interface ResolvedClipFrames {
 
 function clamp(v: number, lo = 0, hi = 1): number {
   return Math.max(lo, Math.min(hi, v))
+}
+
+export function partitionClipsByLayer(clips: VideoClip[]): PartitionedClips {
+  const background: VideoClip[] = []
+  const foreground: VideoClip[] = []
+  for (const clip of clips) {
+    if (clip.layer === "foreground") {
+      foreground.push(clip)
+    } else {
+      background.push(clip)
+    }
+  }
+  return { background, foreground }
 }
 
 export function computeClipFrames(clip: VideoClip, fps: number): ResolvedClipFrames {

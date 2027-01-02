@@ -15,6 +15,8 @@ export interface StyleDraftSeed {
 interface StyleGalleryViewProps {
   styles: StyleMeta[]
   projects: ProjectRecord[]
+  creationLocked?: boolean
+  lockMessage?: string | null
   onOpenProject: (projectId: string) => void
   onCreateProjectWithStyle: (seed: StyleDraftSeed) => void
 }
@@ -22,6 +24,8 @@ interface StyleGalleryViewProps {
 export function StyleGalleryView({
   styles,
   projects,
+  creationLocked = false,
+  lockMessage,
   onOpenProject,
   onCreateProjectWithStyle,
 }: StyleGalleryViewProps) {
@@ -273,11 +277,15 @@ export function StyleGalleryView({
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              disabled={creationLocked}
+              title={creationLocked ? lockMessage ?? "Monthly video cap reached" : undefined}
               onClick={handleCreateMixedDraft}
             >
-              {mixIds.length > 1
-                ? `Create ${mixIds.length}-Style Draft →`
-                : "Create Draft with Style →"}
+              {creationLocked
+                ? "Monthly Cap Reached"
+                : mixIds.length > 1
+                  ? `Create ${mixIds.length}-Style Draft →`
+                  : "Create Draft with Style →"}
             </button>
           </div>
         </section>

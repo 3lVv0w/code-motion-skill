@@ -13,7 +13,7 @@ import {
 import { FONT_SAMPLE, FONT_SPECS, LOGO } from "./config"
 import { type CaptionTrack, type CaptionWord, inferCaptionTheme, KineticCaptions } from "./KineticCaptions"
 import { drawBrandOverlay } from "./lib/brandOverlay"
-import { computeClipFrames, resolveClipOpacity } from "./lib/clips"
+import { computeClipFrames, partitionClipsByLayer, resolveClipOpacity, type VideoClip } from "./lib/clips"
 import {
   computeDuckedVolume,
   computeSpeechActivity,
@@ -267,7 +267,34 @@ export const VideoCanvas = ({
 
   const video = VIDEOS[id]!
   const t = frame / fps
-  const clips = video.clips ?? []
+  const { background: backgroundClips, foreground: foregroundClips } = partitionClipsByLayer(video.clips ?? [])
+
+  const renderClip = (clip: VideoClip, index: number, layerPrefix: string) => {
+    const { fromFrame, durationInFrames, startFromFrame } = computeClipFrames(clip, fps)
+    const opacity = resolveClipOpacity(clip, t)
+    const volume = clip.volume ?? 0
+    return (
+      <Sequence
+        key={`${layerPrefix}-${clip.src}-${index}-${fromFrame}`}
+        from={fromFrame}
+        durationInFrames={durationInFrames}
+      >
+        <OffthreadVideo
+          src={staticFile(clip.src)}
+          startFrom={startFromFrame}
+          muted={volume <= 0}
+          volume={volume}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: clip.fit ?? "cover",
+            opacity,
+            ...(clip.blendMode && clip.blendMode !== "normal" ? { mixBlendMode: clip.blendMode } : {}),
+          }}
+        />
+      </Sequence>
+    )
+  }
 
   // Optional foreground talking-head PiP video clip (rendered above canvas in safe zone)
   const presenter = video.presenter
@@ -284,37 +311,14 @@ export const VideoCanvas = ({
 
   return (
     <AbsoluteFill>
-      {clips.map((clip, index) => {
-        const { fromFrame, durationInFrames, startFromFrame } = computeClipFrames(clip, fps)
-        const opacity = resolveClipOpacity(clip, t)
-        const volume = clip.volume ?? 0
-        return (
-          <Sequence
-            key={`${clip.src}-${index}-${fromFrame}`}
-            from={fromFrame}
-            durationInFrames={durationInFrames}
-          >
-            <OffthreadVideo
-              src={staticFile(clip.src)}
-              startFrom={startFromFrame}
-              muted={volume <= 0}
-              volume={volume}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: clip.fit ?? "cover",
-                opacity,
-              }}
-            />
-          </Sequence>
-        )
-      })}
+      {backgroundClips.map((clip, index) => renderClip(clip, index, "bg"))}
       <canvas
         ref={canvasRef}
         width={width}
         height={height}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
       />
+      {foregroundClips.map((clip, index) => renderClip(clip, index, "fg"))}
       {presenterVideo && presenterRect?.active ? (
         <Sequence from={presenterFromFrame} durationInFrames={presenterDurFrames}>
           <div

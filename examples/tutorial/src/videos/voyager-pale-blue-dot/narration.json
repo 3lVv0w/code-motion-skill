@@ -1,0 +1,44 @@
+{
+  "engine": "local",
+  "locale": "en-US",
+  "voice": "am_michael",
+  "rate": "+0%",
+  "gap": 0.2,
+  "duration": 23,
+  "local": {
+    "model": "auto",
+    "voice": "am_michael"
+  },
+  "beats": [
+    {
+      "start": 0.08,
+      "chapter": "The Final Order",
+      "text": "NASA gave Voyager one last order."
+    },
+    {
+      "start": 3.6,
+      "chapter": "Past Saturn",
+      "text": "Thirteen years out, it passed Saturn."
+    },
+    {
+      "start": 7.6,
+      "chapter": "Turn Back Home",
+      "text": "Engineers turned its cameras back home."
+    },
+    {
+      "start": 11.6,
+      "chapter": "Pale Blue Dot",
+      "text": "Earth shone inside a tiny sunbeam."
+    },
+    {
+      "start": 15.6,
+      "chapter": "Interstellar Space",
+      "text": "Then Voyager crossed into interstellar space."
+    },
+    {
+      "start": 19.6,
+      "chapter": "The Golden Record",
+      "text": "Still whispering across the dark."
+    }
+  ]
+}

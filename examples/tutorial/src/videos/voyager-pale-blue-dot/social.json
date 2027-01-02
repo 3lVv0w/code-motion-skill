@@ -1,0 +1,41 @@
+{
+  "youtube": {
+    "title": "Voyager 1's Last Photo Home — The Pale Blue Dot in 3D",
+    "description": "On February 14, 1990, NASA turned Voyager 1's cameras backward from 6 billion kilometers away to capture Earth as a 0.12-pixel speck inside a scattered sunbeam. Built in Blender 5.3.1 + Canvas 2D.\n\n00:00 The Final Order\n00:03 Past Saturn\n00:07 Turn Back Home\n00:11 Pale Blue Dot\n00:15 Interstellar Space\n00:19 The Golden Record\n\n#voyager1 #palebluedot #nasa #3danimation #space",
+    "tags": ["voyager 1", "pale blue dot", "golden record", "nasa", "space documentary", "blender 3d"],
+    "categoryId": "27",
+    "defaultLanguage": "en",
+    "privacyStatus": "private",
+    "containsSyntheticMedia": false,
+    "aiPlatform": "none",
+    "thumbnailTitle": "THE LAST PHOTO",
+    "thumbnailSubtitle": "Voyager 1 · 1990",
+    "thumbnailBadge": "3D STORY",
+    "thumbnailTheme": "editorial-gold",
+    "thumbnailAt": 2
+  },
+  "instagram": {
+    "caption": "Six billion kilometers from Earth, NASA turned Voyager 1 around for one last photo home. Rendered with Blender + Canvas 2D. #voyager1 #palebluedot #space",
+    "thumbOffsetMs": 2000
+  },
+  "tiktok": {
+    "caption": "6 billion km out, NASA turned Voyager 1 back for one final photo home. #voyager1 #palebluedot #space",
+    "privacyLevel": "PUBLIC_TO_EVERYONE"
+  },
+  "facebook": {
+    "description": "The story of Voyager 1's Pale Blue Dot — captured from 6 billion km away before its cameras powered down forever. #voyager1 #space"
+  },
+  "x": {
+    "text": "Voyager 1: The Last Photo Home — a 23s story-driven 9:16 mini-documentary rendered in Blender + Canvas 2D via code-motion. #voyager1 #palebluedot"
+  },
+  "linkedin": {
+    "title": "Voyager 1's Last Photo Home — Hybrid 3D Documentary",
+    "commentary": "Combining procedural Blender 3D spacecraft shots with deterministic Canvas 2D documentary typography and local TTS in code-motion. #3danimation #space #motiondesign",
+    "visibility": "PUBLIC"
+  },
+  "files": {
+    "verticalVideo": "out/voyager-pale-blue-dot-vertical.mp4",
+    "coverVertical": "out/voyager-pale-blue-dot-cover-vertical.png",
+    "srt": "out/voyager-pale-blue-dot.srt"
+  }
+}

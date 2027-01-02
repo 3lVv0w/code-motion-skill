@@ -25,8 +25,8 @@ Code-authored video production where every frame is a pure deterministic functio
 
 ## Operating Context
 
-- **MIT Open-Core Track (`code-motion-skill` v0.7.13):** Installed into Claude Code, Codex, Cursor, OpenCode, or Antigravity via `skills/code-motion/SKILL.md` and run locally with Bun + Remotion (`examples/tutorial/`) plus the local Code Motion Studio dashboard (`bun run ui` at `http://127.0.0.1:4310`) and Remotion Studio (`bun run studio` at `http://localhost:3000`).
-- **Commercial Track (`code-motion-pro`):** Private commercial plugin (`@code-motion/pro`) integrating cleanly into any MIT `v0.7.13` checkout via `CODE_MOTION_PROJECTS_DIR`, adding `cm-pro` CLI, Multi-Brand Kits (`brand.json`), 5 Commercial Ad Blueprints, 3 Pro-only ad styles, CSV-to-Matrix compiler, `review.html` + `ad-copy.csv` Ad-Manager Delivery Bundles, and Cloudflare Worker + Stripe license validation.
+- **Living MIT Core Track (`code-motion-skill`, `v0.7.14` baseline upon `stage` merge; `v0.7.13` tagged):** Installed into Claude Code, Codex, Cursor, OpenCode, or Antigravity via `skills/code-motion/SKILL.md` and run locally with Bun + Remotion (`examples/tutorial/`) plus the local Code Motion Studio dashboard (`bun run ui` at `http://127.0.0.1:4310`) and Remotion Studio (`bun run studio` at `http://localhost:3000`), including `VIDEO.md` interop (`videomd`) and `MonthlyUsageView` budget caps on `stage`.
+- **Commercial Track (`code-motion-pro`):** Private commercial plugin (`@code-motion/pro`) integrating cleanly into any Living MIT Core (`v0.7.13+`) checkout via `CODE_MOTION_PROJECTS_DIR`, adding `cm-pro` CLI, Multi-Brand Kits (`brand.json`), 5 Commercial Ad Blueprints, 3 Pro-only ad styles, CSV-to-Matrix compiler, `review.html` + `ad-copy.csv` Ad-Manager Delivery Bundles, and Cloudflare Worker + Stripe license validation.
 - **Website Runtime:** Pure static export (`apps/web/`) with zero backend API, auth, or database; live Stripe checkout and sprint booking links read from `NEXT_PUBLIC_CHECKOUT_SOLO_URL`, `NEXT_PUBLIC_CHECKOUT_AGENCY_URL`, and `NEXT_PUBLIC_SPRINT_CONTACT_URL` with an honest GitHub / waitlist fallback (`#get-pro`) when unset.
 
 ## Capabilities and Constraints
@@ -39,13 +39,13 @@ Code-authored video production where every frame is a pure deterministic functio
 ## Brand Commitments
 
 - **Brand Name:** Code Motion (`code-motion`, `code-motion-skill`, `@code-motion/pro`).
-- **MIT vs. Commercial Boundary:** Never misrepresent private `code-motion-pro` code as MIT, and never lock the 32 MIT `v0.7.13` style engines or core `SKILL.md` behind a paywall.
+- **MIT vs. Commercial Boundary:** Never misrepresent private `code-motion-pro` code as MIT, and never lock the 32 Living MIT Core style engines (`v0.7.14` baseline) or core `SKILL.md` behind a paywall.
 - **Zero-Backend Style Playground:** Keep the interactive 32-style Canvas gallery synced at `/gallery/index.html` (`apps/web/scripts/sync-gallery.mjs`).
 - **Visual Benchmark (Standing Canon Commitment):** Clean developer-product craft on light surfaces calibrated alongside **Remotion (`remotion.dev`)**, **Linear / Vercel** developer clarity, **CircuitLab (`circuit-lab/apps/web`)** dual-track install/playground/pricing architecture, and **Raycast / Tailwind CSS** crisp light-mode execution with dense interactive previews.
 
 ## Evidence on Hand
 
-- MIT Repository: `https://github.com/3lVv0w/code-motion-skill` (`v0.7.13` baseline, `README.md`, `skills/code-motion/SKILL.md`, `skills/code-motion/REFERENCE.md`).
+- MIT Repository: `https://github.com/3lVv0w/code-motion-skill` (Living MIT Core `v0.7.14` baseline upon `stage` merge; `v0.7.13` tagged, `README.md`, `skills/code-motion/SKILL.md`, `skills/code-motion/REFERENCE.md`, `videomd`, `MonthlyUsageView`).
 - Monetization & Pro Spec: `docs/skill-monetization-plan.md` and sibling `code-motion-pro/README.md`.
 - 32 MIT Style Engines & Prompt Templates: `examples/tutorial/src/style/registry.js` and `prompts/*.md`.
 - 47-Resource UI Interaction Library & Deterministic Primitives: `docs/interaction-library-zer0th.md`, `examples/tutorial/src/lib/motionKit.js` (`window.MOTION_KIT`), and `apps/web/src/app/resources/`.
@@ -57,6 +57,6 @@ Code-authored video production where every frame is a pure deterministic functio
 ## Product Principles
 
 1. **Deterministic Code First:** Frames and audio are pure functions of time in Git, not opaque timelines.
-2. **Honest Open-Core Boundary:** Clear separation between free-forever MIT `v0.7.13` tools and commercial `code-motion-pro` agency automation.
+2. **Honest Open-Core Boundary:** Clear separation between free-forever Living MIT Core tools (`v0.7.14` baseline) and commercial `code-motion-pro` / Cloud automation.
 3. **Verifiable Craft:** Showcase live Canvas 2D engines, exact CLI commands, and real specs without synthetic testimonials or hype metrics.
 4. **Transparency on Licensing & Checkout:** State Remotion team-size rules and checkout/waitlist status plainly.

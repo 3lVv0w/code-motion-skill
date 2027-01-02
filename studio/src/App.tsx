@@ -25,6 +25,7 @@ import { CalendarView } from "./components/CalendarView"
 import { CostRatesModal } from "./components/CostRatesModal"
 import { GrowthLabView } from "./components/GrowthLabView"
 import { MetricModal } from "./components/MetricModal"
+import { MonthlyUsageView } from "./components/MonthlyUsageView"
 import { NewProjectModal } from "./components/NewProjectModal"
 import { PerformanceView } from "./components/PerformanceView"
 import { PipelineBoard } from "./components/PipelineBoard"
@@ -583,6 +584,31 @@ export function App() {
     if (p.status !== "scheduled") return false
     return Boolean(getProjectCalendarSlot(p)?.isOverdue)
   }).length
+  const monthlyLocked = state.monthlyUsage.creationLocked
+  const monthlyLockMessage = state.monthlyUsage.lockMessage
+
+  const openNewProjectModal = (opts?: {
+    date?: string
+    style?: string
+    title?: string
+    hook?: string
+    notes?: string
+  }) => {
+    if (monthlyLocked) {
+      notify(
+        monthlyLockMessage ??
+          `Monthly video cap reached. Creation resets on ${state.monthlyUsage.nextResetDateLabel}.`,
+        true
+      )
+      return
+    }
+    setNewModalInitialDate(opts?.date)
+    setNewModalInitialStyle(opts?.style)
+    setNewModalInitialTitle(opts?.title)
+    setNewModalInitialHook(opts?.hook)
+    setNewModalInitialNotes(opts?.notes)
+    setShowNewModal(true)
+  }
 
   return (
     <>
@@ -602,14 +628,7 @@ export function App() {
         onRefresh={refresh}
         onOpenCostRates={() => setShowCostRatesModal(true)}
         onOpenSettings={(tab) => setSettingsModal({ tab })}
-        onOpenNewProject={() => {
-          setNewModalInitialDate(undefined)
-          setNewModalInitialStyle(undefined)
-          setNewModalInitialTitle(undefined)
-          setNewModalInitialHook(undefined)
-          setNewModalInitialNotes(undefined)
-          setShowNewModal(true)
-        }}
+        onOpenNewProject={() => openNewProjectModal()}
       />
 
       {route.kind === "view" && (
@@ -623,24 +642,47 @@ export function App() {
         />
       )}
 
+      {route.kind === "view" && monthlyLocked && (
+        <div className="monthly-cap-banner" role="alert">
+          <div className="monthly-cap-banner-main">
+            <span className="pill signal">MONTHLY CAP REACHED</span>
+            <span>
+              {monthlyLockMessage ??
+                `New video creation is disabled until ${state.monthlyUsage.nextResetDateLabel}.`}
+            </span>
+          </div>
+          <div className="monthly-cap-banner-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => navigateToView("analytics")}
+            >
+              View Monthly Usage →
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => navigateToView("budget")}
+            >
+              Adjust Cap
+            </button>
+          </div>
+        </div>
+      )}
+
       {view === "pipeline" && (
         <PipelineBoard
           projects={state.projects}
           styles={state.styles}
           costRates={state.costRates}
           selectedId={selectedProjectId}
+          creationLocked={monthlyLocked}
+          lockMessage={monthlyLockMessage}
           onSelect={openProject}
           onMoveStatus={handleMoveStatus}
           onOpenScheduleModal={(project) => setScheduleModal({ project })}
           onOpenMetricModal={(project) => setMetricTarget({ project })}
-          onOpenNewModal={() => {
-            setNewModalInitialDate(undefined)
-            setNewModalInitialStyle(undefined)
-            setNewModalInitialTitle(undefined)
-            setNewModalInitialHook(undefined)
-            setNewModalInitialNotes(undefined)
-            setShowNewModal(true)
-          }}
+          onOpenNewModal={() => openNewProjectModal()}
         />
       )}
 
@@ -652,17 +694,12 @@ export function App() {
           goals={state.goals}
           costRates={state.costRates}
           selectedId={selectedProjectId}
+          creationLocked={monthlyLocked}
+          lockMessage={monthlyLockMessage}
           onSelectProject={openProject}
           onRescheduleProject={handleUpdateProject}
           onOpenScheduleModal={(opts) => setScheduleModal(opts)}
-          onOpenNewModalForDate={(dateKey) => {
-            setNewModalInitialDate(dateKey)
-            setNewModalInitialStyle(undefined)
-            setNewModalInitialTitle(undefined)
-            setNewModalInitialHook(undefined)
-            setNewModalInitialNotes(undefined)
-            setShowNewModal(true)
-          }}
+          onOpenNewModalForDate={(dateKey) => openNewProjectModal({ date: dateKey })}
           onMoveStatus={handleMoveStatus}
         />
       )}
@@ -673,6 +710,7 @@ export function App() {
           growth={state.growth}
           costRates={state.costRates}
           serviceBudget={state.serviceBudget}
+          monthlyUsage={state.monthlyUsage}
           channels={state.channels}
           youtubeChannels={state.youtubeChannels ?? []}
           goals={state.goals}
@@ -680,6 +718,7 @@ export function App() {
           onOpenMetricModal={(project, platform) => setMetricTarget({ project, platform })}
           onOpenCostRates={() => setShowCostRatesModal(true)}
           onJumpToBudget={() => navigateToView("budget")}
+          onJumpToAnalytics={() => navigateToView("analytics")}
           onImportLocalTokens={handleImportLocalTokens}
           onImportMetrics={handleImportMetrics}
         />
@@ -691,6 +730,8 @@ export function App() {
           aiAdviceHistory={state.aiAdviceHistory}
           goals={state.goals}
           totalAudience={totalCrossPlatformAudience}
+          creationLocked={monthlyLocked}
+          lockMessage={monthlyLockMessage}
           onSelectProject={openProject}
           onPromoteIdea={handlePromoteIdea}
           onRunAiAdvisor={handleRunAiAdvisor}
@@ -701,6 +742,7 @@ export function App() {
       {view === "budget" && (
         <ServicesBudgetView
           serviceBudget={state.serviceBudget}
+          monthlyUsage={state.monthlyUsage}
           costRates={state.costRates}
           costSummary={state.growth.costSummary}
           onUpdateBudget={handleUpdateServiceBudget}
@@ -709,6 +751,18 @@ export function App() {
           onSyncLiveCredits={handleSyncLiveServiceCredits}
           onOpenCostRates={() => setShowCostRatesModal(true)}
           onImportLocalTokens={handleImportLocalTokens}
+          onJumpToAnalytics={() => navigateToView("analytics")}
+        />
+      )}
+
+      {view === "analytics" && (
+        <MonthlyUsageView
+          monthlyUsage={state.monthlyUsage}
+          serviceBudget={state.serviceBudget}
+          costRates={state.costRates}
+          onUpdateBudget={handleUpdateServiceBudget}
+          onSelectProject={openProject}
+          onJumpToBudget={() => navigateToView("budget")}
         />
       )}
 
@@ -716,15 +770,17 @@ export function App() {
         <StyleGalleryView
           styles={state.styles}
           projects={state.projects}
+          creationLocked={monthlyLocked}
+          lockMessage={monthlyLockMessage}
           onOpenProject={openProject}
-          onCreateProjectWithStyle={(seed) => {
-            setNewModalInitialDate(undefined)
-            setNewModalInitialStyle(seed.styleId)
-            setNewModalInitialTitle(seed.title)
-            setNewModalInitialHook(seed.hook)
-            setNewModalInitialNotes(seed.notes)
-            setShowNewModal(true)
-          }}
+          onCreateProjectWithStyle={(seed) =>
+            openNewProjectModal({
+              style: seed.styleId,
+              title: seed.title,
+              hook: seed.hook,
+              notes: seed.notes,
+            })
+          }
         />
       )}
 
@@ -797,11 +853,13 @@ export function App() {
       {showNewModal && (
         <NewProjectModal
           styles={state.styles}
+          monthlyUsage={state.monthlyUsage}
           initialDate={newModalInitialDate}
           initialStyle={newModalInitialStyle}
           initialTitle={newModalInitialTitle}
           initialHook={newModalInitialHook}
           initialNotes={newModalInitialNotes}
+          onOpenAnalytics={() => navigateToView("analytics")}
           onClose={() => {
             setShowNewModal(false)
             setNewModalInitialDate(undefined)
@@ -832,16 +890,11 @@ export function App() {
           initialDate={scheduleModal.dateKey}
           initialTime={scheduleModal.timeHHmm}
           optimalWindows={state.growth.optimalWindows}
+          creationLocked={monthlyLocked}
+          lockMessage={monthlyLockMessage}
           onClose={() => setScheduleModal(null)}
           onSave={handleSaveSchedule}
-          onCreateNewForDate={(dateKey) => {
-            setNewModalInitialDate(dateKey)
-            setNewModalInitialStyle(undefined)
-            setNewModalInitialTitle(undefined)
-            setNewModalInitialHook(undefined)
-            setNewModalInitialNotes(undefined)
-            setShowNewModal(true)
-          }}
+          onCreateNewForDate={(dateKey) => openNewProjectModal({ date: dateKey })}
         />
       )}
 

@@ -1,0 +1,83 @@
+{
+  "defaults": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 60,
+    "engine": "eevee",
+    "samples": 16,
+    "seed": 1977,
+    "preset": "custom",
+    "script": "animate_voyager.py"
+  },
+  "clips": [
+    {
+      "name": "voyager-hook",
+      "beat": "hook",
+      "format": "mp4",
+      "fadeOut": 0.25,
+      "scene": {
+        "params": { "shot": "hook" }
+      }
+    },
+    {
+      "name": "saturn-flyby",
+      "beat": "saturn",
+      "format": "mp4",
+      "fadeIn": 0.25,
+      "fadeOut": 0.25,
+      "scene": {
+        "params": { "shot": "saturn" }
+      }
+    },
+    {
+      "name": "voyager-turnback",
+      "beat": "turnback",
+      "format": "mp4",
+      "fadeIn": 0.25,
+      "fadeOut": 0.25,
+      "scene": {
+        "params": { "shot": "turnback" }
+      }
+    },
+    {
+      "name": "pale-blue-dot-beam",
+      "beat": "dot",
+      "format": "webm",
+      "layer": "foreground",
+      "fadeIn": 0.2,
+      "fadeOut": 0.25,
+      "scene": {
+        "transparent": true,
+        "params": { "shot": "dot" }
+      }
+    },
+    {
+      "name": "heliopause-cross",
+      "beat": "heliopause",
+      "format": "mp4",
+      "fadeIn": 0.25,
+      "fadeOut": 0.25,
+      "scene": {
+        "params": { "shot": "heliopause" }
+      }
+    },
+    {
+      "name": "golden-record",
+      "beat": "golden",
+      "format": "mp4",
+      "fadeIn": 0.25,
+      "scene": {
+        "params": { "shot": "golden" }
+      }
+    },
+    {
+      "name": "voyager-poster",
+      "format": "png",
+      "at": 1.8,
+      "duration": 3.5,
+      "scene": {
+        "params": { "shot": "hook" }
+      }
+    }
+  ]
+}

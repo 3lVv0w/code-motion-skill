@@ -16,6 +16,8 @@ describe("Studio URL router", () => {
     expect(matchStudioRoute("/performance")).toEqual({ kind: "view", view: "performance" })
     expect(matchStudioRoute("/growth")).toEqual({ kind: "view", view: "growth" })
     expect(matchStudioRoute("/budget")).toEqual({ kind: "view", view: "budget" })
+    expect(matchStudioRoute("/analytics")).toEqual({ kind: "view", view: "analytics" })
+    expect(matchStudioRoute("/analytics/")).toEqual({ kind: "view", view: "analytics" })
     expect(matchStudioRoute("/styles")).toEqual({ kind: "view", view: "styles" })
     expect(matchStudioRoute("/styles/")).toEqual({ kind: "view", view: "styles" })
   })
@@ -80,7 +82,9 @@ describe("Studio URL router", () => {
     expect(buildStudioPath({ kind: "view", view: "pipeline" })).toBe("/pipeline")
     expect(buildStudioPath({ kind: "view", view: "calendar" })).toBe("/calendar")
     expect(buildStudioPath({ kind: "view", view: "budget" })).toBe("/budget")
+    expect(buildStudioPath({ kind: "view", view: "analytics" })).toBe("/analytics")
     expect(buildStudioPath({ kind: "view", view: "styles" })).toBe("/styles")
+    expect(getStudioViewLabel("analytics")).toBe("Monthly Usage")
     expect(getStudioViewLabel("styles")).toBe("Style Gallery")
     expect(
       buildStudioPath({ kind: "project", projectId: "horoscope-2027-ep01", tab: "review" })

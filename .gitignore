@@ -62,10 +62,15 @@ out/
 *.png.temp
 public/maps/
 public/clips/
+public/3d/
+3d-markers.json
+3d-markers.edl
 .yt-thumbnails/
 .mapcast-cache.json
+.blender-cache.json
 .music-cache.json
 .remotion/
+*.blend1
 
 # Ignore vscode AI rules
 .github/instructions/codacy.instructions.md

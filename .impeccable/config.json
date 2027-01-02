@@ -16,6 +16,12 @@
         "value": "montserrat",
         "createdAt": "2026-12-09T11:51:44.032Z",
         "reason": "user confirmed: user explicitly requested 'Update font to Montserrat' matching PALO IT brand typography"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "archivo black",
+        "createdAt": "2026-12-31T15:14:03.385Z",
+        "reason": "Pre-existing Studio stamp font (--font-stamp) in studio/src/styles.css, unrelated to monthly budget cap additions"
       }
     ]
   }

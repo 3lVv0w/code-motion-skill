@@ -14,6 +14,7 @@ import type {
   IntegrationCheckItem,
   LocalTtsServerStatus,
   LocalTtsVoiceRecord,
+  MonthlyUsageSummary,
   PlatformCode,
   PreviewAssetsInfo,
   ProjectCostOverride,
@@ -48,6 +49,7 @@ export interface StudioStateResponse {
   integrations: IntegrationCheckItem[]
   costRates: CostRates
   serviceBudget: ServiceBudgetSummary
+  monthlyUsage: MonthlyUsageSummary
   channels: Record<SocialChannelPlatform, SocialChannelSyncState>
   youtubeChannels: YouTubeChannelSummary[]
   youtubeSync: YouTubeChannelSyncState
@@ -362,13 +364,18 @@ export const api = {
       body: JSON.stringify(patch),
     }),
   updateServiceBudget: (patch: Partial<ServiceBudgetSettings> & { reset?: boolean }) =>
-    requestJson<{ serviceBudget: ServiceBudgetSummary; state: StudioStateResponse }>(
+    requestJson<{
+      serviceBudget: ServiceBudgetSummary
+      monthlyUsage: MonthlyUsageSummary
+      state: StudioStateResponse
+    }>(
       "/api/services/budget",
       {
         method: "PATCH",
         body: JSON.stringify(patch),
       }
     ),
+  getMonthlyUsage: () => requestJson<{ monthlyUsage: MonthlyUsageSummary }>("/api/monthly-usage"),
   upsertServiceBudgetItem: (
     payload: Partial<ServiceBudgetConfig> & {
       topUpCredits?: number

@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import { resolveProjectsRoot } from "../../examples/tutorial/scripts/project-paths"
 import { isCloudSyncConfigured, pullCloudSync } from "./cloud-sync"
 import { backfillProjectCostArtifacts } from "./cost"
+import { getMonthKey } from "./monthly-usage"
 import { scanAllProjects } from "./scanner"
 import { syncLiveServiceCredits } from "./services-budget"
 import { getAllChannelSyncStates, mergeChannelSyncResult, syncSocialChannel } from "./social-sync"
@@ -181,6 +182,7 @@ export interface AutoSyncControllerOptions {
   eventBus: StudioEventBus
   debounceMs?: number
   tickMs?: number
+  initialNowMs?: number
 }
 
 export class StudioAutoSyncController {
@@ -196,6 +198,7 @@ export class StudioAutoSyncController {
   private tickTimer: ReturnType<typeof setInterval> | null = null
   private suppressWatchUntil = 0
   private stopped = false
+  private lastMonthKey: string
 
   private running = {
     social: false,
@@ -227,6 +230,7 @@ export class StudioAutoSyncController {
     this.eventBus = opts.eventBus
     this.debounceMs = opts.debounceMs ?? 450
     this.tickMs = opts.tickMs ?? 60_000
+    this.lastMonthKey = getMonthKey(new Date(opts.initialNowMs ?? Date.now()))
   }
 
   suppressSelfWatch(ms = 1200): void {
@@ -611,10 +615,26 @@ export class StudioAutoSyncController {
     const data = loadStudioData(this.dataPath)
     const { general, cloudSync } = data.settings
 
+    const currentMonthKey = getMonthKey(new Date(now))
+    const crossedMonth = currentMonthKey !== this.lastMonthKey
+    if (crossedMonth) {
+      const previousMonthKey = this.lastMonthKey
+      this.lastMonthKey = currentMonthKey
+      this.eventBus.broadcast({
+        type: "state-changed",
+        at: new Date(now).toISOString(),
+        detail: `Monthly budget & credit cycle reset (${previousMonthKey} → ${currentMonthKey}); historical analytics preserved`,
+        notify: true,
+      })
+    }
+
     if (isSyncIntervalDue(this.lastRunMs.social, general.socialSyncIntervalMin, now)) {
       void this.runSocialSync({ startup: false })
     }
-    if (isSyncIntervalDue(this.lastRunMs.credits, general.creditsSyncIntervalMin, now)) {
+    if (
+      (crossedMonth && general.creditsSyncIntervalMin > 0) ||
+      isSyncIntervalDue(this.lastRunMs.credits, general.creditsSyncIntervalMin, now)
+    ) {
       void this.runCreditsAndTokensSync({ startup: false })
     }
     if (

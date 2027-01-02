@@ -68,6 +68,9 @@ import "./orbit-firsts/timing.js"
 import "./orbit-firsts/visuals.js"
 import "./orbit-firsts/score.js"
 import "./orbit-firsts/vertical.js"
+import "./voyager-pale-blue-dot/timing.js"
+import "./voyager-pale-blue-dot/visuals.js"
+import "./voyager-pale-blue-dot/score.js"
 
 // Load optional local projects (resolved via @local-projects alias to <projectsRoot>/index.ts or an empty stub).
 import "@local-projects"

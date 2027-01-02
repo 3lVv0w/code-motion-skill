@@ -5,8 +5,8 @@
 //   3. no-thai-char-slice      Ban character .slice()/.substring()/.substr() in Thai/clustered-script visuals.js
 //   4. explicit-lang           Require `lang:` in window.VIDEOS[<id>] registration
 // Inline opt-out: `// code-motion-ignore <rule-id>` or `// code-motion-ignore all` (on the line or preceding line).
-import { existsSync, readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { resolveProjectDir, stripAspectSuffix } from "./project-paths"
 import { parseArgs } from "./social-utils"
 
@@ -149,10 +149,102 @@ export function stripJsCommentsPreserveLines(code: string): string {
 }
 
 const SAFE_ARRAY_SLICE_RE =
-  /(?:\b(?:bez|Array\.from|Object\.(?:keys|values|entries)|pts|points|items|beats|arr|keys|verts|coords|lines|cards|rows|cols|segments|segs|graphemes|clusters|frames|data|list|nodes|edges|chunks|stops|samples|palette|colors|entries)\b(?:\([^)]*\))?|\])\s*\.\s*slice\s*\(/i
+  /(?:\b(?:bez|Array\.from|Object\.(?:keys|values|entries)|(?:window\.)?LAYOUT\.wrap|pts|points|items|beats|arr|keys|verts|coords|lines|cards|rows|cols|segments|segs|graphemes|clusters|frames|data|list|nodes|edges|chunks|stops|samples|palette|colors|entries)\b(?:\((?:[^()]|\([^()]*\))*\))?|\.\s*(?:filter|map|flat|flatMap|concat|reverse|sort)\s*\((?:[^()]|\([^()]*\))*\)|\.\s*split\s*\(\s*(?!(['"`])\1\s*\))(?:[^()]|\([^()]*\))*\)|\]|(?:\|\||\?\?)\s*\[\s*\]\s*\))\s*\.\s*slice\s*\(/i
 
 const CLUSTERED_LITERAL_SLICE_RE =
   /['"`][^'"`\n]*[\u0E00-\u0E7F\u0900-\u097F\u1780-\u17FF][^'"`\n]*['"`]\s*\.\s*(?:slice|substring|substr)\s*\(/
+
+const COMPILATION_MOVIE_ID_RE = /(?:-movie|-full(?:-emoji)?)$/i
+const SHARED_WINDOW_EXPORT_RE = /\bwindow\.([A-Za-z0-9_$]+)\s*=/g
+const IGNORED_SHARED_GLOBALS = new Set(["VIDEOS", "TIMING", "H", "LAYOUT"])
+
+const sharedEngineFileCache = new Map<
+  string,
+  { mtimeMs: number; size: number; stripped: string; symbols: Array<{ sym: string; re: RegExp }> }
+>()
+
+function getCachedSharedEngineFile(fullPath: string) {
+  try {
+    const st = statSync(fullPath)
+    const cached = sharedEngineFileCache.get(fullPath)
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached
+    }
+    const stripped = stripJsCommentsPreserveLines(readFileSync(fullPath, "utf8"))
+    SHARED_WINDOW_EXPORT_RE.lastIndex = 0
+    const seen = new Set<string>()
+    const symbols: Array<{ sym: string; re: RegExp }> = []
+    let m: RegExpExecArray | null
+    while ((m = SHARED_WINDOW_EXPORT_RE.exec(stripped)) !== null) {
+      const sym = m[1]!
+      if (IGNORED_SHARED_GLOBALS.has(sym) || seen.has(sym)) continue
+      seen.add(sym)
+      symbols.push({ sym, re: new RegExp(`(?<![A-Za-z0-9_$])${sym.replace(/\$/g, "\\$")}(?![A-Za-z0-9_$])`) })
+    }
+    const next = { mtimeMs: st.mtimeMs, size: st.size, stripped, symbols }
+    sharedEngineFileCache.set(fullPath, next)
+    return next
+  } catch {
+    return null
+  }
+}
+
+function isCompilationMovieDir(projectDir: string, baseId: string): boolean {
+  if (!COMPILATION_MOVIE_ID_RE.test(baseId)) return false
+  const outDir = join(projectDir, "out")
+  if (!existsSync(outDir)) return false
+  try {
+    return readdirSync(outDir).some((f) => /\.mp4$/i.test(f))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Returns comment-stripped sources of sibling `*-shared/*.js` files that define a `window.<SYM>`
+ * symbol referenced in `visualsCode`.
+ */
+export function readReferencedSharedEngineSources(
+  projectDir: string,
+  visualsCode: string,
+  alreadyStripped = false
+): string[] {
+  if (!visualsCode) return []
+  const visualsStripped = alreadyStripped ? visualsCode : stripJsCommentsPreserveLines(visualsCode)
+  const parentDir = dirname(projectDir)
+  if (!existsSync(parentDir)) return []
+  let entries
+  try {
+    entries = readdirSync(parentDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const matched: string[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/-shared$/i.test(entry.name)) continue
+    const sharedDir = join(parentDir, entry.name)
+    let files: string[]
+    try {
+      files = readdirSync(sharedDir).filter((f) => /\.js$/i.test(f))
+    } catch {
+      continue
+    }
+    for (const file of files) {
+      const cached = getCachedSharedEngineFile(join(sharedDir, file))
+      if (!cached || cached.symbols.length === 0) continue
+      if (cached.symbols.some(({ re }) => re.test(visualsStripped))) {
+        matched.push(cached.stripped)
+      }
+    }
+  }
+  return matched
+}
+
+function hasDelegatedSharedEngineLang(projectDir: string, visualsStripped: string): boolean {
+  return readReferencedSharedEngineSources(projectDir, visualsStripped, true).some(
+    (stripped) => /\bVIDEOS\b/.test(stripped) && EXPLICIT_LANG_RE.test(stripped)
+  )
+}
 
 export function lintProjectStatic(projectDir: string, projectId: string): StaticLintResult {
   const errors: StaticLintFinding[] = []
@@ -194,6 +286,15 @@ export function lintProjectStatic(projectDir: string, projectId: string): Static
   }
 
   if (!visualsRaw) {
+    if (isCompilationMovieDir(projectDir, baseId)) {
+      return {
+        projectId,
+        projectDir,
+        ok: errors.length === 0,
+        errors,
+        checkedFiles,
+      }
+    }
     errors.push({
       rule: "explicit-lang",
       severity: "error",
@@ -266,11 +367,13 @@ export function lintProjectStatic(projectDir: string, projectId: string): Static
     }
   }
 
-  // 4. explicit-lang in window.VIDEOS[...] registration
+  // 4. explicit-lang in window.VIDEOS[...] registration (or delegated *-shared engine)
   if (!hasFileLevelIgnore(visualsRaw, "explicit-lang")) {
     const hasRegistration = /\bVIDEOS\b/.test(visualsStripped)
     const hasLang = EXPLICIT_LANG_RE.test(visualsStripped)
-    if (!hasRegistration || !hasLang) {
+    const hasDelegatedLang =
+      (!hasRegistration || !hasLang) && hasDelegatedSharedEngineLang(projectDir, visualsStripped)
+    if ((!hasRegistration || !hasLang) && !hasDelegatedLang) {
       errors.push({
         rule: "explicit-lang",
         severity: "error",

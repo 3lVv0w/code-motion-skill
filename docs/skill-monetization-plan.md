@@ -1,6 +1,6 @@
 # Code Motion — Skill Monetization & Agency GTM Plan
 
-> **Status:** Confirmed Architecture (December 2026) · **MIT Freeze Baseline:** [`v0.7.13`](../README.md) (`31` built-in style engines) · **Commercial Repo:** Private sibling `code-motion-pro`
+> **Status:** Confirmed Architecture (January 2027) · **Living MIT Core Baseline:** [`v0.7.14`](../README.md) (`32` built-in style engines; `v0.7.13` tagged) · **Commercial Repo:** Private sibling `code-motion-pro`
 
 ---
 
@@ -12,19 +12,19 @@ Plain Markdown skills (`SKILL.md`) are easy to copy, so distribution is free whi
 - **Beachhead ICP:** Performance marketing & creative agencies running multi-hook, multi-aspect paid social ad matrices (Meta Reels, TikTok Ads, YouTube Shorts/In-Stream).
   - **1–3 Seat Boutique Agencies First:** Remotion permits free commercial usage for companies with up to 3 team members. Organizations with 4+ employees running Remotion locally are documented as **BYO Remotion Company License** in Phase 1 until our Phase 2 Playwright + `ffmpeg` deterministic Canvas renderer ships.
 - **Bilingual Dual-Track:**
-  - **Track A — Thai/SEA Agency Pilot Sprints (Fast Cash Flow):** 48-Hour Ad Creative Matrix Sprint at **฿15,000** for 12–18 rendered ad variants (3 hooks × 2–3 aspects), paid via **PromptPay / Thai bank transfer**, with 100% of the sprint fee credited toward a **฿35,000–฿50,000/mo** creative retainer if the batch beats the client's control ad.
+  - **Track A — Thai/SEA Agency Pilot Sprints (Fast Cash Flow):** 48-Hour Ad Creative Matrix Sprint at **฿15,000** for 12–18 rendered ad variants (3 hooks × 2–3 aspects), paid via **PromptPay / Thai bank transfer**, with 100% of the sprint fee credited toward a **฿35,000–฿50,000/mo** creative retainer if the batch beats the client's control ad. **Solo-Founder Guardrail:** cap concurrent active hands-on retainers at **2–3 clients (≤ 10 hrs/wk via `cm-pro` automation)** and graduate clients to `$99/mo` self-serve Agency (or hire a creative ops contractor) once MRR reaches **\$3,000/mo**.
   - **Track B — Global EN Self-Serve Pro (Recurring MRR):** Monthly subscription from Day 1 — **\$39/mo Solo Pro (1 seat)** and **\$99/mo Agency (up to 3 seats)** — billed via **Direct Stripe (Thailand)**.
 
 ---
 
 ## 2. MIT vs. Commercial Repository Boundary
 
-| Repository | License | Freeze / Cutoff | What Lives Here |
+| Repository | License | Baseline / Scope | What Lives Here |
 | :--- | :--- | :--- | :--- |
-| **`code-motion-skill`** (this repo) | **MIT (Free Forever)** | **`v0.7.13`** | `skills/code-motion/SKILL.md`, all **31** existing Canvas 2D style engines, `adKit.js`, `variants.ts`, `lint-stills.ts`, `lint:policy`, `reboost:yt`, `localize:yt`, `videomd`, local Broadcast Studio (`studio/`), and BYO-key publishing. |
-| **`code-motion-pro`** (private sibling repo) | **Commercial Proprietary** | **Post-`v0.7.13`** | Multi-harness `code-motion-pro` plugin (`SKILL.md`, `.claude-plugin`, `.codex-plugin`, `.antigravity-plugin`), `cm-pro` CLI, Multi-Brand Kits (`brand.json`), **5 Commercial Ad Blueprints**, **3 Pro-Only Ad Style Engines**, CSV-to-Matrix compiler, **Ad-Manager Delivery Bundle** (`review.html`, `ad-copy.csv`, policy proof report), Cloudflare Worker Stripe + KV License Gate, and TH/EN Agency Pilot Kit. |
+| **`code-motion-skill`** (this repo) | **MIT (Free Forever)** | **Living MIT Core (`v0.7.14+`)** | `skills/code-motion/SKILL.md`, all **32** built-in Canvas 2D style engines + 47 UI motion motifs, `adKit.js`, `variants.ts`, `lint-stills.ts`, `lint:policy`, `reboost:yt`, `localize:yt`, `videomd`, local Broadcast Studio (`studio/` + `MonthlyUsageView` caps), `apps/web/`, BYO-key publishing, plus Q2 **basic structured Beat Editor** (form-based) and Q2 **thin 3D clip-ingest & headless Blender bridge**. |
+| **`code-motion-pro`** (private sibling repo) | **Commercial Proprietary** | **Commercial Add-On (`@code-motion/pro`)** | Multi-harness `code-motion-pro` plugin (`SKILL.md`, `.claude-plugin`, `.codex-plugin`, `.antigravity-plugin`), `cm-pro` CLI, Multi-Brand Kits (`brand.json`), **5 Commercial Ad Blueprints**, **3 Pro-Only Ad Style Engines**, CSV-to-Matrix compiler, **Ad-Manager Delivery Bundle** (`review.html`, `ad-copy.csv`, policy proof report), Pro Studio Matrix UI & Reference-to-Brand Remakes, commercial 3D template packs, Cloudflare Worker Stripe + KV License Gate, and TH/EN Agency Pilot Kit. |
 
-**Zero-Fork Integration Mechanism:** `code-motion-pro` plugs cleanly into any MIT `v0.7.13` checkout using `CODE_MOTION_PROJECTS_DIR` (resolved by [`scripts/remotion-webpack.ts`](../examples/tutorial/scripts/remotion-webpack.ts) and [`scripts/project-paths.ts`](../examples/tutorial/scripts/project-paths.ts)). Pro styles are copied into `<projectsRoot>/_pro-styles/` and imported in `<projectsRoot>/index.ts` right before generated campaigns, requiring zero edits to MIT source files.
+**Zero-Fork Integration Mechanism:** `code-motion-pro` plugs cleanly into any Living MIT Core checkout (`v0.7.13+`) using `CODE_MOTION_PROJECTS_DIR` (resolved by [`scripts/remotion-webpack.ts`](../examples/tutorial/scripts/remotion-webpack.ts) and [`scripts/project-paths.ts`](../examples/tutorial/scripts/project-paths.ts)). Pro styles are copied into `<projectsRoot>/_pro-styles/` and imported in `<projectsRoot>/index.ts` right before generated campaigns, requiring zero edits to MIT source files.
 
 ---
 
@@ -47,11 +47,13 @@ flowchart LR
 2. **CLI Validation & 7-Day Offline Cache (`POST /v1/validate`):** `cm-pro` reads `CODE_MOTION_PRO_KEY` or `~/.codemotion/license.json`, validates seat counts per `machineId`, verifies the signed entitlement response, and caches it locally for **7 days** so agency renders continue working reliably offline or mid-campaign.
 3. **Revocation (`customer.subscription.deleted`):** Marks the KV record revoked and removes the GitHub collaborator automatically.
 
-### 3.2 Milestone-Gated Phase 2: Hosted MCP + Credit Wallet + Playwright Renderer
-We do **not** build multi-tenant cloud infrastructure prematurely. Phase 2 unlocks strictly after achieving **2+ paid agency pilots OR \$1,000+ MRR**:
-- **Zero-Royalty Cloud Canvas Renderer:** Because all scenes are pure deterministic `draw(ctx, W, H, t)` + offline Web Audio, Phase 2 ships an owned **Playwright + `ffmpeg`** deterministic frame renderer to eliminate Remotion SaaS/Company licensing constraints at scale.
-- **Hosted MCP Server & Unified Credits:** Reuses the exact Cloudflare Worker auth/KV layer as the API & credit-ledger gateway (`1 Credit = \$0.05`).
+### 3.2 Milestone-Gated Phase 2: Hosted MCP + Render API + Playwright Renderer
+We do **not** build multi-tenant cloud infrastructure prematurely. Phase 2 unlocks strictly after achieving **≥ 2 paid agency pilots OR ≥ \$1,000 MRR**:
+- **Wedge First — Hosted MCP Server, Render REST API & Unified Credits:** Reuses the exact `code-motion-pro/worker` Cloudflare auth/KV layer as the API & credit-ledger gateway (`1 Credit = $0.05`) before layering the full Browser Cloud Studio UI on top.
+- **Zero-Royalty Playwright + `ffmpeg` Canvas-Only Renderer:** Because all 32 styles and `window.SOUND.renderOffline` are already pure deterministic Canvas 2D + Web Audio, Phase 2 replaces only the 4 Remotion seams (`KineticCaptions` spring helper, RGBA Canvas + `ffmpeg` `filter_complex` clip compositing, `ffmpeg` audio ducking graph, and static loader) while keeping Remotion for local MIT until parity is proven.
+- **YouTube + Meta 1-Click OAuth First:** Managed Cloud publishing launches with **YouTube, Instagram, and Facebook** first; TikTok, X, and LinkedIn managed OAuth follow as platform app reviews clear.
 - **Seamless Upgrade for Phase 1 Subscribers:** Existing **\$39/mo Solo Pro** and **\$99/mo Agency** subscribers automatically receive **300** and **1,200** bundled monthly MCP credits on the same subscription.
+- **Q4 Ecosystem Gate (≥ \$10,000 MRR):** The Style Engine SDK & 80/20 Creator Marketplace and Autonomous A/B Creative Optimizer unlock strictly after reaching **\$10,000+ MRR** (slipping cleanly to 2028 if unmet).
 
 ---
 
@@ -74,8 +76,9 @@ We do **not** build multi-tenant cloud infrastructure prematurely. Phase 2 unloc
 
 ---
 
-## 5. 30-Day Go-To-Market Playbook
+## 5. Immediate 14-Day Go-To-Market Playbook (Jan 2 – Jan 16, 2027)
 
-1. **Thai/SEA Agency Spec Outreach (Line / Facebook Messenger / LinkedIn):** Pick 10 boutique performance agencies, generate a live 6-variant spec matrix (`review.html` + renders) for one of their active client products, and pitch the **฿15,000 48-Hour Sprint** (100% credited toward a **฿35k–฿50k/mo** retainer).
-2. **MIT Open-Core Upgrade Funnel:** Surface `@code-motion/pro` in the MIT [README.md](../README.md), CLI help/docs, and Studio UI; distribute the free skill across Claude Code, Cursor, Codex, and Antigravity plugin registries.
-3. **Build-in-Public Matrix Demos (X / YouTube / TikTok):** Publish side-by-side demos showing **`1 CSV → 18 rendered, policy-checked ad variants in minutes`**, linking directly to Stripe checkout (`$39/mo` / `$99/mo`) and the 48h agency sprint page.
+1. **Complete Launch Ops Prerequisites:** Commit and push private `code-motion-pro` (currently ~7k lines with 0 git commits), render the **18 missing sample MP4s + stills** into `pilot-kit/sample-delivery/`, provision production Cloudflare KV + Ed25519 keys + Direct Stripe (Thailand) secrets in `worker/wrangler.toml`, deploy the Worker, and wire `NEXT_PUBLIC_CHECKOUT_*` into `apps/web/` to exit waitlist mode.
+2. **Thai/SEA Agency Spec Outreach (Line / Facebook Messenger / LinkedIn):** Pick 10 boutique performance agencies, deliver the live 6–18 variant spec matrix (`review.html` + rendered MP4s) for one of their active client products, and pitch the **฿15,000 48-Hour Sprint** (100% credited toward a **฿35k–฿50k/mo** retainer, capped at 2–3 concurrent active retainers).
+3. **MIT Open-Core Upgrade Funnel:** Merge `stage` and tag `v0.7.14` (Living MIT Core), surface `@code-motion/pro` in the MIT [README.md](../README.md), CLI help/docs, and Studio UI, and distribute the free skill across Claude Code, Cursor, Codex, and Antigravity plugin registries.
+4. **Build-in-Public Matrix Demos (X / YouTube / TikTok):** Publish side-by-side demos showing **`1 CSV → 18 rendered, policy-checked ad variants in minutes`**, linking directly to Stripe checkout (`$39/mo` / `$99/mo`) and the 48h agency sprint page.

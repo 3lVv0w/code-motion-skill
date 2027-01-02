@@ -68,7 +68,7 @@ if (id) {
       return
     }
     const pngs = readdirSync(outDir)
-      .filter((f) => f.startsWith(`${id}-`) && f.endsWith(".png"))
+      .filter((f) => f.startsWith(`${id}-`) && f.endsWith(".png") && !/-(?:thumb|cover)(?:-|\.)/i.test(f))
       .map((f) => join(outDir, f))
     if (pngs.length === 0) {
       console.log(`No stills matching ${id}-*.png in ${outDir}; skipping inkbox.`)
